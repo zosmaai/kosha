@@ -1,20 +1,36 @@
 # Deploying kosha web
 
 Deployment runs on devserver (`zosma@devserver`). These are Task 14's steps from
-`docs/superpowers/plans/2026-12-13-kosha-web-phase-1-web-auth-api.md`; the
-local parts (doc corrections, this file) are done, the remote steps remain.
+`docs/superpowers/plans/2026-12-13-kosha-web-phase-1-web-auth-api.md`. Steps 1-4
+were deployed on 2026-12-13; what remains is the Google console redirect URI
+and the step-6 manual checklist (guide §5).
 
 ## 1. Build
 
+The repo lives at `~/code/kosha` on devserver, **not** `~/code/pi-packages/kosha`:
+`~/code/pi-packages` is its own npm workspace root (`workspaces: ["*"]`), so a
+kosha checkout inside it gets absorbed — `npm run -w web` resolves against the
+parent root and installs hoist into the shared tree.
+
+The committed `package-lock.json` is stale relative to `package.json` (deps were
+added after task 2 without a lock refresh), so `npm ci` fails on a clean
+checkout; use `npm install` until the lock is regenerated. Do step 2 first and
+export the env file around the build — `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined
+at build time, and `betterAuth()` wants `BETTER_AUTH_SECRET` at import time:
+
 ```bash
-ssh zosma@devserver 'cd ~/code/pi-packages/kosha && npm ci && npm run build -w web'
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; \
+  cd ~/code/kosha && npm install && npm run build -w web'
 ```
 
 ## 2. Environment file
 
 `/home/zosma/.config/kosha-web.env`, mode `0600`, holding every key from the
 spec's **Server** block. `KOSHA_GLOBAL_SETTINGS=/dev/null` matters: without it
-the service user's pi settings leak in.
+the service user's pi settings leak in. Write this **before** the build (step 1
+exports it). The DSN host is `100.98.23.124`, not `127.0.0.1`: the container's
+5435 is published on the tailnet IP only. Read the password from the running
+container (`docker inspect company-brain-db`) rather than typing it.
 
 ## 3. systemd user service
 
@@ -26,15 +42,23 @@ Description=kosha web
 After=network-online.target
 
 [Service]
-WorkingDirectory=%h/code/pi-packages/kosha/web
+WorkingDirectory=%h/code/kosha/web
 EnvironmentFile=%h/.config/kosha-web.env
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/npm run start -- -H 127.0.0.1 -p 8791
+# devserver has no /usr/bin/npm (nvm install); ~/.zshenv puts nvm node on PATH
+# for non-login shells, so run through zsh instead of hardcoding the nvm path.
+ExecStart=/bin/zsh -c 'npm run start -- -H 127.0.0.1 -p 8791'
 Restart=always
 
 [Install]
 WantedBy=default.target
 ```
+
+The Better Auth tables (`user`, `session`, `account`, `verification`,
+`deviceCode`) must exist first — task 6's `npx auth@1.7.30 migrate` run from
+`web/` with the env loaded. Without them every request 500s with
+`SCHEMA_MISMATCH`, and a running service caches the failed check: restart
+`kosha-web` after migrating.
 
 ```bash
 systemctl --user daemon-reload && systemctl --user enable --now kosha-web
@@ -54,8 +78,10 @@ Add the Google redirect URI
 Cloud console, then set **both** `BETTER_AUTH_URL` and
 `NEXT_PUBLIC_BETTER_AUTH_URL` to `https://devserver.tail3ff43a.ts.net:8791` in
 the env file — the server reads the first, the client bundle inlines the second
-at build time, so rebuild (`npm run build -w web`) after changing it, not just
-restart. Restart the service after any other env change.
+at build time. If the env file already holds the final URL before the build
+(step 1 does), no rebuild is needed; if you change `NEXT_PUBLIC_BETTER_AUTH_URL`
+afterwards, rebuild (`npm run build -w web`), not just restart. Restart the
+service after any other env change.
 
 `npm run start` does not re-read `.env.local` in production; the systemd
 `EnvironmentFile` is the only source. A missing `NEXT_PUBLIC_BETTER_AUTH_URL`
