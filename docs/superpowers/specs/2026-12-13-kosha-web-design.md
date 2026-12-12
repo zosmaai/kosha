@@ -17,12 +17,12 @@ the database no longer accepts connections from the tailnet.
 
 - **Next.js 16** (App Router, React 19), **Tailwind CSS v4** (CSS config, no
   `tailwind.config.ts`)
-- **shadcn/ui** for the styled design system: tokens, layout, Button, Card,
-  Table, Input, Badge, Form
-- **ui-sdk** (`@ui-sdk/react` + `@ui-sdk/core`) only for components shadcn
-  does not have, styled with the same Tailwind tokens: Timeline (supersession
-  history of a memory) and Command (search palette). No component comes from
-  both libraries.
+- **ui-sdk** (`@ui-sdk/react` + `@ui-sdk/core`) for every interactive
+  component: Button, Input, Textarea, Select, Dialog, Menu, Command, Tabs,
+  Toast, Timeline, Field. Styled with Tailwind using the shadcn tokens.
+- **shadcn/ui** only for look and layout: theme tokens (CSS variables), Card,
+  Table, Badge, Separator, page shell. No interactive shadcn component is
+  installed, so no component exists twice.
 - **Better Auth** with plugins `bearer` and `deviceAuthorization`, Postgres
   adapter on the kosha database
 - **3d-force-graph** for the graph page, ported from `viewer/`
@@ -77,6 +77,7 @@ KOSHA_LLM_MODEL
 KOSHA_EMBEDDING_MODEL
 KOSHA_EMBEDDING_DIM
 KOSHA_AGENT_NAMES       # company-wide list, moves from per-machine config
+KOSHA_ALLOWED_DOMAINS   # e.g. zosma.ai; comma list; empty = any domain
 BETTER_AUTH_SECRET
 BETTER_AUTH_URL         # https://devserver.tail3ff43a.ts.net
 GOOGLE_CLIENT_ID
@@ -102,6 +103,11 @@ the server.
   by default and Google reports verified emails. Since better-auth 1.6.11 the
   local row must have `emailVerified = true`, or sign-in fails with
   `account_not_linked`.
+- Email domains come from `KOSHA_ALLOWED_DOMAINS`, never hardcoded, so another
+  company deploys with its own domain. When it is set: adding a user with an
+  email outside it is rejected, a `databaseHooks.session.create.before` hook
+  refuses sign-in for such an email (covers users added before the list
+  changed), and with exactly one domain Google gets the `hd` hint.
 - Every signed-in user has full access. No roles, no admin plugin.
 - `proxy.ts` does the cheap cookie redirect; every page and API route still
   calls `requireUser()` for the real check.
@@ -215,7 +221,8 @@ One spec, three phases, each shippable:
    keeps working meanwhile.
 2. **Extension API mode** — HTTP client, `/kosha-login`, token store; the
    extension stops importing `src/db`.
-3. **Lockdown** — the four steps above; docs (`setup.md`, `AGENTS.md`,
+3. **Lockdown** — the four steps above, only after phase 2 works on every
+   team machine (until then 5435 stays open on the tailnet); docs (`setup.md`, `AGENTS.md`,
    `CONTEXT.md`) rewritten for the new setup.
 
 ## Testing
