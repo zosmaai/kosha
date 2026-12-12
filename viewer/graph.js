@@ -1,5 +1,5 @@
-export const CATEGORY_COLORS = { fact: "#4f8ef7", lesson: "#f76e6e", howto: "#5ad07d" };
-export const KIND_COLORS = { human: "#e8b34a", agent: "#9a6ef7" };
+export const CATEGORY_COLORS = { fact: "#59d7ff", lesson: "#ff4d8d", howto: "#5cffb1" };
+export const KIND_COLORS = { human: "#ffc46b", agent: "#b18cff" };
 
 /**
  * Pure graph builder: entities + memories rows -> { nodes, links } for 3d-force-graph.
@@ -19,7 +19,7 @@ export function buildGraphData(data, filters) {
       label: entity.name,
       kind: "entity",
       color: KIND_COLORS[entity.kind] ?? "#8b949e",
-      val: 5,
+      val: 14,
       entity,
     });
   }
@@ -35,7 +35,7 @@ export function buildGraphData(data, filters) {
       label: mem.content.slice(0, 80),
       kind: "memory",
       color: CATEGORY_COLORS[mem.category] ?? "#8b949e",
-      val: 1.5,
+      val: 3,
       memory: mem,
       entityName: nameById.get(mem.entity_id) ?? "?",
     });
