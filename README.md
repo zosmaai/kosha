@@ -56,17 +56,6 @@ never assumed — configured explicitly. See [CONTEXT.md](CONTEXT.md).
 
 See [docs/setup.md](docs/setup.md).
 
-## Viewer
-
-A 3D browser view of the kosha: entities and memories as nodes, category
-colours, supersession edges. A localhost-only Node server (`viewer/server.ts`)
-serves JSON from Postgres; the DSN stays server-side and embeddings are never
-sent to the browser. *(Beyond the original MVP scope — added on request.)*
-
-```bash
-npm run viewer    # http://127.0.0.1:8791 — DSN from KOSHA_DSN or settings
-```
-
 ## Development
 
 ```bash

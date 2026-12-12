@@ -26,7 +26,6 @@ one Postgres store, three tools (`kosha_remember`, `kosha_recall`,
 - `src/` — config, db schema, embedder, llm judge, remember/recall/profile.
 - `extensions/kosha.ts` — the pi extension (tool registration).
 - `scripts/` — `migrate.ts` (DDL), `backfill.ts` (mine session JSONL).
-- `viewer/` — localhost 3D graph viewer (beyond MVP scope).
 - `tests/` — unit tests, no database required.
 
 ## Commands
@@ -36,7 +35,6 @@ npm test              # vitest, no DB needed
 npm run typecheck
 npm run migrate       # apply DDL (needs KOSHA_DSN)
 npm run backfill -- --sessions '<glob>' --entity <name>
-npm run viewer        # http://127.0.0.1:8791
 ```
 
 ## Conventions

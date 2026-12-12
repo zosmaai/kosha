@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig, loadDsn } from "../src/config";
+import { loadConfig } from "../src/config";
 
 function project(settings: unknown): string {
   const cwd = mkdtempSync(join(tmpdir(), "brain-cfg-"));
@@ -78,24 +78,5 @@ describe("loadConfig", () => {
     expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(
       /embeddingDim/,
     );
-  });
-});
-
-describe("loadDsn", () => {
-  it("prefers KOSHA_DSN env over settings", () => {
-    const cwd = project({ "kosha": base });
-    expect(
-      loadDsn(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_DSN: "postgres://env/db" }),
-    ).toBe("postgres://env/db");
-  });
-
-  it("falls back to the settings namespace", () => {
-    const cwd = project({ "kosha": base });
-    expect(loadDsn(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toBe("postgres://global/db");
-  });
-
-  it("throws when no dsn is configured", () => {
-    const cwd = project({ "kosha": {} });
-    expect(() => loadDsn(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(/dsn/);
   });
 });

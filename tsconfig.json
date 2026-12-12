@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "allowJs": true
   },
-  "include": ["src/**/*.ts", "extensions/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "viewer/**/*.ts"]
+  "include": ["src/**/*.ts", "extensions/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGraphData } from "../viewer/graph";
+import { buildGraphData } from "./graph";
 
 const entities = [
   { id: "e1", kind: "human", name: "arjun" },

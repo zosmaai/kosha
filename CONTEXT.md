@@ -42,9 +42,3 @@ This is machine/deployment detail, not design — design lives in
   Distils each session through the same write path as `kosha_remember`.
 - State/logs are written under `~/.local/state/` (the in-flight run used
   `~/.local/state/pi-company-brain/` before the rename).
-
-## Viewer
-
-- `npm run viewer` → `http://127.0.0.1:8791` (port via `KOSHA_VIEWER_PORT`).
-- Localhost-only by design; the DSN stays server-side, embeddings never reach
-  the browser. Polls `/api/graph` every 60s.

@@ -1,11 +1,24 @@
-export const CATEGORY_COLORS = { fact: "#59d7ff", lesson: "#ff4d8d", howto: "#5cffb1" };
-export const KIND_COLORS = { human: "#ffc46b", agent: "#b18cff" };
+export interface GraphEntity { id: string; kind: string; name: string }
+export interface GraphMemory {
+  id: string; entity_id: string; category: string; content: string; status: string;
+  superseded_by: string | null;
+  /** Flat columns the SQL also returns. */
+  session_id?: string | null; machine?: string | null; cwd?: string | null; model?: string | null; by?: string | null;
+  created_at?: string;
+}
+export interface GraphFilters { entity: string; categories: string[]; activeOnly: boolean }
+
+export const CATEGORY_COLORS: Record<string, string> = { fact: "#59d7ff", lesson: "#ff4d8d", howto: "#5cffb1" };
+export const KIND_COLORS: Record<string, string> = { human: "#ffc46b", agent: "#b18cff" };
 
 /**
  * Pure graph builder: entities + memories rows -> { nodes, links } for 3d-force-graph.
  * filters = { entity: string ("" = all), categories: string[], activeOnly: boolean }
  */
-export function buildGraphData(data, filters) {
+export function buildGraphData(
+  data: { entities?: GraphEntity[]; memories?: GraphMemory[] },
+  filters: GraphFilters,
+) {
   const entities = data.entities ?? [];
   const memories = data.memories ?? [];
   const nameById = new Map(entities.map((e) => [e.id, e.name]));
