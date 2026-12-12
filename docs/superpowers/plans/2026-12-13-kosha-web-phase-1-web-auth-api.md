@@ -32,7 +32,7 @@ Every task ends green: `npm run typecheck && npm test` at the repo root, plus `n
 **Files:**
 - Modify: every `.ts` file under `src/`, `extensions/`, `scripts/`, `tests/`, `viewer/` (62 specifiers)
 
-- [ ] **Step 1: Confirm the count before changing anything**
+- [x] **Step 1: Confirm the count before changing anything**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha
@@ -41,7 +41,7 @@ grep -rEo 'from "\.{1,2}/[^"]*\.js"' src extensions scripts tests viewer | wc -l
 
 Expected: `62`.
 
-- [ ] **Step 2: Rewrite the specifiers**
+- [x] **Step 2: Rewrite the specifiers**
 
 ```bash
 node -e '
@@ -57,7 +57,7 @@ console.log(`rewrote ${n} files`);
 '
 ```
 
-- [ ] **Step 3: Verify nothing is left and the suite still passes**
+- [x] **Step 3: Verify nothing is left and the suite still passes**
 
 ```bash
 grep -rEo 'from "\.{1,2}/[^"]*\.js"' src extensions scripts tests viewer | wc -l   # expect 0
@@ -66,7 +66,7 @@ npm run typecheck && npm test
 
 Expected: typecheck clean, all tests pass. No test file changes — this is a mechanical rewrite.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add -A && git commit -m "Drop .js suffixes from relative imports (Turbopack does not map them)"
@@ -80,7 +80,7 @@ git add -A && git commit -m "Drop .js suffixes from relative imports (Turbopack 
 - Create: `web/` (generated), `web/vitest.config.mts`
 - Modify: `package.json`, `web/tsconfig.json`, `web/src/app/globals.css`, `web/package.json`
 
-- [ ] **Step 1: Add the workspace and the package `files` field to the root**
+- [x] **Step 1: Add the workspace and the package `files` field to the root**
 
 In `package.json`, after `"engines"`, add:
 
@@ -100,7 +100,7 @@ npx create-next-app@latest web --ts --tailwind --eslint --app --src-dir \
 
 Expected: `web/src/app/{layout.tsx,page.tsx,globals.css}` exists, `web/package.json` exists, **no** `web/package-lock.json` (the workspace owns it), and `web/AGENTS.md` does **not** exist.
 
-- [ ] **Step 2: Verify Cache Components really is off**
+- [x] **Step 2: Verify Cache Components really is off**
 
 ```bash
 grep -n "cacheComponents\|reactCompiler" web/next.config.ts || echo "off — correct"
@@ -108,7 +108,7 @@ grep -n "cacheComponents\|reactCompiler" web/next.config.ts || echo "off — cor
 
 Expected: `off — correct`. If the lines are present, the flag did not apply; delete them from `web/next.config.ts` before continuing.
 
-- [ ] **Step 3: Add shadcn and the runtime dependencies**
+- [x] **Step 3: Add shadcn and the runtime dependencies**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web
@@ -124,7 +124,7 @@ npm run build
 
 Expected: `build` succeeds; `web/components.json` has `"style": "ui-sdk-nova"`; `web/package.json` pins exact versions (no `^`); `node -e "console.log(require('./package.json').dependencies)"` lists `pg`.
 
-- [ ] **Step 4: Fix `globals.css` import order**
+- [x] **Step 4: Fix `globals.css` import order**
 
 Replace the first lines of `web/src/app/globals.css` so the ui-sdk layer stylesheet is first and `web.css` follows Tailwind. Keep everything from the shadcn token block onward untouched:
 
@@ -134,7 +134,7 @@ Replace the first lines of `web/src/app/globals.css` so the ui-sdk layer stylesh
 @import "@ui-sdk/core/web.css" layer(components);
 ```
 
-- [ ] **Step 5: Add the `@kosha/*` alias**
+- [x] **Step 5: Add the `@kosha/*` alias**
 
 In `web/tsconfig.json`, inside `compilerOptions.paths`, next to `"@/*": ["./src/*"]`:
 
@@ -150,7 +150,7 @@ cd /home/arjun/code/pi-packages/kosha/web && npx tsc --noEmit
 
 Expected: exit 0.
 
-- [ ] **Step 6: Add the web test config**
+- [x] **Step 6: Add the web test config**
 
 Create `web/vitest.config.mts` (`.mts`, because `web/package.json` has no `"type": "module"`):
 
@@ -178,7 +178,7 @@ cd /home/arjun/code/pi-packages/kosha && npm test && npm run typecheck
 
 Expected: root suite green, web reports "no test files found" — that is an error in vitest by default, so add `--passWithNoTests` to `web`'s `test` script for now and remove it in Task 5 when the first web test lands.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add -A && git commit -m "Scaffold web/ with create-next-app, shadcn ui-sdk base, workspace wiring"
@@ -192,7 +192,7 @@ git add -A && git commit -m "Scaffold web/ with create-next-app, shadcn ui-sdk b
 - Modify: `src/config.ts:1-86`, `tests/config.test.ts:20-70`, `tests/remember.test.ts:8-16`,
   `tests/backfill.test.ts:7-16`, `tests/extension.test.ts:5-14`
 
-- [ ] **Step 1: Update the failing config test**
+- [x] **Step 1: Update the failing config test**
 
 In `tests/config.test.ts`, replace the "missing" expectation (currently line 60-63) with:
 
@@ -214,7 +214,7 @@ and change the existing missing-keys assertion to:
       /endpoint.*llmModel.*embeddingModel.*embeddingDim/s,
 ```
 
-- [ ] **Step 2: Run it to see it fail**
+- [x] **Step 2: Run it to see it fail**
 
 ```bash
 npx vitest run tests/config.test.ts -t "does not require self"
@@ -222,7 +222,7 @@ npx vitest run tests/config.test.ts -t "does not require self"
 
 Expected: FAIL — `loadConfig` throws for the missing `self`.
 
-- [ ] **Step 3: Change the config**
+- [x] **Step 3: Change the config**
 
 In `src/config.ts`: add `allowedDomains: string[]` to `KoshaConfig`, make `self` optional (`self?: string`), drop `"self"` from `REQUIRED`, and add:
 
@@ -237,7 +237,7 @@ then include `allowedDomains` in the returned object. Keep `loadDsn` for now —
 
 `allowedDomains` is required, so every other `KoshaConfig` literal stops compiling: add `allowedDomains: [],` to the literals in `tests/backfill.test.ts` (line 9) and `tests/extension.test.ts` (line 6), and to the one in `tests/remember.test.ts` (line 7, which Step 5 also edits). Missing any of the three fails `npm run typecheck` in Step 7 and every later task.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 ```bash
 npx vitest run tests/config.test.ts
@@ -245,7 +245,7 @@ npx vitest run tests/config.test.ts
 
 Expected: PASS.
 
-- [ ] **Step 5: Make `remember` throw on a missing entity**
+- [x] **Step 5: Make `remember` throw on a missing entity**
 
 In `tests/remember.test.ts` add:
 
@@ -267,7 +267,7 @@ npx vitest run tests/remember.test.ts -t "throws when neither"
 
 Expected: FAIL.
 
-- [ ] **Step 6: Implement it**
+- [x] **Step 6: Implement it**
 
 In `src/remember.ts`, replace the `resolveEntity` call:
 
@@ -277,7 +277,7 @@ In `src/remember.ts`, replace the `resolveEntity` call:
   const entityId = await resolveEntity(db, entity, cfg.agentNames, input.kind);
 ```
 
-- [ ] **Step 7: Full suite and commit**
+- [x] **Step 7: Full suite and commit**
 
 ```bash
 npm run typecheck && npm test
@@ -291,7 +291,7 @@ git add -A && git commit -m "config: self optional, allowedDomains from env; rem
 **Files:**
 - Modify: `src/remember.ts:6-12`, `tests/remember.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 In `tests/remember.test.ts`, inside the existing insert case, capture the insert params. Add:
 
@@ -315,7 +315,7 @@ In `tests/remember.test.ts`, inside the existing insert case, capture the insert
   });
 ```
 
-- [ ] **Step 2: Run it**
+- [x] **Step 2: Run it**
 
 ```bash
 npx vitest run tests/remember.test.ts -t "provenance.by" && npx tsc --noEmit
@@ -323,7 +323,7 @@ npx vitest run tests/remember.test.ts -t "provenance.by" && npx tsc --noEmit
 
 Expected: vitest **passes** — it strips types, and `provenance` is spread into the JSONB column at runtime already. The failure is `tsc`: `by` is not in `Provenance`, so the literal is rejected and the run exits non-zero. That is what this step is for; do not expect a red test.
 
-- [ ] **Step 3: Add the field**
+- [x] **Step 3: Add the field**
 
 In `src/remember.ts`:
 
@@ -340,7 +340,7 @@ export interface Provenance {
 
 No other change: `provenance` is spread into the JSONB column already.
 
-- [ ] **Step 4: Run it, then the suite**
+- [x] **Step 4: Run it, then the suite**
 
 ```bash
 npx vitest run tests/remember.test.ts && npm run typecheck && npm test
@@ -348,7 +348,7 @@ npx vitest run tests/remember.test.ts && npm run typecheck && npm test
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A && git commit -m "remember: optional provenance.by records which person wrote a memory"
@@ -362,7 +362,7 @@ git add -A && git commit -m "remember: optional provenance.by records which pers
 - Create: `web/src/lib/pool.ts`, `web/src/lib/users.ts`, `web/src/lib/users.test.ts`
 - Test: `web/src/lib/users.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `web/src/lib/users.test.ts`:
 
@@ -433,7 +433,7 @@ describe("createUser", () => {
 });
 ```
 
-- [ ] **Step 2: Run it**
+- [x] **Step 2: Run it**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web && npx vitest run src/lib/users.test.ts
@@ -441,7 +441,7 @@ cd /home/arjun/code/pi-packages/kosha/web && npx vitest run src/lib/users.test.t
 
 Expected: FAIL — `./users` does not exist.
 
-- [ ] **Step 3: Create the pool**
+- [x] **Step 3: Create the pool**
 
 `web/src/lib/pool.ts` (no `server-only`: `tsx` runs `add-user.ts` through it):
 
@@ -457,7 +457,7 @@ export function getPool(): pg.Pool {
 }
 ```
 
-- [ ] **Step 4: Create `users.ts`**
+- [x] **Step 4: Create `users.ts`**
 
 `web/src/lib/users.ts`:
 
@@ -530,7 +530,7 @@ export async function createUser(
 }
 ```
 
-- [ ] **Step 5: Run the test**
+- [x] **Step 5: Run the test**
 
 ```bash
 npx vitest run src/lib/users.test.ts
@@ -538,7 +538,7 @@ npx vitest run src/lib/users.test.ts
 
 Expected: PASS (7 tests: 5 for `validateNewUser`, 2 for `createUser`).
 
-- [ ] **Step 6: Turn off `--passWithNoTests` and run both suites**
+- [x] **Step 6: Turn off `--passWithNoTests` and run both suites**
 
 Remove `--passWithNoTests` from `web`'s `test` script in `web/package.json`.
 
@@ -548,7 +548,7 @@ cd /home/arjun/code/pi-packages/kosha && npm test
 
 Expected: root suite green, 7 web tests green.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add -A && git commit -m "web: createUser with domain, entity and agent-name validation"
@@ -563,7 +563,7 @@ git add -A && git commit -m "web: createUser with domain, entity and agent-name 
   `web/src/app/api/auth/[...all]/route.ts`, `web/src/components/sign-in-button.tsx`
 - Modify: `web/src/app/page.tsx`, `web/.env.local.example`
 
-- [ ] **Step 1: Confirm the provider options this version actually supports**
+- [x] **Step 1: Confirm the provider options this version actually supports**
 
 The workspace hoists everything into the root `node_modules`, so `web/node_modules/better-auth` does not exist. Use `$(npm root)`:
 
@@ -576,7 +576,7 @@ grep -rn "hd?:\|hd:" "$R/@better-auth/core/dist" 2>/dev/null | head -5
 
 Expected: `disableSignUp` is found on the social provider config, and `hd` appears in the core typings. If no `hd` option is listed, **omit `hd`** — `disableSignUp` plus `createUser()`'s domain check already refuse strangers, and the spec's `hd` sentence is a belt-and-braces detail, not a behaviour change.
 
-- [ ] **Step 2: Write `auth.ts`**
+- [x] **Step 2: Write `auth.ts`**
 
 ```ts
 import { betterAuth } from "better-auth";
@@ -615,7 +615,7 @@ If TypeScript rejects `hd`, delete that spread — that is the only unsupported 
 
 `required: true` is safe because `disableSignUp` means social sign-in never inserts a user; `unique` is what gives `createUser()` a `23505` to map to `DuplicateUserError`. Check the generated DDL in Step 6 actually says `entity` is `NOT NULL` and `UNIQUE` — the field options are what produce it, and a nullable `entity` would silently allow two people to share one entity.
 
-- [ ] **Step 3: Add the route handler**
+- [x] **Step 3: Add the route handler**
 
 `web/src/app/api/auth/[...all]/route.ts`:
 
@@ -626,7 +626,7 @@ import { auth } from "@/lib/auth";
 export const { GET, POST } = toNextJsHandler(auth);
 ```
 
-- [ ] **Step 4: Write the sign-in page**
+- [x] **Step 4: Write the sign-in page**
 
 `web/src/app/page.tsx`:
 
@@ -717,7 +717,7 @@ export function SignInButton({ callbackURL }: { callbackURL: string }) {
 
 `callbackURL` is same-origin-relative and `safePath` has already rejected absolute and `//` values, so no `trustedOrigins` entry is needed for it. Add `NEXT_PUBLIC_BETTER_AUTH_URL=http://localhost:3000` to `web/.env.local.example` in Step 5.
 
-- [ ] **Step 5: Write the env example**
+- [x] **Step 5: Write the env example**
 
 `web/.env.local.example`:
 
@@ -741,7 +741,7 @@ GOOGLE_CLIENT_SECRET=
 
 Add `web/.gitignore` entry for `.env.local` if the generator did not already ignore it: `grep -n env web/.gitignore`.
 
-- [ ] **Step 6: Create the auth tables**
+- [x] **Step 6: Create the auth tables**
 
 The CLI ships separately from the library. `npx auth@1.7.30` **is** the right package: it exists on npm with bins `auth` and `better-auth`, depends on `better-auth@1.7.30`, and is what the spec means by `npx auth@<better-auth version> migrate`. `@better-auth/cli@1.4.21` is the older line and stops at 1.4.
 
@@ -763,7 +763,7 @@ psql "$KOSHA_DSN" -c '\d "user"' && psql "$KOSHA_DSN" -c '\d "session"' && psql 
 
 Expected: `user`, `session`, `account`, `verification`, `deviceCode`; `user.entity` `not null` + a `unique` constraint; `session.userId` and `account.userId` `ON DELETE CASCADE`. The cascade is what `/api/users/[id]`'s delete relies on. If anything disagrees, the sign-in walk in Task 14 Step 6 is what catches it.
 
-- [ ] **Step 7: Build and commit**
+- [x] **Step 7: Build and commit**
 
 `cp web/.env.local.example web/.env.local` and fill `KOSHA_DSN`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. A build without the secret still succeeds in Next 16.5.1, but only after `betterAuth()` logs a `BetterAuthError` at import time — that noise is the only warning you get, so set the file first.
 
@@ -779,7 +779,7 @@ cd /home/arjun/code/pi-packages/kosha && git add -A && git commit -m "web: Bette
 **Files:**
 - Create: `web/src/lib/session.ts`, `web/src/lib/session.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 `web/src/lib/session.test.ts`:
 
@@ -808,7 +808,7 @@ describe("getUser", () => {
 });
 ```
 
-- [ ] **Step 2: Run it**
+- [x] **Step 2: Run it**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web && npx vitest run src/lib/session.test.ts
@@ -816,7 +816,7 @@ cd /home/arjun/code/pi-packages/kosha/web && npx vitest run src/lib/session.test
 
 Expected: FAIL — `./session` does not exist.
 
-- [ ] **Step 3: Implement it**
+- [x] **Step 3: Implement it**
 
 `web/src/lib/session.ts`:
 
@@ -851,7 +851,7 @@ export async function getUser(headers: Headers, api: SessionApi = auth.api as un
 }
 ```
 
-- [ ] **Step 4: Run it**
+- [x] **Step 4: Run it**
 
 ```bash
 npx vitest run src/lib/session.test.ts && npx tsc --noEmit
@@ -859,7 +859,7 @@ npx vitest run src/lib/session.test.ts && npx tsc --noEmit
 
 Expected: PASS, 3 tests.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A && git commit -m "web: getUser maps a cookie or bearer session to its kosha entity"
@@ -874,7 +874,7 @@ git add -A && git commit -m "web: getUser maps a cookie or bearer session to its
   `web/src/app/api/remember/route.ts`, `web/src/app/api/recall/route.ts`, `web/src/app/api/profile/route.ts`
 - Modify: `web/src/lib/kosha.ts` (create)
 
-- [ ] **Step 1: Write the failing validation test**
+- [x] **Step 1: Write the failing validation test**
 
 `web/src/lib/validate.test.ts`:
 
@@ -919,7 +919,7 @@ describe("parseRecall", () => {
 });
 ```
 
-- [ ] **Step 2: Run it**
+- [x] **Step 2: Run it**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web && npx vitest run src/lib/validate.test.ts
@@ -927,7 +927,7 @@ cd /home/arjun/code/pi-packages/kosha/web && npx vitest run src/lib/validate.tes
 
 Expected: FAIL — `./validate` does not exist.
 
-- [ ] **Step 3: Implement validation and the HTTP helpers**
+- [x] **Step 3: Implement validation and the HTTP helpers**
 
 `web/src/lib/http.ts`:
 
@@ -1004,7 +1004,7 @@ export function parseRecall(url: URL): { query: string; entity?: string; categor
 }
 ```
 
-- [ ] **Step 4: Run the validation tests**
+- [x] **Step 4: Run the validation tests**
 
 ```bash
 npx vitest run src/lib/validate.test.ts
@@ -1012,7 +1012,7 @@ npx vitest run src/lib/validate.test.ts
 
 Expected: PASS.
 
-- [ ] **Step 5: Add the server-only deps module**
+- [x] **Step 5: Add the server-only deps module**
 
 `web/src/lib/kosha.ts`:
 
@@ -1043,7 +1043,7 @@ export function koshaDeps(): Deps {
 
 Check the real export names before writing: `grep -n "^export" src/embed.ts src/llm.ts`.
 
-- [ ] **Step 6: Write the three routes**
+- [x] **Step 6: Write the three routes**
 
 `web/src/app/api/remember/route.ts`:
 
@@ -1121,7 +1121,7 @@ export async function GET(request: Request) {
 
 Confirm the exported signatures first: `grep -n "export async function recall\|export async function profile" -A4 src/recall.ts src/profile.ts`.
 
-- [ ] **Step 7: Build, typecheck, test, commit**
+- [x] **Step 7: Build, typecheck, test, commit**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web && npx tsc --noEmit && npm run build
@@ -1139,7 +1139,7 @@ git add -A && git commit -m "web: /api/remember, /api/recall, /api/profile behin
 - Modify: `src/config.ts` (remove `loadDsn`), `tests/config.test.ts`, `package.json`, `tsconfig.json`,
   `README.md`, `AGENTS.md`, `CONTEXT.md`, `docs/setup.md`
 
-- [ ] **Step 1: Move the builder and its test**
+- [x] **Step 1: Move the builder and its test**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha
@@ -1147,7 +1147,7 @@ git mv viewer/graph.js web/src/lib/graph.ts
 git mv tests/viewer-graph.test.ts web/src/lib/graph.test.ts
 ```
 
-- [ ] **Step 2: Make the moved test compile**
+- [x] **Step 2: Make the moved test compile**
 
 In `web/src/lib/graph.test.ts`, change the import to `import { buildGraphData } from "./graph";`.
 
@@ -1176,7 +1176,7 @@ The two `const nodes = []` / `const links = []` lines need no annotation — Typ
 - `KIND_COLORS[entity.kind]` is TS7053 once `kind` is `string` — type `KIND_COLORS` as `Record<string, string>` (the `?? "#8b949e"` fallback stays).
 - `GRAPH_SQL` returns `created_at`, which `GraphMemory` above lacks — add `created_at?: string` to it, or the drop happens silently with no type error to warn you.
 
-- [ ] **Step 3: Run the moved test**
+- [x] **Step 3: Run the moved test**
 
 ```bash
 cd web && npx vitest run src/lib/graph.test.ts
@@ -1184,7 +1184,7 @@ cd web && npx vitest run src/lib/graph.test.ts
 
 Expected: PASS — same assertions as before the move.
 
-- [ ] **Step 4: Delete the rest of the viewer and its config**
+- [x] **Step 4: Delete the rest of the viewer and its config**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha
@@ -1196,7 +1196,7 @@ grep -rn "viewer" AGENTS.md CONTEXT.md README.md docs/ | head
 
 Prose mentions that also need editing, in all four files: `AGENTS.md:29` and `:39` (the `viewer/` layout line and `npm run viewer`), `CONTEXT.md:48` (`npm run viewer`, `KOSHA_VIEWER_PORT`), `README.md:62` and `:67`, `docs/setup.md`. `grep -rn loadDsn .` should return only `src/config.ts` and `tests/config.test.ts` by the time Step 5 is done.
 
-- [ ] **Step 5: Remove `loadDsn`**
+- [x] **Step 5: Remove `loadDsn`**
 
 ```bash
 npx vitest run tests/config.test.ts
@@ -1204,7 +1204,7 @@ npx vitest run tests/config.test.ts
 
 Expected: FAIL once the function is gone and its tests remain. Delete the `loadDsn` tests from `tests/config.test.ts`, then delete `loadDsn` from `src/config.ts`. Run `npm run typecheck && npm test` — expect green.
 
-- [ ] **Step 6: Write the graph route**
+- [x] **Step 6: Write the graph route**
 
 `web/src/app/api/graph/route.ts`:
 
@@ -1236,7 +1236,7 @@ export async function GET() {
 }
 ```
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha && npm run typecheck && npm test
@@ -1250,7 +1250,7 @@ git add -A && git commit -m "Port the graph builder into web/, delete viewer/, d
 **Files:**
 - Create: `web/src/app/api/users/route.ts`, `web/src/app/api/users/[id]/route.ts`
 
-- [ ] **Step 1: Write the collection route**
+- [x] **Step 1: Write the collection route**
 
 `web/src/app/api/users/route.ts`:
 
@@ -1291,7 +1291,7 @@ export async function POST(request: Request) {
 }
 ```
 
-- [ ] **Step 2: Write the item route**
+- [x] **Step 2: Write the item route**
 
 `web/src/app/api/users/[id]/route.ts`:
 
@@ -1318,7 +1318,7 @@ export async function DELETE(_request: Request, ctx: { params: Promise<{ id: str
 
 Sessions and accounts cascade because Better Auth's generated schema uses `ON DELETE CASCADE`; confirm after Task 6's migration with `psql "$KOSHA_DSN" -c '\\d session'`.
 
-- [ ] **Step 3: Verify by hand against the database (devserver)**
+- [x] **Step 3: Verify by hand against the database (devserver)**
 
 ```bash
 curl -i $WEB/api/users                       # 401 JSON, not a redirect
@@ -1327,7 +1327,7 @@ curl -i -H "authorization: Bearer $TOKEN" $WEB/api/users
 
 Expected: `401 {"error":"not signed in"}` and then a `users` array.
 
-- [ ] **Step 4: Build, test, commit**
+- [x] **Step 4: Build, test, commit**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web && npx tsc --noEmit && npm run build
@@ -1351,7 +1351,7 @@ sed -n '1,160p' "$(npm root)/@ui-sdk/core/skills/ui-sdk/SKILL.md"
 
 It lists the exact component names and props for `0.1.0-beta.25`. Use its `Button`, `Input`, `Textarea`, `Select`, `Dialog`, `Toast`, `Field`. Use shadcn `Card`, `Table`, `Badge` only for layout.
 
-- [ ] **Step 1: Shared shell and sign-in guard**
+- [x] **Step 1: Shared shell and sign-in guard**
 
 `web/src/components/shell.tsx`:
 
@@ -1386,7 +1386,7 @@ export function Shell({ user, children }: { user: CurrentUser; children: React.R
 }
 ```
 
-- [ ] **Step 2: `/memories`**
+- [x] **Step 2: `/memories`**
 
 `web/src/app/memories/page.tsx` — server component that guards and renders the form plus a search results table:
 
@@ -1413,7 +1413,7 @@ export default async function Memories({ searchParams }: { searchParams: Promise
 
 `web/src/components/memory-form.tsx` stays a client component that calls `/api/recall` and `/api/remember` with `fetch` and renders results in a shadcn `Table`; it owns the search input, the category `Select` from ui-sdk, a `Textarea` for content, and a `Toast` on save. Keep it under 120 lines; if it grows, split the results table into `memory-table.tsx`.
 
-- [ ] **Step 3: `/profile/[entity]`**
+- [x] **Step 3: `/profile/[entity]`**
 
 ```tsx
 import { headers } from "next/headers";
@@ -1453,11 +1453,11 @@ export default async function ProfilePage({ params }: { params: Promise<{ entity
 
 Confirm `MemoryEntry` exposes `id` and `content` (`grep -n "interface\|id:" src/profile.ts`).
 
-- [ ] **Step 4: `/users`**
+- [x] **Step 4: `/users`**
 
 Server page guards, reads the list with the same SQL as `/api/users`, and renders `<UsersAdmin initial={users} />`. `users-admin.tsx` posts to `/api/users`, deletes via `/api/users/:id`, and shows `error` text from the response body. It must disable the delete control for the signed-in user's own row rather than relying on the 400.
 
-- [ ] **Step 5: `/device`**
+- [x] **Step 5: `/device`**
 
 Server page with no sign-in redirect (it is the approval page): read `user_code` from `searchParams`, show it, and render `<DeviceForm code={code} signedIn={Boolean(user)} />`. `device-form.tsx` calls Better Auth's device endpoints:
 
@@ -1474,7 +1474,7 @@ grep -rn "approve\|deny" "$R/better-auth/dist/plugins/device-authorization/route
 
 Expected: `routes.mjs` with `/device/approve` and `/device/deny` taking `{ userCode }`. If 1.7.30 differs from that, use what it shows and note it in the commit message.
 
-- [ ] **Step 6: Build and commit**
+- [x] **Step 6: Build and commit**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web && npx tsc --noEmit && npm run lint && npm run build
@@ -1488,7 +1488,7 @@ cd .. && git add -A && git commit -m "web: memories, profile, users and device p
 **Files:**
 - Create: `web/src/app/graph/page.tsx`, `web/src/components/graph-canvas.tsx`
 
-- [ ] **Step 1: Server page**
+- [x] **Step 1: Server page**
 
 ```tsx
 import { headers } from "next/headers";
@@ -1508,7 +1508,7 @@ export default async function GraphPage() {
 }
 ```
 
-- [ ] **Step 2: Client canvas**
+- [x] **Step 2: Client canvas**
 
 `web/src/components/graph-canvas.tsx` must be `"use client"` and load the library inside an effect, because `3d-force-graph` touches `window` at import time:
 
@@ -1550,7 +1550,7 @@ export function GraphCanvas() {
 
 If `_destructor` does not exist in `1.80.3` — check it in the hoisted copy, `grep -rn "_destructor" "$(npm root)/3d-force-graph/dist/*.d.ts"` — call `.graphData({ nodes: [], links: [] })` on cleanup instead.
 
-- [ ] **Step 3: Build, check in a browser, commit**
+- [x] **Step 3: Build, check in a browser, commit**
 
 ```bash
 npm run build && npm run start &
@@ -1571,7 +1571,7 @@ git add -A && git commit -m "web: 3D graph page over /api/graph"
 - Create: `web/scripts/add-user.ts`
 - Modify: `web/package.json` (script), root `package.json` (nothing)
 
-- [ ] **Step 1: Write the script**
+- [x] **Step 1: Write the script**
 
 ```ts
 import { loadConfig } from "@kosha/config";
@@ -1622,7 +1622,7 @@ void main().catch((error) => {
 });
 ```
 
-- [ ] **Step 2: Wire the script**
+- [x] **Step 2: Wire the script**
 
 In `web/package.json` scripts: `"add-user": "tsx --env-file-if-exists=.env.local scripts/add-user.ts"`.
 
@@ -1636,7 +1636,7 @@ npm run add-user -w web -- --email bad --name "Test" --entity test            # 
 Run these against devserver's database, not a laptop. Delete the test row afterwards:
 `psql "$KOSHA_DSN" -c "DELETE FROM \\"user\\" WHERE email = 'test@zosma.ai'"`.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add -A && git commit -m "web: add-user script for the first user"
@@ -1649,17 +1649,17 @@ git add -A && git commit -m "web: add-user script for the first user"
 **Files:**
 - Create: `web/README.deploy.md` (or a `## Web` section in the root `README.md`), `CONTEXT.md` (corrected), `docs/setup.md` (corrected)
 
-- [ ] **Step 1: Build and start on devserver**
+- [x] **Step 1: Build and start on devserver**
 
 ```bash
 ssh zosma@devserver 'cd ~/code/pi-packages/kosha && npm ci && npm run build -w web'
 ```
 
-- [ ] **Step 2: Environment file**
+- [x] **Step 2: Environment file**
 
 `/home/zosma/.config/kosha-web.env`, mode `0600`, holding every key from the spec's **Server** block. `KOSHA_GLOBAL_SETTINGS=/dev/null` matters: without it the service user's pi settings leak in.
 
-- [ ] **Step 3: systemd user service**
+- [x] **Step 3: systemd user service**
 
 `~/.config/systemd/user/kosha-web.service`:
 
@@ -1685,7 +1685,7 @@ loginctl enable-linger zosma
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8791/        # 200
 ```
 
-- [ ] **Step 4: Publish on the tailnet**
+- [x] **Step 4: Publish on the tailnet**
 
 ```bash
 tailscale serve --bg --https=8791 http://127.0.0.1:8791
@@ -1696,7 +1696,7 @@ Add the Google redirect URI `https://devserver.tail3ff43a.ts.net:8791/api/auth/c
 
 `npm run start` does not re-read `.env.local` in production; the systemd `EnvironmentFile` is the only source. A missing `NEXT_PUBLIC_BETTER_AUTH_URL` leaves the client posting to its own origin, which happens to be right here — but it breaks if the tailnet name changes.
 
-- [ ] **Step 5: Fix the docs the spec calls out**
+- [x] **Step 5: Fix the docs the spec calls out**
 
 `CONTEXT.md` and `docs/setup.md` currently disagree with the live database (image, port, user, database, password, dimension). Correct them from the running container, not from memory:
 
@@ -1715,7 +1715,7 @@ Also add the `web/` section to `README.md`: what runs where, how to add a person
 - adding and removing a person on `/users` works, and removing yourself is refused;
 - the graph renders and a supersede edge appears for a corrected memory.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add -A && git commit -m "docs: phase-1 deployment, corrected database facts, web section in README"
