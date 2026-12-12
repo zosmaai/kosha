@@ -1,0 +1,34 @@
+{
+  "name": "pi-company-brain",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Centralised, curated company memory for pi — humans and agents, one Postgres",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "pi": {
+    "extensions": ["./extensions/company-brain.ts"]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "migrate": "tsx scripts/migrate.ts",
+    "backfill": "tsx scripts/backfill.ts"
+  },
+  "dependencies": {
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@types/node": "^24.13.3",
+    "@types/pg": "^8.15.5",
+    "tsx": "^4.20.6",
+    "typebox": "1.3.27",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}
