@@ -16,6 +16,7 @@ export const auth = betterAuth({
       clientId: process.env.GOOGLE_CLIENT_ID ?? "",
       clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
       disableSignUp: true,
+      includeGrantedScopes: false,
       ...(domains.length === 1 ? { hd: domains[0] } : {}),
     },
   },
