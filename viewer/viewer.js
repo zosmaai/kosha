@@ -88,20 +88,9 @@ const graph = new ForceGraph3D(document.getElementById("graph"), {
   .linkColor((l) => (l.kind === "supersede" ? "#ffb347" : "#9fb4ff"))
   .linkWidth((l) => (l.kind === "supersede" ? 1.6 : 0.6))
   .linkOpacity(0.35)
-  .linkCurvature(0.15)
   .linkDirectionalParticles((l) => (l.kind === "supersede" ? 3 : 0), 3)
   .linkDirectionalParticleColor(() => "#ffb347")
-  .onNodeClick((n) => {
-    showDetails(n);
-    const near = new Set([n.id]);
-    for (const l of graph.graphData().links) {
-      const s = typeof l.source === "object" ? l.source.id : l.source;
-      const t = typeof l.target === "object" ? l.target.id : l.target;
-      if (s === n.id) near.add(t);
-      if (t === n.id) near.add(s);
-    }
-    graph.cameraPosition({ x: 0, y: 0, z: 140 }, { x: 0, y: 0, z: 0 }, 600);
-  })
+  .onNodeClick((n) => showDetails(n))
   .onBackgroundClick(hideDetails);
 
 // deep space: fog for depth, starfield shell, nebula haze — all inside the library's scene
@@ -210,9 +199,15 @@ function hideDetails() {
   panel.classList.remove("open");
 }
 
+let lastSig = "";
 function render() {
   const { nodes, links } = buildGraphData(state.data, state.filters);
-  graph.graphData({ nodes, links });
+  // rebuild only on change: graphData() resets and reheats the whole layout
+  const sig = `${nodes.length}|${links.length}|${nodes[nodes.length - 1]?.id}`;
+  if (sig !== lastSig) {
+    lastSig = sig;
+    graph.graphData({ nodes, links });
+  }
 
   const selected = entitySelect.value;
   entitySelect.innerHTML =
