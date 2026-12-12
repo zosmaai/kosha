@@ -1,0 +1,21 @@
+import { headers } from "next/headers";
+import { errorResponse, json } from "@/lib/http";
+import { koshaDeps } from "@/lib/kosha";
+import { getUser } from "@/lib/session";
+import { BadInput } from "@/lib/validate";
+import { CATEGORIES, type Category } from "@kosha/types";
+import { profile } from "@kosha/profile";
+
+export async function GET(request: Request) {
+  if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
+  try {
+    const url = new URL(request.url);
+    const entity = (url.searchParams.get("entity") ?? "").trim();
+    if (!entity) throw new BadInput("entity is required");
+    const raw = url.searchParams.get("category");
+    const category = raw && CATEGORIES.includes(raw as Category) ? (raw as Category) : undefined;
+    return json(await profile({ db: koshaDeps().db }, { entity, category }));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
