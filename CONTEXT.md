@@ -7,12 +7,10 @@ This is machine/deployment detail, not design — design lives in
 ## Database
 
 - **Host:** devserver (`zosma@devserver`, Tailscale `100.98.23.124`).
-- **Container:** Docker `company-brain-db`, `postgres:16-alpine`, port `5432`.
-  (Named `company-brain-db` at creation; the repo docs use `kosha-db` as the
-  intended name going forward.)
-- **Database / user:** `company_brain` / `zosma`, trust auth on the Docker
-  network — **no password**.
-- **DSN:** `postgres://zosma@100.98.23.124:5432/company_brain`, supplied via the
+- **Container:** Docker `company-brain-db`, `pgvector/pgvector:0.8.7-pg18-trixie`,
+  port `5435`.
+- **Database / user:** `brain` / `brain`, password `brain`.
+- **DSN:** `postgres://brain:brain@100.98.23.124:5435/brain`, supplied via the
   `KOSHA_DSN` env var (never committed). Reachable from omarchy over Tailscale.
 - **Schema:** applied by `npm run migrate` (`scripts/migrate.ts`). Tables:
   `entities`, `memories`, plus pgvector + FTS indexes.
@@ -24,7 +22,7 @@ This is machine/deployment detail, not design — design lives in
 - **Model ids are not stable.** List them:
   `curl -s http://100.73.184.79:8001/v1/models`. Configure
   `KOSHA_LLM_MODEL` / `KOSHA_EMBEDDING_MODEL` explicitly.
-- **Embeddings:** `qwen3-embedding-8b`, dim `4096` (`KOSHA_EMBEDDING_DIM`).
+- **Embeddings:** `embeddinggemma-2`, dim `768` (`KOSHA_EMBEDDING_DIM`).
 
 ## Configuration
 

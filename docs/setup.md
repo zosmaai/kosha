@@ -5,7 +5,7 @@
 Kosha lives in one Postgres with pgvector ≥ 0.8, on devserver:
 
 ```bash
-ssh zosma@100.98.23.124 'docker run -d --name kosha-db \
+ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
   -e POSTGRES_PASSWORD=brain -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
   -p 100.98.23.124:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```

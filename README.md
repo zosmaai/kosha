@@ -52,6 +52,21 @@ LLM calls (supersede/duplicate judgement, backfill distillation) and embeddings
 go to an OpenAI-compatible endpoint (llama-swap on local GPUs). Model ids are
 never assumed — configured explicitly. See [CONTEXT.md](CONTEXT.md).
 
+## Web
+
+A Next.js app in `web/` serves kosha over the tailnet: a 3D graph,
+search/save memories, entity profiles, people administration, and the device
+approval page. It runs on devserver — deployment steps are in
+[web/README.deploy.md](web/README.deploy.md). It shares the same Postgres as
+the pi extension; the extension still talks to Postgres directly until phase 2,
+when it moves to the web API.
+
+Add a person with the add-user script on devserver:
+
+```bash
+npm run add-user -w web -- --email someone@zosma.ai --name "Someone" --entity someone
+```
+
 ## Setup
 
 See [docs/setup.md](docs/setup.md).
