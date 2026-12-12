@@ -1,7 +1,7 @@
 # Kosha Web — Design Spec
 
 **Date:** 2026-12-13
-**Status:** Draft, awaiting user review
+**Status:** Draft, revised after review; awaiting user approval
 **Scope:** Team access to kosha without sharing database credentials: a Next.js
 web app on devserver that owns the database, and a pi extension that talks to
 it over Tailscale.
@@ -17,26 +17,37 @@ the database no longer accepts connections from the tailnet.
 
 - **Next.js 16** (App Router, React 19), **Tailwind CSS v4** (CSS config, no
   `tailwind.config.ts`)
-- **ui-sdk** (`@ui-sdk/react` + `@ui-sdk/core`) for every interactive
-  component: Button, Input, Textarea, Select, Dialog, Menu, Command, Tabs,
-  Toast, Timeline, Field. Styled with Tailwind using the shadcn tokens.
+- **ui-sdk** (`@ui-sdk/react` + `@ui-sdk/core`, pinned exactly to
+  `0.1.0-beta.25`) for every interactive component: Button, Input, Textarea,
+  Select, Dialog, Menu, Tabs, Toast, Field. Styled with Tailwind using the
+  shadcn tokens.
 - **shadcn/ui** only for look and layout: theme tokens (CSS variables), Card,
   Table, Badge, Separator, page shell. No interactive shadcn component is
   installed, so no component exists twice.
-- **Better Auth** with plugins `bearer` and `deviceAuthorization`, Postgres
-  adapter on the kosha database
+- **Better Auth** (pinned exact version, e.g. `1.7.30`) with plugins `bearer`
+  and `deviceAuthorization`, Postgres adapter on the kosha database
 - **3d-force-graph** for the graph page, ported from `viewer/`
 
 ## Repository layout
 
-npm workspaces: the root package `@zosmaai/kosha` (unchanged `src/`, the
-extension, scripts) and `web/`. `web/` imports kosha modules as
-`@zosmaai/kosha/src/...` with `transpilePackages: ["@zosmaai/kosha"]`.
+npm workspaces: the root package `@zosmaai/kosha` (core `src/`, the extension,
+scripts) and `web/`.
+
+`web/` imports core modules through a tsconfig path alias `@kosha/*` →
+`../src/*`, with `turbopack.root: ".."` in `next.config.ts`. For this to build,
+the relative imports in `src/` drop their `.js` suffix (17 imports today):
+Turbopack does not map `.js` to `.ts` (vercel/next.js#82945). The root
+`tsconfig.json` already uses `moduleResolution: "bundler"`, and tsx, jiti and
+vitest resolve imports without an extension. `web/` does not depend on
+`@zosmaai/kosha` as a package, which would mean a symlink back to the repo.
+
+The root `package.json` gets a `files` field (`src`, `extensions`, `scripts`,
+`README.md`) so `web/` never ships in the pi package.
 
 ```
 kosha/
-  package.json            # adds "workspaces": ["web"]
-  src/                    # unchanged core, plus config split below
+  package.json            # adds "workspaces": ["web"] and "files"
+  src/                    # core; changes listed under "Core changes"
   extensions/kosha.ts     # becomes an HTTP client
   extensions/client.ts    # API client + token store
   scripts/                # migrate, backfill
@@ -55,23 +66,37 @@ kosha/
       api/graph/route.ts
       api/users/route.ts          # GET list, POST add
       api/users/[id]/route.ts     # DELETE
-    proxy.ts              # redirects requests without a session cookie to /
     lib/auth.ts           # Better Auth config
     lib/kosha.ts          # server-only deps: db, embedder, judge, config
-    lib/session.ts        # requireUser(): session → { user, entity } or 401
-    lib/users.ts          # createUser(): validation + insert
+    lib/session.ts        # getUser(): session (cookie or bearer) → { user, entity } | null
+    lib/users.ts          # createUser(): validation + insert; no `server-only` import (tsx runs it)
     scripts/add-user.ts   # first user only; calls createUser()
     components/
 ```
 
-`viewer/` and the `npm run viewer` script are deleted. The graph-building
-logic in `viewer/graph.js` moves to `web/` with its test.
+There is no `proxy.ts`. A proxy would have to skip `/api/auth/*`, bearer calls
+and static files, and it would still skip Server Functions. Instead, every page
+calls `getUser()` and redirects to `/?callbackURL=<its own path and query>`
+when there is no user. Every API route and Server Function calls `getUser()`
+and returns `401` when there is no user. `/device?user_code=…` keeps its code
+through sign-in this way.
+
+`viewer/` and the `npm run viewer` script are deleted, along with `loadDsn`
+(`src/config.ts`), its tests, and the `viewer/**` entry in `tsconfig.json`. The
+graph-building logic in `viewer/graph.js` moves to `web/` with its test.
+
+## Core changes
+
+The few changes to `src/`:
+
+- Relative imports lose their `.js` suffix (see above).
+- `src/config.ts`: `self` is no longer required. `remember` throws
+  `"no entity"` when neither `input.entity` nor `cfg.self` is set. The server
+  always passes an entity, so it never needs `self`. `loadDsn` is removed.
+- `src/remember.ts`: `Provenance` gets an optional `by: string`.
+- The graph query (from `viewer/server.ts`) also selects `provenance->>'by'`.
 
 ## Configuration
-
-`src/config.ts` changes: `self` is no longer required. `remember` throws
-`"no entity"` when neither `input.entity` nor `cfg.self` is set. The server
-always passes an entity, so it never needs `self`.
 
 **Server** (devserver, environment file of the service, never committed):
 
@@ -80,11 +105,12 @@ KOSHA_DSN               # postgres on 127.0.0.1 after lockdown
 KOSHA_ENDPOINT          # http://100.73.184.79:8001/v1
 KOSHA_LLM_MODEL
 KOSHA_EMBEDDING_MODEL
-KOSHA_EMBEDDING_DIM
+KOSHA_EMBEDDING_DIM     # ≤ 2000 (src/migrate.ts rejects more)
 KOSHA_AGENT_NAMES       # company-wide list, moves from per-machine config
 KOSHA_ALLOWED_DOMAINS   # e.g. zosma.ai; comma list; empty = any domain
+KOSHA_GLOBAL_SETTINGS=/dev/null   # ignore the service user's pi settings
 BETTER_AUTH_SECRET
-BETTER_AUTH_URL         # https://devserver.tail3ff43a.ts.net
+BETTER_AUTH_URL         # https://devserver.tail3ff43a.ts.net:8791
 GOOGLE_CLIENT_ID
 GOOGLE_CLIENT_SECRET
 ```
@@ -92,7 +118,7 @@ GOOGLE_CLIENT_SECRET
 **Client** (each team member's `~/.pi/agent/settings.json`):
 
 ```json
-{ "kosha": { "url": "https://devserver.tail3ff43a.ts.net" } }
+{ "kosha": { "url": "https://devserver.tail3ff43a.ts.net:8791" } }
 ```
 
 That is the whole client config. Model ids, DSN and agent names live only on
@@ -103,46 +129,50 @@ the server.
 ### Browser
 
 - Google is the only provider, with `disableSignUp: true` (not
-  `disableImplicitSignUp`, which a client can bypass).
-- Google sign-in links to a pre-created user row because account linking is on
-  by default and Google reports verified emails. Since better-auth 1.6.11 the
-  local row must have `emailVerified = true`, or sign-in fails with
-  `account_not_linked`.
+  `disableImplicitSignUp`, which a client can bypass). Unknown Google accounts
+  are refused.
+- Google sign-in links to a pre-created user only when the local row has
+  `emailVerified = true` (checked in 1.7.30), so `createUser()` sets it.
 - Email domains come from `KOSHA_ALLOWED_DOMAINS`, never hardcoded, so another
-  company deploys with its own domain. When it is set: adding a user with an
-  email outside it is rejected, a `databaseHooks.session.create.before` hook
-  refuses sign-in for such an email (covers users added before the list
-  changed), and with exactly one domain Google gets the `hd` hint.
+  company deploys with its own domain. When it is set, `createUser()` rejects
+  an email outside it. With exactly one domain, Google's `hd` option is set;
+  Better Auth enforces it, so only accounts of that Workspace domain can sign
+  in. There is no sign-in hook: when the domain list shrinks, remove those
+  people on `/users`, which deletes their sessions too.
+- Better Auth's error redirect (`onAPIError.errorURL`) is `/`, so errors such
+  as "signup disabled" show on the sign-in page.
 - Every signed-in user has full access. No roles, no admin plugin.
-- `proxy.ts` does the cheap cookie redirect; every page and API route still
-  calls `requireUser()` for the real check.
 
 ### Users and entities
 
 The Better Auth `user` table gets one extra field, `entity` (string, required,
-`input: false`): the kosha entity name of that person, e.g. `arjun`.
+unique, `input: false`): the kosha entity name of that person, e.g. `arjun`.
 
 People are managed on the **Users page** (`/users`): list, add, remove. Any
 signed-in user can use it (everyone is admin). Adding takes email, name and
-entity, and inserts a row with `id`, `name`, `email`, `emailVerified = true`,
-`entity`, timestamps. Validation, shared by page and script, lives in one
-function `createUser()`:
+entity. One function `createUser()`, shared by page and script, validates and
+then inserts through Better Auth's `internalAdapter.createUser()` with
+`emailVerified = true`, so the email is lowercased the way Google sign-in looks
+it up. Validation:
 
-- email well formed, unique, and inside `KOSHA_ALLOWED_DOMAINS` when set
-- entity matches `^[a-z0-9][a-z0-9-]*$`
+- email well formed and inside `KOSHA_ALLOWED_DOMAINS` when set
+- entity matches `^[a-z0-9][a-z0-9-]*$` and is not in `KOSHA_AGENT_NAMES`
+  (those become agent entities)
+- a duplicate email or entity is a `409`
 
-Removing deletes the user row; sessions and accounts cascade, so their pi
-token stops working at the next call. A user cannot remove themselves, so the
-last user can never lock everyone out. Removing a user does not touch their
-kosha memories or entity.
+Removing deletes the user row; sessions and accounts cascade
+(`ON DELETE CASCADE`), so their pi token stops working at the next call. A user
+cannot remove themselves, so the last user can never lock everyone out.
+Removing a user does not touch their kosha memories or entity.
 
-`npm run add-user -w web -- --email x@zosma.ai --name "X" --entity x` calls the same
-`createUser()`. It exists only to add the first user, on devserver, before
+`npm run add-user -w web -- --email x@zosma.ai --name "X" --entity x` calls the
+same `createUser()`. It exists only to add the first user, on devserver, before
 anyone can sign in.
 
 ### pi extension: device login
 
-Better Auth's `deviceAuthorization` plugin, client id `kosha-pi`.
+Better Auth's `deviceAuthorization` plugin; `validateClient` accepts only the
+client id `kosha-pi`.
 
 1. The user runs `/kosha-login` in pi. The extension requests a device code
    and prints the user code and `<url>/device`, and opens the browser.
@@ -155,15 +185,18 @@ Better Auth's `deviceAuthorization` plugin, client id `kosha-pi`.
 Sessions last 30 days and roll: any use after a day extends them
 (`expiresIn: 30d`, `updateAge: 1d`). A token idle for 30 days expires.
 
-When there is no token or the server answers 401, the tool returns the text
-`kosha: not signed in — run /kosha-login`. It never throws, so recall never
-fails a task.
+Every request has a timeout (`AbortSignal.timeout`, 10 s; `/kosha-login`
+polling has its own deadline). The tools never throw, so recall never fails a
+task. They return text instead:
+
+- no token or `401`: `kosha: not signed in — run /kosha-login`
+- network error, timeout or `5xx`: `kosha: server unavailable (<reason>)`
 
 ## API contract
 
-All routes need a session (cookie or bearer). JSON in, JSON out. Errors:
-`400 { error }` for bad input, `401 { error }` without a session,
-`500 { error }` otherwise.
+All routes except `/api/auth/*` need a session (cookie or bearer). JSON in,
+JSON out. Errors: `400 { error }` for bad input, `401 { error }` without a
+session, `409 { error }` for duplicates, `500 { error }` otherwise.
 
 **`POST /api/remember`**
 
@@ -175,6 +208,7 @@ All routes need a session (cookie or bearer). JSON in, JSON out. Errors:
   entity?: string;            // default: the signed-in user's entity
   kind?: "human" | "agent";
   provenance: { session_id: string | null; machine: string; cwd: string; model: string | null };
+                              // each string ≤ 500 chars
 }
 // response: RememberResult from src/remember.ts
 ```
@@ -183,17 +217,19 @@ The server adds `by: <user entity>` to the stored provenance, so a memory
 written for an agent still records which person's session wrote it.
 
 **`GET /api/recall?q=&entity=&category=&limit=`** — `limit` 1..50, default 10.
-Response `{ results: RecallHit[] }`.
+Response `{ results: MemoryHit[] }`.
 
-**`GET /api/profile?entity=&category=`** — response: the `profile()` result.
+**`GET /api/profile?entity=&category=`** — `entity` required. Response: the
+`profile()` result.
 
 **`GET /api/graph`** — response: today's `viewer/server.ts` shape
-`{ entities, memories, generated_at }`.
+`{ entities, memories, generated_at }`, plus `by` per memory.
 
 **`GET /api/users`** — `{ users: { id, name, email, entity, createdAt }[] }`.
 
 **`POST /api/users`** — body `{ email, name, entity }`; `createUser()`
-validation; `201 { user }`, `400` on invalid input, `409` on duplicate email.
+validation; `201 { user }`, `400` on invalid input, `409` on duplicate email or
+entity.
 
 **`DELETE /api/users/:id`** — `204`; `400` when `id` is the caller.
 
@@ -203,10 +239,10 @@ The extension formats these responses into the same text it returns today.
 
 | Route | Content |
 |-------|---------|
-| `/` | Google sign-in; redirects to `/graph` when signed in |
+| `/` | Google sign-in; goes to `callbackURL` or `/graph` when signed in |
 | `/graph` | 3D graph of entities and memories |
-| `/memories` | Search (Command palette), results table, form to add a memory |
-| `/profile/[entity]` | Entries grouped by category; Timeline of superseded versions |
+| `/memories` | Search input, results table, form to add a memory |
+| `/profile/[entity]` | Current entries grouped by category |
 | `/device` | Enter or confirm a device code, approve or deny |
 | `/users` | List people; add (email, name, entity); remove |
 
@@ -215,23 +251,35 @@ Memories added from the web carry provenance
 
 ## Deployment
 
+Ports were checked on devserver on 2026-12-13: 443 already serves
+`127.0.0.1:3000`, and 8443 is a public Funnel to `127.0.0.1:4100`. 8791 is free
+locally and in `tailscale serve`.
+
 - devserver, Node under a systemd user service `kosha-web`, running
-  `next start -H 127.0.0.1 -p 3000`.
-- `tailscale serve` publishes it as `https://devserver.tail3ff43a.ts.net`
-  (port 443; if 443 is already served on devserver, 8443). Google needs https
-  and a real domain for the redirect URI; `ts.net` qualifies. Binding to
-  localhost makes "Tailscale only" true.
-- Google redirect URI: `https://devserver.tail3ff43a.ts.net/api/auth/callback/google`.
-- Auth tables are created once with `npx @better-auth/cli migrate`; kosha
-  tables keep `npm run migrate`.
+  `next start -H 127.0.0.1 -p 8791`.
+- `tailscale serve --bg --https=8791 http://127.0.0.1:8791` publishes it as
+  `https://devserver.tail3ff43a.ts.net:8791`, tailnet only (no Funnel). Google
+  needs https and a real domain for the redirect URI; `ts.net` qualifies.
+  Binding to localhost makes "Tailscale only" true.
+- Google redirect URI:
+  `https://devserver.tail3ff43a.ts.net:8791/api/auth/callback/google`.
+- Auth tables are created once with `npx auth@<better-auth version> migrate`
+  (the old `@better-auth/cli` stops at 1.4); kosha tables keep `npm run migrate`.
 
 ## Database lockdown
 
-1. Confirm which container is live (`docs/setup.md` says `kosha-db` on 5435,
-   dim 768; `CONTEXT.md` says `company-brain-db` on 5432, dim 4096) and fix
-   whichever doc is wrong.
-2. Dump the database.
-3. Rebind the container's port to `127.0.0.1:5435` and rotate the password.
+The live database, checked on devserver: container `company-brain-db`, image
+`pgvector/pgvector:0.8.7-pg18-trixie`, listening on `100.98.23.124:5435`, user
+and database `brain`, data in the unnamed Docker volume `ad915865…` mounted at
+`/var/lib/postgresql`. `CONTEXT.md` is wrong about image, port, user, database,
+password and dimension; `docs/setup.md` only about the container name. Phase 1
+fixes both docs.
+
+1. Dump the database and record row counts per table.
+2. Recreate the container with the port bound to `127.0.0.1:5435`, mounting the
+   same volume (`-v ad915865…:/var/lib/postgresql`); a plain `docker run`
+   would start empty. Compare row counts with step 1.
+3. Rotate the password and update `KOSHA_DSN` in the service environment.
 4. Remove the DSN and password from `docs/setup.md` and every spec.
 
 `migrate`, `backfill` and `add-user` run on devserver only. Backfill from
@@ -242,29 +290,35 @@ with `--entity`.
 
 One spec, three phases, each shippable:
 
-1. **Web + auth + API** — workspace, config split, Better Auth, pages, API
-   routes, Users page, add-user, service and `tailscale serve`. The direct-DB extension
-   keeps working meanwhile.
+1. **Web + auth + API** — extensionless imports, workspace, core changes,
+   Better Auth, pages, API routes, Users page, add-user, service and
+   `tailscale serve`, `CONTEXT.md` and `docs/setup.md` database facts fixed.
+   The direct-DB extension keeps working meanwhile.
 2. **Extension API mode** — HTTP client, `/kosha-login`, token store; the
    extension stops importing `src/db`.
 3. **Lockdown** — the four steps above, only after phase 2 works on every
-   team machine (until then 5435 stays open on the tailnet); docs (`setup.md`, `AGENTS.md`,
-   `CONTEXT.md`) rewritten for the new setup.
+   team machine (until then 5435 stays open on the tailnet); docs (`setup.md`,
+   `AGENTS.md`, `CONTEXT.md`) rewritten for the new setup.
 
 ## Testing
 
 - Unit (vitest, no DB): config without `self`; `remember` without entity
-  throws; API input validation; `requireUser` maps session to entity and
-  rejects missing ones; `createUser()` rejects bad email, out-of-list domain
-  and bad entity; delete-self is refused; extension client formats responses and maps 401 to
-  the sign-in text; token file written with mode `0600`; graph builder (moved
-  test).
+  throws; API input validation, including provenance length; `getUser` maps a
+  session to its entity and returns null without one; `createUser()` rejects
+  bad email, out-of-list domain, bad entity and agent names, and maps a
+  duplicate email or entity to 409; delete-self is refused; extension client
+  formats responses, maps 401 to the sign-in text and network error, timeout
+  and 5xx to the unavailable text; token file written with mode `0600`; graph
+  builder (moved test).
 - Manual on devserver: unknown Google account is rejected; pre-created user
-  signs in; `/kosha-login` from a second machine with no `dsn`, then
-  remember/recall/profile succeed; after lockdown, `psql` from the laptop to
-  devserver:5435 is refused.
+  signs in; a page opened while signed out returns to that page after sign-in;
+  `/kosha-login` from a second machine with no `dsn`, then
+  remember/recall/profile succeed; a bearer call without a token gets `401`
+  JSON, not a redirect; after lockdown, `psql` from the laptop to
+  devserver:5435 is refused and row counts match the dump.
 
 ## Out of scope
 
 Roles and per-entity visibility, self-signup, public internet access, mobile
-layout, live updates, a hosted backfill API.
+layout, live updates, a hosted backfill API, a history view of superseded
+memories.
