@@ -35,7 +35,8 @@ scripts) and `web/`.
 
 `web/` imports core modules through a tsconfig path alias `@kosha/*` →
 `../src/*`, with `turbopack.root: ".."` in `next.config.ts`. For this to build,
-the relative imports in `src/` drop their `.js` suffix (17 imports today):
+the relative `import`/`export` specifiers in `src/`, `extensions/`, `scripts/` and
+`tests/` drop their `.js` suffix (62 today):
 Turbopack does not map `.js` to `.ts` (vercel/next.js#82945). The root
 `tsconfig.json` already uses `moduleResolution: "bundler"`, and tsx, jiti and
 vitest resolve imports without an extension. `web/` does not depend on
