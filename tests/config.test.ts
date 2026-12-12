@@ -29,27 +29,27 @@ const base = {
 };
 
 describe("loadConfig", () => {
-  it("reads the pi-company-brain namespace from settings.json", () => {
-    const cwd = project({ "pi-company-brain": base });
-    const cfg = loadConfig(cwd, { BRAIN_GLOBAL_SETTINGS: globalSettings({}) });
+  it("reads the kosha namespace from settings.json", () => {
+    const cwd = project({ "kosha": base });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
     expect(cfg.dsn).toBe("postgres://global/db");
     expect(cfg.agentNames).toEqual(["pm-agent"]);
   });
 
   it("lets project settings override global settings key by key", () => {
-    const cwd = project({ "pi-company-brain": { ...base, self: "project-self" } });
-    const cfg = loadConfig(cwd, { BRAIN_GLOBAL_SETTINGS: globalSettings({}) });
+    const cwd = project({ "kosha": { ...base, self: "project-self" } });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
     expect(cfg.self).toBe("project-self");
     expect(cfg.llmModel).toBe("global-llm");
   });
 
   it("lets env vars override settings files", () => {
-    const cwd = project({ "pi-company-brain": base });
+    const cwd = project({ "kosha": base });
     const cfg = loadConfig(cwd, {
-      BRAIN_GLOBAL_SETTINGS: globalSettings({}),
-      BRAIN_SELF: "env-self",
-      BRAIN_EMBEDDING_DIM: "768",
-      BRAIN_AGENT_NAMES: "pm-agent,research-agent",
+      KOSHA_GLOBAL_SETTINGS: globalSettings({}),
+      KOSHA_SELF: "env-self",
+      KOSHA_EMBEDDING_DIM: "768",
+      KOSHA_AGENT_NAMES: "pm-agent,research-agent",
     });
     expect(cfg.self).toBe("env-self");
     expect(cfg.embeddingDim).toBe(768);
@@ -57,35 +57,35 @@ describe("loadConfig", () => {
   });
 
   it("throws naming every missing required key", () => {
-    const cwd = project({ "pi-company-brain": { dsn: "postgres://x/db" } });
-    expect(() => loadConfig(cwd, { BRAIN_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(
+    const cwd = project({ "kosha": { dsn: "postgres://x/db" } });
+    expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(
       /endpoint.*llmModel.*embeddingModel.*embeddingDim.*self/s,
     );
   });
 
   it("rejects a non-positive embeddingDim", () => {
-    const cwd = project({ "pi-company-brain": { ...base, embeddingDim: 0 } });
-    expect(() => loadConfig(cwd, { BRAIN_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(
+    const cwd = project({ "kosha": { ...base, embeddingDim: 0 } });
+    expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(
       /embeddingDim/,
     );
   });
 });
 
 describe("loadDsn", () => {
-  it("prefers BRAIN_DSN env over settings", () => {
-    const cwd = project({ "pi-company-brain": base });
+  it("prefers KOSHA_DSN env over settings", () => {
+    const cwd = project({ "kosha": base });
     expect(
-      loadDsn(cwd, { BRAIN_GLOBAL_SETTINGS: globalSettings({}), BRAIN_DSN: "postgres://env/db" }),
+      loadDsn(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_DSN: "postgres://env/db" }),
     ).toBe("postgres://env/db");
   });
 
   it("falls back to the settings namespace", () => {
-    const cwd = project({ "pi-company-brain": base });
-    expect(loadDsn(cwd, { BRAIN_GLOBAL_SETTINGS: globalSettings({}) })).toBe("postgres://global/db");
+    const cwd = project({ "kosha": base });
+    expect(loadDsn(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toBe("postgres://global/db");
   });
 
   it("throws when no dsn is configured", () => {
-    const cwd = project({ "pi-company-brain": {} });
-    expect(() => loadDsn(cwd, { BRAIN_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(/dsn/);
+    const cwd = project({ "kosha": {} });
+    expect(() => loadDsn(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(/dsn/);
   });
 });

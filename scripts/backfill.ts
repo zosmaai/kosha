@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename } from "node:path";
-import { loadConfig, type BrainConfig } from "../src/config.js";
+import { loadConfig, type KoshaConfig } from "../src/config.js";
 import { createDb, type Db } from "../src/db.js";
 import { createEmbedder, type Embedder } from "../src/embed.js";
 import { createDistiller, createJudge, type Distiller, type Judge } from "../src/llm.js";
@@ -11,7 +11,7 @@ import type { Category } from "../src/types.js";
 
 export interface BackfillDeps {
   db: Db;
-  cfg: BrainConfig;
+  cfg: KoshaConfig;
   embed: Embedder;
   judge: Judge;
   distill: Distiller;

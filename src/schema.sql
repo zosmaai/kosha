@@ -26,7 +26,7 @@ CREATE INDEX IF NOT EXISTS memories_fts   ON memories USING gin (tsv);
 CREATE INDEX IF NOT EXISTS memories_scope ON memories (entity_id, category, status);
 
 -- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
--- Applies to new connections; the brain user is the database owner and superuser.
+-- Applies to new connections; the kosha user is the database owner and superuser.
 DO $$ BEGIN
   EXECUTE format('ALTER DATABASE %I SET hnsw.iterative_scan = relaxed_order', current_database());
 END $$;

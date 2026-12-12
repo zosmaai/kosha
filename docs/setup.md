@@ -2,10 +2,10 @@
 
 ## 1. Database
 
-The brain lives in one Postgres with pgvector ≥ 0.8, on devserver:
+Kosha lives in one Postgres with pgvector ≥ 0.8, on devserver:
 
 ```bash
-ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
+ssh zosma@100.98.23.124 'docker run -d --name kosha-db \
   -e POSTGRES_PASSWORD=brain -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
   -p 100.98.23.124:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```
@@ -18,7 +18,7 @@ In `~/.pi/agent/settings.json`:
 
 ```json
 {
-  "pi-company-brain": {
+  "kosha": {
     "dsn": "postgres://brain:brain@100.98.23.124:5435/brain",
     "endpoint": "http://100.73.184.79:8001/v1",
     "llmModel": "zorro-davidau-3.8-flash-next",
@@ -38,9 +38,9 @@ curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/js
   -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
 ```
 
-Env overrides, same names: `BRAIN_DSN`, `BRAIN_ENDPOINT`, `BRAIN_LLM_MODEL`,
-`BRAIN_EMBEDDING_MODEL`, `BRAIN_EMBEDDING_DIM`, `BRAIN_SELF`,
-`BRAIN_AGENT_NAMES` (comma separated), `BRAIN_GLOBAL_SETTINGS`.
+Env overrides, same names: `KOSHA_DSN`, `KOSHA_ENDPOINT`, `KOSHA_LLM_MODEL`,
+`KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`, `KOSHA_SELF`,
+`KOSHA_AGENT_NAMES` (comma separated), `KOSHA_GLOBAL_SETTINGS`.
 
 ## 3. Migrate
 
@@ -55,7 +55,7 @@ with a different dimension needs a fresh table (or an `ALTER TABLE` rewrite)
 ## 4. Install the extension
 
 Point pi at the package (or install from git). The extension entry is
-`./extensions/company-brain.ts`.
+`./extensions/kosha.ts`.
 
 ## 5. Seed from existing sessions
 

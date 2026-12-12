@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runBackfill } from "../scripts/backfill.js";
 import { FakeDb } from "./fakes.js";
-import type { BrainConfig } from "../src/config.js";
+import type { KoshaConfig } from "../src/config.js";
 
-const cfg: BrainConfig = {
+const cfg: KoshaConfig = {
   dsn: "postgres://unused",
   endpoint: "http://llm/v1",
   llmModel: "judge",

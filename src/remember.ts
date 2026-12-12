@@ -1,4 +1,4 @@
-import type { BrainConfig } from "./config.js";
+import type { KoshaConfig } from "./config.js";
 import { vectorLiteral, type Db } from "./db.js";
 import type { Embedder } from "./embed.js";
 import { resolveEntity, type EntityKind } from "./entities.js";
@@ -27,7 +27,7 @@ export type RememberResult =
 
 export interface RememberDeps {
   db: Db;
-  cfg: BrainConfig;
+  cfg: KoshaConfig;
   embed: Embedder;
   judge: Judge;
   provenance: Omit<Provenance, "dedup">;

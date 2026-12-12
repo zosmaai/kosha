@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { loadConfig, type BrainConfig } from "../src/config.js";
+import { loadConfig, type KoshaConfig } from "../src/config.js";
 import { createDb, type Db } from "../src/db.js";
 import { createEmbedder, type Embedder } from "../src/embed.js";
 import { createJudge, type Judge } from "../src/llm.js";
@@ -10,9 +10,9 @@ import { recall } from "../src/recall.js";
 import { remember } from "../src/remember.js";
 import { CATEGORIES, type Category } from "../src/types.js";
 
-export interface BrainDeps {
+export interface KoshaDeps {
   db: Db;
-  cfg: BrainConfig;
+  cfg: KoshaConfig;
   embed: Embedder;
   judge: Judge;
 }
@@ -24,7 +24,7 @@ function text(body: string) {
 
 function errorText(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return text(`Company brain error: ${message}`);
+  return text(`kosha error: ${message}`);
 }
 
 interface ToolContext {
@@ -38,17 +38,17 @@ const CATEGORY_DESCRIPTION =
   "lesson = a mistake made and what not to do; " +
   "howto = a procedure that was done and corrected, so the next agent does not redo the correction.";
 
-export function registerCompanyBrain(
+export function registerKosha(
   pi: ExtensionAPI,
-  makeDeps?: (cwd: string) => BrainDeps,
+  makeDeps?: (cwd: string) => KoshaDeps,
 ): void {
-  let cached: { cwd: string; deps: BrainDeps } | undefined;
+  let cached: { cwd: string; deps: KoshaDeps } | undefined;
 
-  const resolveDeps = (cwd: string): BrainDeps => {
+  const resolveDeps = (cwd: string): KoshaDeps => {
     if (makeDeps) return makeDeps(cwd);
     if (cached?.cwd === cwd) return cached.deps;
     const cfg = loadConfig(cwd);
-    const deps: BrainDeps = {
+    const deps: KoshaDeps = {
       db: createDb(cfg.dsn),
       cfg,
       embed: createEmbedder(cfg),
@@ -66,17 +66,17 @@ export function registerCompanyBrain(
   });
 
   pi.registerTool({
-    name: "brain_remember",
-    label: "Company Brain Remember",
+    name: "kosha_remember",
+    label: "kosha Remember",
     description:
-      "Store one durable piece of knowledge in the company brain, visible to every agent and person. " +
+      "Store one durable piece of knowledge in the kosha, visible to every agent and person. " +
       "Remember only what a colleague or future agent would need: durable facts, settled decisions, " +
       "corrections to how something is done, mistakes not to repeat, and procedures that were fixed. " +
       "Do NOT remember routine progress, greetings, transient debugging, or anything meaningless outside this conversation. " +
-      "The brain dedupes and supersedes automatically; corrections replace the entries they replace.",
+      "Kosha dedupes and supersedes automatically; corrections replace the entries they replace.",
     promptSnippet: "Store durable company knowledge",
     promptGuidelines: [
-      "Call brain_remember when you learn something durable, not for routine progress.",
+      "Call kosha_remember when you learn something durable, not for routine progress.",
       "When you correct earlier knowledge, store the correction — the old entry is superseded automatically.",
       "One memory per call, one self-contained sentence.",
     ],
@@ -127,15 +127,15 @@ export function registerCompanyBrain(
   });
 
   pi.registerTool({
-    name: "brain_recall",
-    label: "Company Brain Recall",
+    name: "kosha_recall",
+    label: "kosha Recall",
     description:
-      "Search the company brain for knowledge learned anywhere in the company: durable facts, " +
+      "Search the kosha for knowledge learned anywhere in the company: durable facts, " +
       "mistakes not to repeat, and procedures that already work. Use it before asking a person, " +
       "and before solving something that may already have been solved and corrected.",
     promptSnippet: "Recall company knowledge",
     promptGuidelines: [
-      "Call brain_recall before asking how something is done here or repeating a past mistake.",
+      "Call kosha_recall before asking how something is done here or repeating a past mistake.",
       "Scope with entity when the knowledge belongs to a specific person or agent.",
     ],
     parameters: Type.Object({
@@ -165,13 +165,13 @@ export function registerCompanyBrain(
   });
 
   pi.registerTool({
-    name: "brain_profile",
-    label: "Company Brain Profile",
+    name: "kosha_profile",
+    label: "kosha Profile",
     description:
-      "Everything the company brain knows about one person or agent, grouped by category, newest first. " +
+      "Everything the kosha knows about one person or agent, grouped by category, newest first. " +
       "Use it when taking over someone's work, or to see what an agent has accumulated.",
     promptSnippet: "Read a person's or agent's profile",
-    promptGuidelines: ["Call brain_profile before taking over work a person or another agent was doing."],
+    promptGuidelines: ["Call kosha_profile before taking over work a person or another agent was doing."],
     parameters: Type.Object({
       entity: Type.String({ description: "Person or agent name." }),
       category: Type.Optional(
@@ -201,5 +201,5 @@ export function registerCompanyBrain(
 }
 
 export default function (pi: ExtensionAPI): void {
-  registerCompanyBrain(pi);
+  registerKosha(pi);
 }

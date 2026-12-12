@@ -1,12 +1,12 @@
 {
-  "name": "pi-company-brain",
+  "name": "@zosmaai/kosha",
   "version": "0.1.0",
   "type": "module",
-  "description": "Centralised, curated company memory for pi — humans and agents, one Postgres",
+  "description": "Kosha — curated, centralised company memory. Harness-neutral; pi is one client. One Postgres.",
   "license": "MIT",
   "engines": { "node": ">=24" },
   "pi": {
-    "extensions": ["./extensions/company-brain.ts"]
+    "extensions": ["./extensions/kosha.ts"]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

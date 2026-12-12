@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { registerCompanyBrain, type BrainDeps } from "../extensions/company-brain.js";
+import { registerKosha, type KoshaDeps } from "../extensions/kosha.js";
 import { FakeDb } from "./fakes.js";
-import type { BrainConfig } from "../src/config.js";
+import type { KoshaConfig } from "../src/config.js";
 
-const cfg: BrainConfig = {
+const cfg: KoshaConfig = {
   dsn: "postgres://unused",
   endpoint: "http://llm/v1",
   llmModel: "judge",
@@ -27,40 +27,40 @@ const ctx = {
   sessionManager: { getSessionId: () => "sess-1" },
 };
 
-describe("registerCompanyBrain", () => {
+describe("registerKosha", () => {
   it("registers the three tools", () => {
     const { pi, tools } = fakePi();
-    const deps: BrainDeps = {
+    const deps: KoshaDeps = {
       db: new FakeDb(),
       cfg,
       embed: async () => [0.1, 0.2, 0.3],
       judge: async () => ({ action: "insert" }),
     };
-    registerCompanyBrain(pi, () => deps);
-    expect(tools.map((t) => t.name)).toEqual(["brain_remember", "brain_recall", "brain_profile"]);
+    registerKosha(pi, () => deps);
+    expect(tools.map((t) => t.name)).toEqual(["kosha_remember", "kosha_recall", "kosha_profile"]);
   });
 
-  it("brain_remember writes and reports the action", async () => {
+  it("kosha_remember writes and reports the action", async () => {
     const { pi, tools } = fakePi();
     const db = new FakeDb((sql) => {
       if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
       if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
       return [];
     });
-    registerCompanyBrain(pi, () => ({
+    registerKosha(pi, () => ({
       db,
       cfg,
       embed: async () => [0.1, 0.2, 0.3],
       judge: async () => ({ action: "insert" }),
     }));
-    const tool = tools.find((t) => t.name === "brain_remember")!;
+    const tool = tools.find((t) => t.name === "kosha_remember")!;
     const result = (await tool.execute("call-1", { category: "fact", content: "  " }, undefined, undefined, ctx)) as {
       content: { text: string }[];
     };
     expect(result.content[0].text).toMatch(/empty/i);
   });
 
-  it("brain_profile returns the profile text", async () => {
+  it("kosha_profile returns the profile text", async () => {
     const { pi, tools } = fakePi();
     const db = new FakeDb(() => [
       {
@@ -71,8 +71,8 @@ describe("registerCompanyBrain", () => {
         provenance: { session_id: "s1" },
       },
     ]);
-    registerCompanyBrain(pi, () => ({ db, cfg, embed: async () => [0, 0, 0], judge: async () => ({ action: "insert" }) }));
-    const tool = tools.find((t) => t.name === "brain_profile")!;
+    registerKosha(pi, () => ({ db, cfg, embed: async () => [0, 0, 0], judge: async () => ({ action: "insert" }) }));
+    const tool = tools.find((t) => t.name === "kosha_profile")!;
     const result = (await tool.execute("call-2", { entity: "arjun" }, undefined, undefined, ctx)) as {
       content: { text: string }[];
     };
@@ -85,8 +85,8 @@ describe("registerCompanyBrain", () => {
     const db = new FakeDb(() => {
       throw new Error("connect ECONNREFUSED");
     });
-    registerCompanyBrain(pi, () => ({ db, cfg, embed: async () => [0, 0, 0], judge: async () => ({ action: "insert" }) }));
-    const tool = tools.find((t) => t.name === "brain_recall")!;
+    registerKosha(pi, () => ({ db, cfg, embed: async () => [0, 0, 0], judge: async () => ({ action: "insert" }) }));
+    const tool = tools.find((t) => t.name === "kosha_recall")!;
     const result = (await tool.execute("call-3", { query: "x" }, undefined, undefined, ctx)) as {
       content: { text: string }[];
     };

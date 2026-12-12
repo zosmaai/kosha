@@ -8,7 +8,7 @@ import { createDb } from "../src/db.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 // localhost only: the DSN and memory content must never leave this machine.
 const HOST = "127.0.0.1";
-const PORT = Number(process.env.BRAIN_VIEWER_PORT ?? 8791);
+const PORT = Number(process.env.KOSHA_VIEWER_PORT ?? 8791);
 
 const db = createDb(loadDsn(process.cwd()));
 
@@ -55,5 +55,5 @@ createServer((req, res) => {
     res.end(JSON.stringify({ error: String(error) }));
   });
 }).listen(PORT, HOST, () => {
-  console.log(`company brain viewer on http://${HOST}:${PORT}`);
+  console.log(`kosha viewer on http://${HOST}:${PORT}`);
 });

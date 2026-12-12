@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { BrainConfig } from "../src/config.js";
+import type { KoshaConfig } from "../src/config.js";
 import type { Verdict } from "../src/llm.js";
 import { remember } from "../src/remember.js";
 import { FakeDb } from "./fakes.js";
 
-const cfg: BrainConfig = {
+const cfg: KoshaConfig = {
   dsn: "postgres://unused",
   endpoint: "http://llm/v1",
   llmModel: "judge",

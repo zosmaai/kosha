@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export interface BrainConfig {
+export interface KoshaConfig {
   dsn: string;
   endpoint: string;
   llmModel: string;
@@ -12,7 +12,7 @@ export interface BrainConfig {
   agentNames: string[];
 }
 
-export const CONFIG_KEY = "pi-company-brain";
+export const CONFIG_KEY = "kosha";
 
 const REQUIRED = [
   "dsn",
@@ -26,7 +26,7 @@ const REQUIRED = [
 /** Global settings first, then project settings — later files win. */
 function settingsFiles(cwd: string, env: NodeJS.ProcessEnv): string[] {
   const global =
-    env.BRAIN_GLOBAL_SETTINGS ?? join(homedir(), ".pi", "agent", "settings.json");
+    env.KOSHA_GLOBAL_SETTINGS ?? join(homedir(), ".pi", "agent", "settings.json");
   return [global, join(cwd, ".pi", "settings.json")];
 }
 
@@ -41,7 +41,7 @@ function readNamespace(file: string): Record<string, unknown> {
   }
 }
 
-export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): BrainConfig {
+export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): KoshaConfig {
   const merged: Record<string, unknown> = {};
   for (const file of settingsFiles(cwd, env)) Object.assign(merged, readNamespace(file));
 
@@ -50,17 +50,17 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): B
     const n = Number(value);
     return Number.isFinite(n) ? n : undefined;
   };
-  const agentNames = env.BRAIN_AGENT_NAMES
-    ? env.BRAIN_AGENT_NAMES.split(",").map((s) => s.trim()).filter(Boolean)
+  const agentNames = env.KOSHA_AGENT_NAMES
+    ? env.KOSHA_AGENT_NAMES.split(",").map((s) => s.trim()).filter(Boolean)
     : ((merged.agentNames as string[] | undefined) ?? []);
 
-  const cfg: BrainConfig = {
-    dsn: (env.BRAIN_DSN ?? merged.dsn) as string,
-    endpoint: (env.BRAIN_ENDPOINT ?? merged.endpoint) as string,
-    llmModel: (env.BRAIN_LLM_MODEL ?? merged.llmModel) as string,
-    embeddingModel: (env.BRAIN_EMBEDDING_MODEL ?? merged.embeddingModel) as string,
-    embeddingDim: num(env.BRAIN_EMBEDDING_DIM ?? merged.embeddingDim) as number,
-    self: (env.BRAIN_SELF ?? merged.self) as string,
+  const cfg: KoshaConfig = {
+    dsn: (env.KOSHA_DSN ?? merged.dsn) as string,
+    endpoint: (env.KOSHA_ENDPOINT ?? merged.endpoint) as string,
+    llmModel: (env.KOSHA_LLM_MODEL ?? merged.llmModel) as string,
+    embeddingModel: (env.KOSHA_EMBEDDING_MODEL ?? merged.embeddingModel) as string,
+    embeddingDim: num(env.KOSHA_EMBEDDING_DIM ?? merged.embeddingDim) as number,
+    self: (env.KOSHA_SELF ?? merged.self) as string,
     agentNames,
   };
 
@@ -70,13 +70,13 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): B
   });
   if (missing.length > 0) {
     throw new Error(
-      `pi-company-brain config missing: ${missing.join(", ")}. ` +
-        `Set them under "${CONFIG_KEY}" in ~/.pi/agent/settings.json or via BRAIN_* env vars.`,
+      `kosha config missing: ${missing.join(", ")}. ` +
+        `Set them under "${CONFIG_KEY}" in ~/.pi/agent/settings.json or via KOSHA_* env vars.`,
     );
   }
   // pgvector's HNSW index caps `vector` columns at 2000 dimensions.
   if (!Number.isInteger(cfg.embeddingDim) || cfg.embeddingDim < 1 || cfg.embeddingDim > 2000) {
-    throw new Error("pi-company-brain config: embeddingDim must be an integer between 1 and 2000");
+    throw new Error("kosha config: embeddingDim must be an integer between 1 and 2000");
   }
   return cfg;
 }
@@ -85,10 +85,10 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): B
 export function loadDsn(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
   const merged: Record<string, unknown> = {};
   for (const file of settingsFiles(cwd, env)) Object.assign(merged, readNamespace(file));
-  const dsn = (env.BRAIN_DSN ?? merged.dsn) as string | undefined;
+  const dsn = (env.KOSHA_DSN ?? merged.dsn) as string | undefined;
   if (!dsn) {
     throw new Error(
-      `pi-company-brain config missing: dsn. Set BRAIN_DSN or "dsn" under "${CONFIG_KEY}" in settings.`,
+      `kosha config missing: dsn. Set KOSHA_DSN or "dsn" under "${CONFIG_KEY}" in settings.`,
     );
   }
   return dsn;
