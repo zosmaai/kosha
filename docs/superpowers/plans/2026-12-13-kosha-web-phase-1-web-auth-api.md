@@ -115,12 +115,14 @@ cd /home/arjun/code/pi-packages/kosha/web
 npx shadcn@latest init -d -y --base ui-sdk
 npx shadcn@latest add card table badge separator -y
 npm i -E @ui-sdk/react@0.1.0-beta.25 @ui-sdk/core@0.1.0-beta.25 \
-  better-auth@1.7.30 3d-force-graph@1.80.3 three@0.187.0 server-only
-npm i -D -E @types/three
+  better-auth@1.7.30 3d-force-graph@1.80.3 three@0.187.0 server-only pg
+npm i -D -E @types/three @types/pg vitest tsx
 npm run build
 ```
 
-Expected: `build` succeeds; `web/components.json` has `"style": "ui-sdk-nova"`; `web/package.json` pins exact versions (no `^`).
+`pg`, `vitest` and `tsx` already exist at the root and hoist, so this only declares what `web/` imports — `vitest.config.mts` and `scripts/add-user.ts` must not lean on a hoist that `npm ci -w web` would not create.
+
+Expected: `build` succeeds; `web/components.json` has `"style": "ui-sdk-nova"`; `web/package.json` pins exact versions (no `^`); `node -e "console.log(require('./package.json').dependencies)"` lists `pg`.
 
 - [ ] **Step 4: Fix `globals.css` import order**
 
@@ -187,7 +189,8 @@ git add -A && git commit -m "Scaffold web/ with create-next-app, shadcn ui-sdk b
 ## Task 3: `src/config.ts` — `self` optional, `allowedDomains` added
 
 **Files:**
-- Modify: `src/config.ts:1-86`, `tests/config.test.ts:20-70`, `tests/remember.test.ts:8-16`, `web/package.json` consumers none yet
+- Modify: `src/config.ts:1-86`, `tests/config.test.ts:20-70`, `tests/remember.test.ts:8-16`,
+  `tests/backfill.test.ts:7-16`, `tests/extension.test.ts:5-14`
 
 - [ ] **Step 1: Update the failing config test**
 
@@ -231,6 +234,8 @@ In `src/config.ts`: add `allowedDomains: string[]` to `KoshaConfig`, make `self`
 ```
 
 then include `allowedDomains` in the returned object. Keep `loadDsn` for now — Task 9 removes it with the viewer.
+
+`allowedDomains` is required, so every other `KoshaConfig` literal stops compiling: add `allowedDomains: [],` to the literals in `tests/backfill.test.ts` (line 9) and `tests/extension.test.ts` (line 6), and to the one in `tests/remember.test.ts` (line 7, which Step 5 also edits). Missing any of the three fails `npm run typecheck` in Step 7 and every later task.
 
 - [ ] **Step 4: Run the tests**
 
@@ -313,10 +318,10 @@ In `tests/remember.test.ts`, inside the existing insert case, capture the insert
 - [ ] **Step 2: Run it**
 
 ```bash
-npx vitest run tests/remember.test.ts -t "provenance.by"
+npx vitest run tests/remember.test.ts -t "provenance.by" && npx tsc --noEmit
 ```
 
-Expected: FAIL — `by` is not in `Provenance`, TypeScript rejects the test file.
+Expected: vitest **passes** — it strips types, and `provenance` is spread into the JSONB column at runtime already. The failure is `tsc`: `by` is not in `Provenance`, so the literal is rejected and the run exits non-zero. That is what this step is for; do not expect a red test.
 
 - [ ] **Step 3: Add the field**
 
@@ -410,8 +415,9 @@ describe("createUser", () => {
       },
     };
     await createUser(pool as never, { email: "X@zosma.ai", name: "X", entity: "x" }, opts);
-    expect(seen[0][1]).toBe("x@zosma.ai");
-    expect(seen[0][4]).toBe(true); // emailVerified
+    // params are [id, name, email, emailVerified, entity, now]
+    expect(seen[0][2]).toBe("x@zosma.ai");
+    expect(seen[0][3]).toBe(true); // emailVerified
   });
 
   it("maps a unique violation to DuplicateUserError", async () => {
@@ -530,7 +536,7 @@ export async function createUser(
 npx vitest run src/lib/users.test.ts
 ```
 
-Expected: PASS (6 tests).
+Expected: PASS (7 tests: 5 for `validateNewUser`, 2 for `createUser`).
 
 - [ ] **Step 6: Turn off `--passWithNoTests` and run both suites**
 
@@ -540,7 +546,7 @@ Remove `--passWithNoTests` from `web`'s `test` script in `web/package.json`.
 cd /home/arjun/code/pi-packages/kosha && npm test
 ```
 
-Expected: root suite green, 6 web tests green.
+Expected: root suite green, 7 web tests green.
 
 - [ ] **Step 7: Commit**
 
@@ -553,18 +559,22 @@ git add -A && git commit -m "web: createUser with domain, entity and agent-name 
 ## Task 6: Better Auth, the auth route, and the sign-in page
 
 **Files:**
-- Create: `web/src/lib/auth.ts`, `web/src/app/api/auth/[...all]/route.ts`
+- Create: `web/src/lib/auth.ts`, `web/src/lib/auth-client.ts`, `web/src/lib/paths.ts`,
+  `web/src/app/api/auth/[...all]/route.ts`, `web/src/components/sign-in-button.tsx`
 - Modify: `web/src/app/page.tsx`, `web/.env.local.example`
 
 - [ ] **Step 1: Confirm the provider options this version actually supports**
 
+The workspace hoists everything into the root `node_modules`, so `web/node_modules/better-auth` does not exist. Use `$(npm root)`:
+
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web
-npx tsc --noEmit node_modules/better-auth/dist/index.d.ts 2>/dev/null | head -3
-grep -rn "disableSignUp\|hd?:" node_modules/better-auth/dist/*.d.ts node_modules/better-auth/dist/**/*.d.ts 2>/dev/null | head -10
+R=$(npm root)
+grep -rln "disableSignUp" "$R/better-auth/dist" | head -3
+grep -rn "hd?:\|hd:" "$R/@better-auth/core/dist" 2>/dev/null | head -5
 ```
 
-Expected: `disableSignUp` exists on the social provider config. If no `hd` option is listed, **omit `hd`** — `disableSignUp` plus `createUser()`'s domain check already refuse strangers, and the spec's `hd` sentence is a belt-and-braces detail, not a behaviour change.
+Expected: `disableSignUp` is found on the social provider config, and `hd` appears in the core typings. If no `hd` option is listed, **omit `hd`** — `disableSignUp` plus `createUser()`'s domain check already refuse strangers, and the spec's `hd` sentence is a belt-and-braces detail, not a behaviour change.
 
 - [ ] **Step 2: Write `auth.ts`**
 
@@ -592,7 +602,7 @@ export const auth = betterAuth({
   },
   user: {
     additionalFields: {
-      entity: { type: "string", required: false, input: false },
+      entity: { type: "string", required: true, unique: true, input: false },
     },
   },
   session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
@@ -602,6 +612,8 @@ export const auth = betterAuth({
 ```
 
 If TypeScript rejects `hd`, delete that spread — that is the only unsupported piece.
+
+`required: true` is safe because `disableSignUp` means social sign-in never inserts a user; `unique` is what gives `createUser()` a `23505` to map to `DuplicateUserError`. Check the generated DDL in Step 6 actually says `entity` is `NOT NULL` and `UNIQUE` — the field options are what produce it, and a nullable `entity` would silently allow two people to share one entity.
 
 - [ ] **Step 3: Add the route handler**
 
@@ -622,11 +634,16 @@ export const { GET, POST } = toNextJsHandler(auth);
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { safePath } from "@/lib/paths";
 import { SignInButton } from "@/components/sign-in-button";
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ callbackURL?: string }> }) {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ callbackURL?: string; error?: string }>;
+}) {
   const session = await auth.api.getSession({ headers: await headers() });
-  const { callbackURL } = await searchParams;
+  const { callbackURL, error } = await searchParams;
   if (session) redirect(safePath(callbackURL) ?? "/graph");
 
   return (
@@ -635,34 +652,56 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ c
       <p className="text-muted-foreground text-sm">
         Company memory. Sign in with your work Google account.
       </p>
+      {error ? <p className="text-sm text-red-500">Sign-in was refused: {error}</p> : null}
       <SignInButton callbackURL={safePath(callbackURL) ?? "/graph"} />
     </main>
   );
 }
+```
 
-/** Only same-origin paths — never an absolute URL. */
+`safePath` goes in its own module, not in `page.tsx` — App Router type-checks a page's exports and fails the build with `"safePath" is not a valid Page export field`.
+
+`web/src/lib/paths.ts`:
+
+```ts
 export function safePath(value: string | undefined): string | null {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return null;
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return null;
+  // Browsers fold `\` to `/`, so `/?callbackURL=/\evil.com` is a protocol-relative redirect.
+  if (new URL(value, "http://x").origin !== "http://x") return null;
   return value;
 }
 ```
 
-`web/src/components/sign-in-button.tsx` (client component; ui-sdk `Button` per its skill file — run `npx tsc --noEmit` and fix the import path if it differs):
+`web/src/components/sign-in-button.tsx`. The route is **POST only** — a `GET` to `/api/auth/sign-in/social` returns 404, so the button must go through the client:
+
+`web/src/lib/auth-client.ts`:
+
+```ts
+import { createAuthClient } from "better-auth/react";
+
+export const authClient = createAuthClient({ baseURL: process.env.NEXT_PUBLIC_BETTER_AUTH_URL });
+```
 
 ```tsx
 "use client";
 
 import { Button } from "@ui-sdk/react/button";
 import { useState } from "react";
+import { authClient } from "@/lib/auth-client";
 
 export function SignInButton({ callbackURL }: { callbackURL: string }) {
   const [busy, setBusy] = useState(false);
   return (
     <Button
       disabled={busy}
-      onClick={() => {
+      onClick={async () => {
         setBusy(true);
-        window.location.href = `/api/auth/sign-in/social?provider=google&callbackURL=${encodeURIComponent(callbackURL)}`;
+        const { error } = await authClient.signIn.social({ provider: "google", callbackURL });
+        if (error) {
+          setBusy(false);
+          // disableSignUp surfaces here as a refusal
+          window.location.assign(`/?error=${encodeURIComponent(error.message ?? "sign-in failed")}`);
+        }
       }}
     >
       {busy ? "Redirecting…" : "Continue with Google"}
@@ -670,6 +709,8 @@ export function SignInButton({ callbackURL }: { callbackURL: string }) {
   );
 }
 ```
+
+`callbackURL` is same-origin-relative and `safePath` has already rejected absolute and `//` values, so no `trustedOrigins` entry is needed for it. Add `NEXT_PUBLIC_BETTER_AUTH_URL=http://localhost:3000` to `web/.env.local.example` in Step 5.
 
 - [ ] **Step 5: Write the env example**
 
@@ -686,45 +727,40 @@ KOSHA_ALLOWED_DOMAINS=zosma.ai
 KOSHA_GLOBAL_SETTINGS=/dev/null
 BETTER_AUTH_SECRET=
 BETTER_AUTH_URL=http://localhost:3000
+NEXT_PUBLIC_BETTER_AUTH_URL=http://localhost:3000
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 ```
+
+`BETTER_AUTH_URL` is read on the server and must match the origin the browser sees; `NEXT_PUBLIC_BETTER_AUTH_URL` is the same value for the client bundle. On devserver both become `https://devserver.tail3ff43a.ts.net:8791` (Task 14 Step 4).
 
 Add `web/.gitignore` entry for `.env.local` if the generator did not already ignore it: `grep -n env web/.gitignore`.
 
 - [ ] **Step 6: Create the auth tables**
 
-The CLI ship separately from the library: `better-auth@1.7.30` has **no `bin`**, and the CLI is `@better-auth/cli` (latest 1.4.21). `npx auth@…` installs an unrelated package — do not run it.
+The CLI ships separately from the library. `npx auth@1.7.30` **is** the right package: it exists on npm with bins `auth` and `better-auth`, depends on `better-auth@1.7.30`, and is what the spec means by `npx auth@<better-auth version> migrate`. `@better-auth/cli@1.4.21` is the older line and stops at 1.4.
 
-Because `auth.ts` passes a `pg.Pool` and the CLI cannot introspect one, generate the DDL from a throwaway config that hands it the DSN string:
+No throwaway config is needed, and none works: passing the DSN as a **string** (`database: process.env.KOSHA_DSN`) makes both CLIs fail with `Cannot use 'in' operator to search for 'db' in postgres://…`. The real `auth.ts` passes a `pg.Pool`, which both CLIs introspect correctly. Run it from `web/` with `.env.local` loaded and it applies the DDL itself:
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha/web
-cat > /tmp/better-auth-gen.ts <<'EOF'
-import { betterAuth } from "better-auth";
-import { bearer, deviceAuthorization } from "better-auth/plugins";
-export const auth = betterAuth({
-  database: process.env.KOSHA_DSN,
-  socialProviders: { google: { clientId: "x", clientSecret: "x", disableSignUp: true } },
-  user: { additionalFields: { entity: { type: "string", required: false, input: false } } },
-  plugins: [bearer(), deviceAuthorization({ validateClient: () => true })],
-});
-EOF
 set -a && . ./.env.local && set +a
-npx -y @better-auth/cli@latest generate --config /tmp/better-auth-gen.ts -y
+npx -y auth@1.7.30 migrate --config ./src/lib/auth.ts -y
 ```
 
-Read the printed SQL before applying it: `user` (with an `entity` column), `session`, `account`, `verification`, and — because of the plugins — `deviceCode`. The CLI is a 1.4.x build generating for a 1.7.30 runtime, so check the `session` table has `token`, `userId`, `expiresAt`, `createdAt`, `updatedAt`, `ipAddress`, `userAgent`. Apply it on devserver, not a laptop:
+To read the SQL first instead of applying it, swap `migrate` for `generate --output /tmp/kosha-auth.sql`; `generate` **writes** the file and prints nothing, so read `/tmp/kosha-auth.sql` afterwards rather than looking for console output.
+
+Verify the applied schema on devserver — `entity` must be `NOT NULL` and `UNIQUE`, and the cascade must be there:
 
 ```bash
-psql "$KOSHA_DSN" -f /tmp/schema.sql     # paste the printed SQL into this file first
-psql "$KOSHA_DSN" -c '\d "user"' && psql "$KOSHA_DSN" -c '\d session'
-rm /tmp/better-auth-gen.ts /tmp/schema.sql
+psql "$KOSHA_DSN" -c '\d "user"' && psql "$KOSHA_DSN" -c '\d "session"' && psql "$KOSHA_DSN" -c '\d "account"'
 ```
 
-If the generated SQL and the runtime disagree, the sign-in walk in Task 14 Step 6 is what catches it.
+Expected: `user`, `session`, `account`, `verification`, `deviceCode`; `user.entity` `not null` + a `unique` constraint; `session.userId` and `account.userId` `ON DELETE CASCADE`. The cascade is what `/api/users/[id]`'s delete relies on. If anything disagrees, the sign-in walk in Task 14 Step 6 is what catches it.
 
 - [ ] **Step 7: Build and commit**
+
+`cp web/.env.local.example web/.env.local` and fill `KOSHA_DSN`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. A build without the secret still succeeds in Next 16.5.1, but only after `betterAuth()` logs a `BetterAuthError` at import time — that noise is the only warning you get, so set the file first.
 
 ```bash
 npm run build && npm run typecheck
@@ -1094,7 +1130,8 @@ git add -A && git commit -m "web: /api/remember, /api/recall, /api/profile behin
 **Files:**
 - Create: `web/src/lib/graph.ts`, `web/src/lib/graph.test.ts`, `web/src/app/api/graph/route.ts`
 - Delete: `viewer/`, `tests/viewer-graph.test.ts`
-- Modify: `src/config.ts` (remove `loadDsn`), `tests/config.test.ts`, `package.json`, `tsconfig.json`, `README.md`
+- Modify: `src/config.ts` (remove `loadDsn`), `tests/config.test.ts`, `package.json`, `tsconfig.json`,
+  `README.md`, `AGENTS.md`, `CONTEXT.md`, `docs/setup.md`
 
 - [ ] **Step 1: Move the builder and its test**
 
@@ -1128,7 +1165,10 @@ export function buildGraphData(
 ) {
 ```
 
-The two `const nodes = []` / `const links = []` lines need no annotation — TypeScript's evolving-array inference handles them. Run `npx tsc --noEmit` and fix only what it reports; `data.entities ?? []` and the `Map` keep working unchanged.
+The two `const nodes = []` / `const links = []` lines need no annotation — TypeScript's evolving-array inference handles them. `data.entities ?? []` and the `Map` keep working unchanged. Two real errors will surface and both need a real fix, not a cast:
+
+- `KIND_COLORS[entity.kind]` is TS7053 once `kind` is `string` — type `KIND_COLORS` as `Record<string, string>` (the `?? "#8b949e"` fallback stays).
+- `GRAPH_SQL` returns `created_at`, which `GraphMemory` above lacks — add `created_at?: string` to it, or the drop happens silently with no type error to warn you.
 
 - [ ] **Step 3: Run the moved test**
 
@@ -1145,10 +1185,10 @@ cd /home/arjun/code/pi-packages/kosha
 git rm -r viewer
 grep -n '"viewer"' package.json          # remove the script
 grep -n 'viewer' tsconfig.json           # remove the include entry
-grep -rn "viewer" README.md docs/ --include=*.md | head
+grep -rn "viewer" AGENTS.md CONTEXT.md README.md docs/ | head
 ```
 
-Remove the `viewer:` script from `package.json`, the `"viewer/**/*.ts"` entry from `tsconfig.json` `include`, and update the README lines that mention `npm run viewer`.
+Prose mentions that also need editing, in all four files: `AGENTS.md:29` and `:39` (the `viewer/` layout line and `npm run viewer`), `CONTEXT.md:48` (`npm run viewer`, `KOSHA_VIEWER_PORT`), `README.md:62` and `:67`, `docs/setup.md`. `grep -rn loadDsn .` should return only `src/config.ts` and `tests/config.test.ts` by the time Step 5 is done.
 
 - [ ] **Step 5: Remove `loadDsn`**
 
@@ -1297,10 +1337,10 @@ cd .. && git add -A && git commit -m "web: /api/users list, add and remove (remo
   `web/src/app/users/page.tsx`, `web/src/app/device/page.tsx`,
   `web/src/components/{shell.tsx,memory-form.tsx,users-admin.tsx,device-form.tsx}`
 
-Before writing any component, read the ui-sdk's own guide, which ships inside the package:
+Before writing any component, read the ui-sdk's own guide, which ships inside the package. The workspace hoists it, so `web/node_modules/@ui-sdk` does not exist:
 
 ```bash
-sed -n '1,120p' web/node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md
+sed -n '1,160p' "$(npm root)/@ui-sdk/core/skills/ui-sdk/SKILL.md"
 ```
 
 It lists the exact component names and props for `0.1.0-beta.25`. Use its `Button`, `Input`, `Textarea`, `Select`, `Dialog`, `Toast`, `Field`. Use shadcn `Card`, `Table`, `Badge` only for layout.
@@ -1418,7 +1458,15 @@ Server page with no sign-in redirect (it is the approval page): read `user_code`
 - Approve: `POST /api/auth/device/approve` with `{ userCode }` (session cookie required).
 - Deny: `POST /api/auth/device/deny` with `{ userCode }`.
 
-Verify both paths exist before wiring them: `grep -rn "device/approve\|device/deny" web/node_modules/better-auth/dist/*.js | head`. If the paths differ in 1.7.30, use what the grep shows and note it in the commit message.
+Both exist in 1.7.30, in the plugin's own chunk — the top-level `dist/*.js` glob does not match and a grep there returns nothing, which would send you chasing a path that is already right:
+
+```bash
+R=$(npm root)
+ls "$R/better-auth/dist/plugins/device-authorization/"
+grep -rn "approve\|deny" "$R/better-auth/dist/plugins/device-authorization/routes.mjs" | head
+```
+
+Expected: `routes.mjs` with `/device/approve` and `/device/deny` taking `{ userCode }`. If 1.7.30 differs from that, use what it shows and note it in the commit message.
 
 - [ ] **Step 6: Build and commit**
 
@@ -1494,7 +1542,7 @@ export function GraphCanvas() {
 }
 ```
 
-If `_destructor` does not exist in `1.80.3` (`grep -n "_destructor" web/node_modules/3d-force-graph/dist/*.d.ts`), call `.graphData({ nodes: [], links: [] })` on cleanup instead.
+If `_destructor` does not exist in `1.80.3` — check it in the hoisted copy, `grep -rn "_destructor" "$(npm root)/3d-force-graph/dist/*.d.ts"` — call `.graphData({ nodes: [], links: [] })` on cleanup instead.
 
 - [ ] **Step 3: Build, check in a browser, commit**
 
@@ -1529,33 +1577,43 @@ function arg(name: string): string | undefined {
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
-const email = arg("email");
-const name = arg("name");
-const entity = arg("entity");
-if (!email || !name || !entity) {
-  console.error('usage: add-user --email x@zosma.ai --name "X Y" --entity x');
-  process.exit(2);
+// `web/package.json` has no "type": "module", so tsx compiles this as CJS: top-level await is a
+// hard error. Everything lives inside main(), and the call is not awaited at top level either.
+async function main(): Promise<void> {
+  const email = arg("email");
+  const name = arg("name");
+  const entity = arg("entity");
+  if (!email || !name || !entity) {
+    console.error('usage: add-user --email x@zosma.ai --name "X Y" --entity x');
+    process.exitCode = 2;
+    return;
+  }
+
+  const cfg = loadConfig(process.cwd(), process.env);
+  const pool = getPool();
+  try {
+    const user = await createUser(
+      pool,
+      { email, name, entity },
+      { allowedDomains: cfg.allowedDomains, agentNames: cfg.agentNames },
+    );
+    console.log(`created ${user.email} as entity ${user.entity} (${user.id})`);
+  } catch (error) {
+    if (error instanceof UserInputError || error instanceof DuplicateUserError) {
+      console.error(`add-user: ${error.message}`);
+      process.exitCode = 1;
+    } else {
+      throw error;
+    }
+  } finally {
+    await pool.end();
+  }
 }
 
-const cfg = loadConfig(process.cwd(), process.env);
-const pool = getPool();
-try {
-  const user = await createUser(
-    pool,
-    { email, name, entity },
-    { allowedDomains: cfg.allowedDomains, agentNames: cfg.agentNames },
-  );
-  console.log(`created ${user.email} as entity ${user.entity} (${user.id})`);
-} catch (error) {
-  if (error instanceof UserInputError || error instanceof DuplicateUserError) {
-    console.error(`add-user: ${error.message}`);
-    process.exitCode = 1;
-  } else {
-    throw error;
-  }
-} finally {
-  await pool.end();
-}
+void main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
 ```
 
 - [ ] **Step 2: Wire the script**
@@ -1628,7 +1686,9 @@ tailscale serve --bg --https=8791 http://127.0.0.1:8791
 tailscale serve status
 ```
 
-Add the Google redirect URI `https://devserver.tail3ff43a.ts.net:8791/api/auth/callback/google` in the Cloud console, and set `BETTER_AUTH_URL` to that origin. Restart the service after any env change.
+Add the Google redirect URI `https://devserver.tail3ff43a.ts.net:8791/api/auth/callback/google` in the Cloud console, then set **both** `BETTER_AUTH_URL` and `NEXT_PUBLIC_BETTER_AUTH_URL` to `https://devserver.tail3ff43a.ts.net:8791` in the env file — the server reads the first, the client bundle inlines the second at build time, so rebuild (`npm run build -w web`) after changing it, not just restart. Restart the service after any other env change.
+
+`npm run start` does not re-read `.env.local` in production; the systemd `EnvironmentFile` is the only source. A missing `NEXT_PUBLIC_BETTER_AUTH_URL` leaves the client posting to its own origin, which happens to be right here — but it breaks if the tailnet name changes.
 
 - [ ] **Step 5: Fix the docs the spec calls out**
 
@@ -1642,7 +1702,7 @@ Also add the `web/` section to `README.md`: what runs where, how to add a person
 
 - [ ] **Step 6: Walk the phase-1 manual checklist**
 
-- unknown Google account is refused (sign-in errors back to `/`);
+- unknown Google account is refused (`disableSignUp`; the button comes back to `/` with the error, it does not create a row);
 - a pre-created user signs in and lands on `/graph`;
 - `/memories` opened while signed out returns to `/memories` after sign-in;
 - `curl` to `/api/recall` without a token is `401` JSON, never a redirect;
