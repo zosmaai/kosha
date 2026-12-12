@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runBackfill } from "../scripts/backfill.js";
+import { FakeDb } from "./fakes.js";
+import type { BrainConfig } from "../src/config.js";
+
+const cfg: BrainConfig = {
+  dsn: "postgres://unused",
+  endpoint: "http://llm/v1",
+  llmModel: "judge",
+  embeddingModel: "embed",
+  embeddingDim: 3,
+  self: "arjun",
+  agentNames: [],
+};
+
+function sessionFile(name: string, body: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "brain-sess-"));
+  const path = join(dir, name);
+  writeFileSync(path, body);
+  return path;
+}
+
+const goodSession = [
+  JSON.stringify({ type: "session", id: "sess-1", cwd: "/work", timestamp: "t" }),
+  JSON.stringify({ type: "message", message: { role: "user", content: "how do we close books?" } }),
+].join("\n");
+
+function deps(distilled: { category: "fact" | "lesson" | "howto"; content: string }[], overrides: Partial<{ db: FakeDb }> = {}) {
+  const db =
+    overrides.db ??
+    new FakeDb((sql) => {
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
+      return [];
+    });
+  return {
+    db,
+    cfg,
+    embed: async () => [0.1, 0.2, 0.3],
+    judge: async () => ({ action: "insert" as const }),
+    distill: async () => distilled,
+  };
+}
+
+describe("runBackfill", () => {
+  it("writes distilled memories with session provenance", async () => {
+    const d = deps([{ category: "howto", content: "Close books on the 5th." }]);
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary).toEqual({ inserted: 1, superseded: 0, duplicates: 0, failed: 0 });
+    const insert = d.db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    const provenance = JSON.parse(String(insert?.params?.[4]));
+    expect(provenance.session_id).toBe("sess-1");
+    expect(provenance.machine).toBe("omarchy");
+    expect(provenance.cwd).toBe("/work");
+  });
+
+  it("writes nothing on a dry run but still reports candidates", async () => {
+    const d = deps([{ category: "fact", content: "a" }, { category: "fact", content: "b" }]);
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: true,
+      machine: "omarchy",
+    });
+    expect(summary.inserted).toBe(2);
+    expect(d.db.calls.some((c) => c.sql.includes("INSERT INTO memories"))).toBe(false);
+  });
+
+  it("counts duplicates and supersessions separately", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("ORDER BY embedding")) return [{ id: "old", content: "old", category: "fact" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: "m9" }];
+      return [];
+    });
+    let call = 0;
+    const d = {
+      ...deps([{ category: "fact", content: "a" }, { category: "fact", content: "b" }], { db }),
+      judge: async () =>
+        (call++ === 0 ? { action: "duplicate" as const, id: "old" } : { action: "supersede" as const, ids: ["old"] }),
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary).toEqual({ inserted: 0, superseded: 1, duplicates: 1, failed: 0 });
+  });
+
+  it("skips a failed session and rethrows nothing", async () => {
+    const d = {
+      ...deps([]),
+      distill: async () => {
+        throw new Error("llm down");
+      },
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("bad.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary.failed).toBe(1);
+    expect(summary.inserted).toBe(0);
+  });
+
+  it("counts an empty session as neither failed nor inserted", async () => {
+    const d = deps([]);
+    const summary = await runBackfill(d, {
+      files: [sessionFile("empty.jsonl", "")],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, failed: 0 });
+  });
+});
