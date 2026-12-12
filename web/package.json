@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "add-user": "tsx --env-file-if-exists=.env.local scripts/add-user.ts"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.25",
