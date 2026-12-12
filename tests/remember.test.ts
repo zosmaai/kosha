@@ -44,6 +44,24 @@ describe("remember", () => {
     expect(JSON.parse(String(insert?.params?.[4])).dedup).toBe("run");
   });
 
+  it("stores provenance.by when the caller supplies one", async () => {
+    let sent: unknown[] = [];
+    const db = new FakeDb((sql, params) => {
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("ORDER BY embedding")) return [];
+      if (sql.includes("INSERT INTO memories")) {
+        sent = params ?? [];
+        return [{ id: "new" }];
+      }
+      return [];
+    });
+    await remember(
+      { db, cfg, embed, judge: async () => ({ action: "insert" }), provenance: { ...provenance, by: "arjun" } },
+      { category: "fact", content: "Accounting closes on the 5th." },
+    );
+    expect(JSON.parse(sent[4] as string)).toMatchObject({ by: "arjun" });
+  });
+
   it("only prefetches active memories of the same entity", async () => {
     const db = dbWith({});
     await remember({ db, cfg, embed, judge: async () => ({ action: "insert" }), provenance }, {

@@ -10,6 +10,7 @@ export interface Provenance {
   machine: string;
   cwd: string;
   model: string | null;
+  by?: string;
   dedup: "run" | "skipped";
 }
 
