@@ -1,7 +1,7 @@
 # Company Brain MVP Design
 
 **Date:** 2026-12-12
-**Status:** Approved (design), pending spec review
+**Status:** Approved (design), spec reviewed
 **Package:** `pi-company-brain` (new)
 
 ## Problem
@@ -92,35 +92,43 @@ the configured embedding model's dimension and substitutes `:dim`.
 
 ## Tools
 
-### `brain_remember(entity, category, content)`
+### `brain_remember(category, content, entity?)`
 
 Gated write path. The agent is the quality gate: the tool description tells
 the agent to remember durable facts, corrections, mistakes and procedures,
 and NOT to remember routine/transient session content.
 
-1. Resolve entity by name; create if missing (`kind` inferred from config
-   mapping of known agent names, default `human`; overridable via optional
-   `kind` argument).
-2. Embed `content`; prefetch top 8 similar **active** memories by cosine
-   similarity.
+1. Resolve entity: `entity` defaults to config `self`. Names are
+   normalised (trimmed, lowercased) before lookup. Create if missing
+   (`kind` inferred from `agentNames`, default `human`; overridable via
+   optional `kind` argument).
+2. Embed `content`; prefetch top 8 similar **active** memories **of the
+   same entity** by cosine similarity. Dedupe and supersession are
+   per-entity: one entity's memory never supersedes or dedupes another's.
+   If embedding fails, return an error (same as DB unreachable).
+   Duplicate verdict returns the most similar matching candidate's id.
 3. One LLM call with the candidates and the new content. Verdict:
    - **duplicate** → no-op, return existing id
    - **supersede** → list of existing ids this content corrects/replaces
    - **insert** → new knowledge
-4. On supersede: set `status='superseded'`, `superseded_by=<new id>` on the
-   listed rows, insert the new row.
+4. On supersede: ids not among the 8 candidates are dropped. In one
+   transaction, insert the new row and `UPDATE ... SET status='superseded',
+   superseded_by=<new id> WHERE id = ANY(ids) AND status='active'`.
 5. Provenance attached automatically from pi session context:
-   `session_id`, machine hostname, cwd, model.
+   `session_id`, machine hostname, cwd, model. (Backfill takes these from
+   the session JSONL instead; `machine` is the host running the script.)
 6. Returns `{action: inserted|duplicate|superseded, id, superseded_ids}`.
 
 ### `brain_recall(query, entity?, category?, limit=10)`
 
 Hybrid retrieval, active rows only:
 
-1. Embed query; vector search top 50 (cosine) + FTS top 50 on `tsv`.
+1. Embed query; vector search top 50 (cosine) + FTS top 50 on `tsv`
+   (`websearch_to_tsquery`). `status='active'` and the optional
+   `entity` / `category` filters are `WHERE` clauses inside **both**
+   searches, before fusion. If embedding fails, FTS-only.
 2. Reciprocal rank fusion (k=60) of the two lists.
-3. Optional `entity` / `category` filters applied in SQL.
-4. Return up to `limit` entries: content, category, entity name,
+3. Return up to `limit` entries: content, category, entity name,
    `created_at`, provenance session id.
 
 ### `brain_profile(entity, category?)`
@@ -159,11 +167,15 @@ machine:
   "llmModel": "<id from /v1/models>",
   "embeddingModel": "<id>",
   "embeddingDim": 1024,
+  "self": "arjun",
   "agentNames": ["pm-agent", "..."]
 }
 ```
 
+`self` is the default entity for live writes on this machine/user.
 `agentNames` drives `kind` inference in `brain_remember` and backfill.
+Requires pgvector >= 0.8 (`hnsw.iterative_scan`) so filtered vector
+search still returns enough rows once many memories are superseded.
 
 ## Error handling
 
