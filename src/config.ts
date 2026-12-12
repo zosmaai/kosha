@@ -8,8 +8,9 @@ export interface KoshaConfig {
   llmModel: string;
   embeddingModel: string;
   embeddingDim: number;
-  self: string;
+  self?: string;
   agentNames: string[];
+  allowedDomains: string[];
 }
 
 export const CONFIG_KEY = "kosha";
@@ -20,7 +21,6 @@ const REQUIRED = [
   "llmModel",
   "embeddingModel",
   "embeddingDim",
-  "self",
 ] as const;
 
 /** Global settings first, then project settings — later files win. */
@@ -53,6 +53,10 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): K
   const agentNames = env.KOSHA_AGENT_NAMES
     ? env.KOSHA_AGENT_NAMES.split(",").map((s) => s.trim()).filter(Boolean)
     : ((merged.agentNames as string[] | undefined) ?? []);
+  const allowedDomains = (env.KOSHA_ALLOWED_DOMAINS ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
 
   const cfg: KoshaConfig = {
     dsn: (env.KOSHA_DSN ?? merged.dsn) as string,
@@ -62,6 +66,7 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): K
     embeddingDim: num(env.KOSHA_EMBEDDING_DIM ?? merged.embeddingDim) as number,
     self: (env.KOSHA_SELF ?? merged.self) as string,
     agentNames,
+    allowedDomains,
   };
 
   const missing = REQUIRED.filter((key) => {

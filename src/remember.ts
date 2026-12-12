@@ -42,7 +42,9 @@ export async function remember(deps: RememberDeps, input: RememberInput): Promis
   const content = input.content.trim();
   if (!content) throw new Error("memory content is empty");
 
-  const entityId = await resolveEntity(db, input.entity ?? cfg.self, cfg.agentNames, input.kind);
+  const entity = input.entity ?? cfg.self;
+  if (!entity) throw new Error("no entity");
+  const entityId = await resolveEntity(db, entity, cfg.agentNames, input.kind);
   const vector = await deps.embed(content);
 
   const candidates = await db.query<{ id: string; content: string; category: string }>(

@@ -11,6 +11,7 @@ const cfg: KoshaConfig = {
   embeddingDim: 3,
   self: "arjun",
   agentNames: ["pm-agent"],
+  allowedDomains: [],
 };
 
 function fakePi() {

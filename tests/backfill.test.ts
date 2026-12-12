@@ -14,6 +14,7 @@ const cfg: KoshaConfig = {
   embeddingDim: 3,
   self: "arjun",
   agentNames: [],
+  allowedDomains: [],
 };
 
 function sessionFile(name: string, body: string): string {

@@ -12,6 +12,7 @@ const cfg: KoshaConfig = {
   embeddingDim: 3,
   self: "arjun",
   agentNames: ["pm-agent"],
+  allowedDomains: [],
 };
 
 const provenance = { session_id: "s1", machine: "omarchy", cwd: "/tmp", model: "claude" };
@@ -119,5 +120,15 @@ describe("remember", () => {
     );
     const upsert = db.calls.find((c) => c.sql.includes("INSERT INTO entities"));
     expect(upsert?.params).toEqual(["agent", "pm-agent"]);
+  });
+
+  it("throws when neither input.entity nor cfg.self is set", async () => {
+    const noSelf = { ...cfg, self: undefined } as KoshaConfig;
+    await expect(
+      remember(
+        { db: dbWith({}), cfg: noSelf, embed, judge: async () => ({ action: "insert" }), provenance },
+        { category: "fact", content: "x" },
+      ),
+    ).rejects.toThrow("no entity");
   });
 });

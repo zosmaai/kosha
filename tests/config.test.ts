@@ -59,8 +59,18 @@ describe("loadConfig", () => {
   it("throws naming every missing required key", () => {
     const cwd = project({ "kosha": { dsn: "postgres://x/db" } });
     expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(
-      /endpoint.*llmModel.*embeddingModel.*embeddingDim.*self/s,
+      /endpoint.*llmModel.*embeddingModel.*embeddingDim/s,
     );
+  });
+
+  it("does not require self", () => {
+    const cwd = project({ kosha: { ...base, self: undefined } });
+    expect(loadConfig(cwd, {}).self).toBeUndefined();
+  });
+
+  it("reads allowedDomains from the environment", () => {
+    const cfg = loadConfig(project({ kosha: base }), { KOSHA_ALLOWED_DOMAINS: "zosma.ai, acme.dev" });
+    expect(cfg.allowedDomains).toEqual(["zosma.ai", "acme.dev"]);
   });
 
   it("rejects a non-positive embeddingDim", () => {
