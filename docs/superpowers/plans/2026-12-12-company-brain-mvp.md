@@ -316,8 +316,9 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): B
         `Set them under "${CONFIG_KEY}" in ~/.pi/agent/settings.json or via BRAIN_* env vars.`,
     );
   }
-  if (!Number.isInteger(cfg.embeddingDim) || cfg.embeddingDim < 1 || cfg.embeddingDim > 16000) {
-    throw new Error("pi-company-brain config: embeddingDim must be an integer between 1 and 16000");
+  // pgvector's HNSW index caps `vector` columns at 2000 dimensions.
+  if (!Number.isInteger(cfg.embeddingDim) || cfg.embeddingDim < 1 || cfg.embeddingDim > 2000) {
+    throw new Error("pi-company-brain config: embeddingDim must be an integer between 1 and 2000");
   }
   return cfg;
 }
@@ -352,17 +353,30 @@ devserver already has the `pgvector/pgvector:0.8.7-pg18-trixie` image pulled. Ru
 ```bash
 ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
   -e POSTGRES_PASSWORD=brain -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
-  -p 127.0.0.1:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
+  -p 100.98.23.124:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```
+
+The port is bound to devserver's Tailscale address only, so every Tailscale machine can reach it and nothing else can.
 
 Expected: prints a container id. Verify:
 
 ```bash
-ssh zosma@100.98.23.124 'docker exec company-brain-db psql -U brain -d brain -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname = (SELECT extname FROM pg_extension LIMIT 1);"'
+ssh zosma@100.98.23.124 'docker exec company-brain-db psql -U brain -d brain -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname = '\''vector'\'';"'
 ```
 
-Expected: succeeds; `CREATE EXTENSION` works. DSN for every machine, over Tailscale:
+Expected: succeeds and prints `0.8.7`. DSN for every machine, over Tailscale:
 `postgres://brain:brain@100.98.23.124:5435/brain`
+
+- [ ] **Step 1b: Read the real embedding dimension**
+
+The schema bakes the dimension into the `vector(N)` column, and re-running the migration does not change an existing column. Read it from the live model before migrating:
+
+```bash
+curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/json' \
+  -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
+```
+
+Expected: `768` (today's `embeddinggemma-2`). Use this number as `BRAIN_EMBEDDING_DIM` / `embeddingDim` in every later step. If it prints something else, use that number everywhere instead of 768. If the model id is gone, list ids with `curl -s http://100.73.184.79:8001/v1/models` and pick the embedding model.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -386,11 +400,12 @@ describe("schemaSql", () => {
     expect(sql).toContain("memories_hnsw");
     expect(sql).toContain("memories_fts");
     expect(sql).toContain("memories_scope");
+    expect(sql).toContain("hnsw.iterative_scan = relaxed_order");
   });
 
-  it("rejects a dimension outside 1..16000", () => {
+  it("rejects a dimension outside 1..2000", () => {
     expect(() => schemaSql(0)).toThrow(/dimension/);
-    expect(() => schemaSql(20000)).toThrow(/dimension/);
+    expect(() => schemaSql(2001)).toThrow(/dimension/);
     expect(() => schemaSql(3.5)).toThrow(/dimension/);
   });
 });
@@ -432,6 +447,12 @@ CREATE TABLE IF NOT EXISTS memories (
 CREATE INDEX IF NOT EXISTS memories_hnsw  ON memories USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS memories_fts   ON memories USING gin (tsv);
 CREATE INDEX IF NOT EXISTS memories_scope ON memories (entity_id, category, status);
+
+-- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
+-- Applies to new connections; the brain user is the database owner and superuser.
+DO $$ BEGIN
+  EXECUTE format('ALTER DATABASE %I SET hnsw.iterative_scan = relaxed_order', current_database());
+END $$;
 ```
 
 `src/migrate.ts`:
@@ -445,8 +466,8 @@ import type { Db } from "./db.js";
 const SCHEMA_PATH = join(dirname(fileURLToPath(import.meta.url)), "schema.sql");
 
 export function schemaSql(dim: number): string {
-  if (!Number.isInteger(dim) || dim < 1 || dim > 16000) {
-    throw new Error(`invalid embedding dimension: ${dim} (expected an integer 1..16000)`);
+  if (!Number.isInteger(dim) || dim < 1 || dim > 2000) {
+    throw new Error(`invalid embedding dimension: ${dim} (expected an integer 1..2000)`);
   }
   return readFileSync(SCHEMA_PATH, "utf8").replaceAll("__DIM__", String(dim));
 }
@@ -482,11 +503,12 @@ try {
 
 - [ ] **Step 7: Verify the migration against the real database**
 
-Run: `BRAIN_DSN='postgres://brain:brain@100.98.23.124:5435/brain' BRAIN_ENDPOINT=http://x BRAIN_LLM_MODEL=x BRAIN_EMBEDDING_MODEL=x BRAIN_EMBEDDING_DIM=1024 BRAIN_SELF=arjun npx tsx scripts/migrate.ts`
-Expected: prints `schema applied (vector(1024))`.
+Run: `BRAIN_DSN='postgres://brain:brain@100.98.23.124:5435/brain' BRAIN_ENDPOINT=http://x BRAIN_LLM_MODEL=x BRAIN_EMBEDDING_MODEL=x BRAIN_EMBEDDING_DIM=768 BRAIN_SELF=arjun npx tsx scripts/migrate.ts`
+(768 is the number from Step 1b.)
+Expected: prints `schema applied (vector(768))`.
 
-Run: `psql 'postgres://brain:brain@100.98.23.124:5435/brain' -c '\d memories'`
-Expected: shows the three indexes. (If Tailscale is not up on this box, run the same command from devserver with `-p 5435 -h 127.0.0.1`.)
+Run: `psql 'postgres://brain:brain@100.98.23.124:5435/brain' -c '\d memories' -c 'SHOW hnsw.iterative_scan'`
+Expected: shows `embedding vector(768)`, the three indexes, and `relaxed_order`. (If Tailscale is not up on this box, run `ssh zosma@100.98.23.124 "docker exec company-brain-db psql -U brain -d brain -c '\d memories' -c 'SHOW hnsw.iterative_scan'"`.)
 
 - [ ] **Step 8: Commit**
 
@@ -1569,7 +1591,8 @@ import { normalizeName } from "./entities.js";
 import { reciprocalRankFusion } from "./rrf.js";
 import type { Category, MemoryHit } from "./types.js";
 
-const SELECT_COLUMNS = `m.id, m.content, m.category, e.name AS entity, m.created_at, m.provenance`;
+// created_at::text: node-postgres returns timestamptz as Date; the tools slice it as a string.
+const SELECT_COLUMNS = `m.id, m.content, m.category, e.name AS entity, m.created_at::text AS created_at, m.provenance`;
 
 export interface RecallDeps {
   db: Db;
@@ -1755,7 +1778,7 @@ export async function profile(
   }
 
   const rows = await deps.db.query<ProfileEntry>(
-    `SELECT m.id, m.category, m.content, m.created_at, m.provenance
+    `SELECT m.id, m.category, m.content, m.created_at::text AS created_at, m.provenance
      FROM memories m JOIN entities e ON e.id = m.entity_id
      WHERE e.name = $1 AND m.status = 'active'${categoryFilter}
      ORDER BY m.category, m.created_at DESC
@@ -1919,7 +1942,8 @@ export interface BrainDeps {
 }
 
 function text(body: string) {
-  return { content: [{ type: "text" as const, text: body }] };
+  // AgentToolResult requires `details`; the MVP returns text only.
+  return { content: [{ type: "text" as const, text: body }], details: undefined };
 }
 
 function errorText(error: unknown) {
@@ -2563,9 +2587,9 @@ Expected: 5 tests PASS, typecheck clean.
 
 - [ ] **Step 9: Dry-run backfill against real sessions**
 
-Run: `BRAIN_DSN='postgres://brain:brain@100.98.23.124:5435/brain' BRAIN_ENDPOINT=http://100.73.184.79:8001/v1 BRAIN_LLM_MODEL="$(curl -s http://100.73.184.79:8001/v1/models | head -c 400 | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)" BRAIN_EMBEDDING_MODEL=same-model-name BRAIN_EMBEDDING_DIM=1024 BRAIN_SELF=arjun npx tsx scripts/backfill.ts --sessions "$HOME/.pi/agent/sessions/**/*.jsonl" --entity arjun --dry-run 2>&1 | head -40`
+Run: `BRAIN_DSN='postgres://brain:brain@100.98.23.124:5435/brain' BRAIN_ENDPOINT=http://100.73.184.79:8001/v1 BRAIN_LLM_MODEL=zorro-davidau-3.8-flash-next BRAIN_EMBEDDING_MODEL=embeddinggemma-2 BRAIN_EMBEDDING_DIM=768 BRAIN_SELF=arjun npx tsx scripts/backfill.ts --sessions "$HOME/.pi/agent/sessions/**/*.jsonl" --entity arjun --dry-run 2>&1 | head -40`
 
-Expected: `backfilling N session file(s) for entity arjun` followed by `[dry-run] <category>: <content>` lines. Confirm the candidates are durable knowledge, not chatter. If the model id or embedding model differs, list real ids with `curl -s http://100.73.184.79:8001/v1/models`.
+Expected: `backfilling N session file(s) for entity arjun` followed by `[dry-run] <category>: <content>` lines. Confirm the candidates are durable knowledge, not chatter. If either model id is gone, list real ids with `curl -s http://100.73.184.79:8001/v1/models`: the chat model is a `zorro-*` id, the embedding model is `embeddinggemma-*`, and the dimension must be the Task 2 Step 1b number.
 
 - [ ] **Step 10: Commit**
 
@@ -2639,7 +2663,7 @@ The brain lives in one Postgres with pgvector ≥ 0.8, on devserver:
 ```bash
 ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
   -e POSTGRES_PASSWORD=brain -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
-  -p 127.0.0.1:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
+  -p 100.98.23.124:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```
 
 DSN from any machine on Tailscale: `postgres://brain:brain@100.98.23.124:5435/brain`
@@ -2653,16 +2677,22 @@ In `~/.pi/agent/settings.json`:
   "pi-company-brain": {
     "dsn": "postgres://brain:brain@100.98.23.124:5435/brain",
     "endpoint": "http://100.73.184.79:8001/v1",
-    "llmModel": "<chat model id>",
-    "embeddingModel": "<embedding model id>",
-    "embeddingDim": 1024,
+    "llmModel": "zorro-davidau-3.8-flash-next",
+    "embeddingModel": "embeddinggemma-2",
+    "embeddingDim": 768,
     "self": "arjun",
     "agentNames": ["pm-agent", "research-agent"]
   }
 }
 ```
 
-List real model ids: `curl -s http://100.73.184.79:8001/v1/models`.
+List real model ids: `curl -s http://100.73.184.79:8001/v1/models`. Get the
+embedding dimension from the model itself, not from its name:
+
+```bash
+curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/json' \
+  -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
+```
 
 Env overrides, same names: `BRAIN_DSN`, `BRAIN_ENDPOINT`, `BRAIN_LLM_MODEL`,
 `BRAIN_EMBEDDING_MODEL`, `BRAIN_EMBEDDING_DIM`, `BRAIN_SELF`,
@@ -2733,9 +2763,13 @@ git commit -m "docs: README and setup guide"
   limit. Add a token bucket only if shared-endpoint contention shows up.
 - **Migration smoke test** runs against the real devserver database rather than
   a throwaway local one, because that database is the actual target.
-- **`hnsw.iterative_scan`:** spec requires pgvector ≥ 0.8. It is provisioned
-  at 0.8.7. If filtered vector searches ever return fewer rows than expected,
-  add the session GUC where recall sets up its queries.
+- **`hnsw.iterative_scan`:** spec requires pgvector ≥ 0.8 so filtered vector
+  search still fills k rows. It is provisioned at 0.8.7 and the schema sets
+  `hnsw.iterative_scan = relaxed_order` on the database (Task 2), so every new
+  connection gets it. RRF re-ranks afterwards, so relaxed ordering is fine.
+- **`created_at` is selected as `::text`:** node-postgres returns `timestamptz`
+  as a `Date`; `FakeDb` returns strings, so tests would not catch the
+  difference. Task 13 Step 3 is the real-driver check.
 - **Do not** add automatic session-end capture, channel/project entities, or
   ACLs — those are deferred by the spec.
 - The backfill is not idempotent across re-runs: it re-distils every file.
