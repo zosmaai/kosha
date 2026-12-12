@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { registerKosha, type KoshaDeps } from "../extensions/kosha.js";
-import { FakeDb } from "./fakes.js";
-import type { KoshaConfig } from "../src/config.js";
+import { registerKosha, type KoshaDeps } from "../extensions/kosha";
+import { FakeDb } from "./fakes";
+import type { KoshaConfig } from "../src/config";
 
 const cfg: KoshaConfig = {
   dsn: "postgres://unused",

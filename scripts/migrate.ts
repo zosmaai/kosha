@@ -1,6 +1,6 @@
-import { loadConfig } from "../src/config.js";
-import { createDb } from "../src/db.js";
-import { applySchema } from "../src/migrate.js";
+import { loadConfig } from "../src/config";
+import { createDb } from "../src/db";
+import { applySchema } from "../src/migrate";
 
 const cfg = loadConfig(process.cwd());
 const db = createDb(cfg.dsn);

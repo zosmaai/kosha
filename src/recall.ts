@@ -1,8 +1,8 @@
-import { vectorLiteral, type Db } from "./db.js";
-import type { Embedder } from "./embed.js";
-import { normalizeName } from "./entities.js";
-import { reciprocalRankFusion } from "./rrf.js";
-import type { Category, MemoryHit } from "./types.js";
+import { vectorLiteral, type Db } from "./db";
+import type { Embedder } from "./embed";
+import { normalizeName } from "./entities";
+import { reciprocalRankFusion } from "./rrf";
+import type { Category, MemoryHit } from "./types";
 
 // created_at::text: node-postgres returns timestamptz as Date; the tools slice it as a string.
 const SELECT_COLUMNS = `m.id, m.content, m.category, e.name AS entity, m.created_at::text AS created_at, m.provenance`;

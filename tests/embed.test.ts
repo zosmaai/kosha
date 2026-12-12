@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createEmbedder } from "../src/embed.js";
-import { fakeFetch } from "./fakes.js";
+import { createEmbedder } from "../src/embed";
+import { fakeFetch } from "./fakes";
 
 const cfg = {
   endpoint: "http://llm:8001/v1",

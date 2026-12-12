@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizeName, resolveEntity } from "../src/entities.js";
-import { FakeDb } from "./fakes.js";
+import { normalizeName, resolveEntity } from "../src/entities";
+import { FakeDb } from "./fakes";
 
 describe("normalizeName", () => {
   it("trims, lowercases and collapses whitespace", () => {

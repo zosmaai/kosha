@@ -1,9 +1,9 @@
-import type { KoshaConfig } from "./config.js";
-import { vectorLiteral, type Db } from "./db.js";
-import type { Embedder } from "./embed.js";
-import { resolveEntity, type EntityKind } from "./entities.js";
-import type { Judge, Verdict } from "./llm.js";
-import type { Category } from "./types.js";
+import type { KoshaConfig } from "./config";
+import { vectorLiteral, type Db } from "./db";
+import type { Embedder } from "./embed";
+import { resolveEntity, type EntityKind } from "./entities";
+import type { Judge, Verdict } from "./llm";
+import type { Category } from "./types";
 
 export interface Provenance {
   session_id: string | null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reciprocalRankFusion } from "../src/rrf.js";
+import { reciprocalRankFusion } from "../src/rrf";
 
 describe("reciprocalRankFusion", () => {
   it("ranks an item found by both searches above one found by only one", () => {

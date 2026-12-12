@@ -1,6 +1,6 @@
-import type { Db } from "./db.js";
-import { normalizeName } from "./entities.js";
-import type { Category } from "./types.js";
+import type { Db } from "./db";
+import { normalizeName } from "./entities";
+import type { Category } from "./types";
 
 const CAP = 200;
 

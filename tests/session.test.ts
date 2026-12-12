@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chunkText, parseSessionText } from "../src/session.js";
+import { chunkText, parseSessionText } from "../src/session";
 
 const lines = [
   JSON.stringify({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-01T10:00:00Z", cwd: "/home/arjun/work" }),

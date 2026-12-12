@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runBackfill } from "../scripts/backfill.js";
-import { FakeDb } from "./fakes.js";
-import type { KoshaConfig } from "../src/config.js";
+import { runBackfill } from "../scripts/backfill";
+import { FakeDb } from "./fakes";
+import type { KoshaConfig } from "../src/config";
 
 const cfg: KoshaConfig = {
   dsn: "postgres://unused",

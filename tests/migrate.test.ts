@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { schemaSql } from "../src/migrate.js";
+import { schemaSql } from "../src/migrate";
 
 describe("schemaSql", () => {
   it("substitutes the embedding dimension", () => {

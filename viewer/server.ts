@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadDsn } from "../src/config.js";
-import { createDb } from "../src/db.js";
+import { loadDsn } from "../src/config";
+import { createDb } from "../src/db";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // localhost only: the DSN and memory content must never leave this machine.

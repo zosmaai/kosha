@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { profile } from "../src/profile.js";
-import { FakeDb } from "./fakes.js";
+import { profile } from "../src/profile";
+import { FakeDb } from "./fakes";
 
 function row(id: string, category: string) {
   return {

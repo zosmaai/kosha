@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vectorLiteral } from "../src/db.js";
+import { vectorLiteral } from "../src/db";
 
 describe("vectorLiteral", () => {
   it("renders a pgvector literal", () => {

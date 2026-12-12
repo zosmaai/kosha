@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createDistiller, createJudge, parseCandidates, parseVerdict } from "../src/llm.js";
-import { fakeFetch } from "./fakes.js";
+import { createDistiller, createJudge, parseCandidates, parseVerdict } from "../src/llm";
+import { fakeFetch } from "./fakes";
 
 const ids = ["m1", "m2"];
 

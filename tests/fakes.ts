@@ -1,4 +1,4 @@
-import type { Db } from "../src/db.js";
+import type { Db } from "../src/db";
 
 /**
  * Records every query and answers from `handler`.

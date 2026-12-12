@@ -1,14 +1,14 @@
 import { hostname } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { loadConfig, type KoshaConfig } from "../src/config.js";
-import { createDb, type Db } from "../src/db.js";
-import { createEmbedder, type Embedder } from "../src/embed.js";
-import { createJudge, type Judge } from "../src/llm.js";
-import { profile } from "../src/profile.js";
-import { recall } from "../src/recall.js";
-import { remember } from "../src/remember.js";
-import { CATEGORIES, type Category } from "../src/types.js";
+import { loadConfig, type KoshaConfig } from "../src/config";
+import { createDb, type Db } from "../src/db";
+import { createEmbedder, type Embedder } from "../src/embed";
+import { createJudge, type Judge } from "../src/llm";
+import { profile } from "../src/profile";
+import { recall } from "../src/recall";
+import { remember } from "../src/remember";
+import { CATEGORIES, type Category } from "../src/types";
 
 export interface KoshaDeps {
   db: Db;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { recall } from "../src/recall.js";
-import { FakeDb } from "./fakes.js";
+import { recall } from "../src/recall";
+import { FakeDb } from "./fakes";
 
 const embed = async () => [0.1, 0.2, 0.3];
 
