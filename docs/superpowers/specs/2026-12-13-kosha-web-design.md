@@ -39,7 +39,7 @@ kosha/
   src/                    # unchanged core, plus config split below
   extensions/kosha.ts     # becomes an HTTP client
   extensions/client.ts    # API client + token store
-  scripts/                # migrate, backfill, add-user
+  scripts/                # migrate, backfill
   web/
     app/
       page.tsx                    # sign-in
@@ -47,15 +47,20 @@ kosha/
       memories/page.tsx           # search + add form
       profile/[entity]/page.tsx
       device/page.tsx             # approve a pi login code
+      users/page.tsx              # list, add, remove people
       api/auth/[...all]/route.ts  # Better Auth
       api/remember/route.ts
       api/recall/route.ts
       api/profile/route.ts
       api/graph/route.ts
+      api/users/route.ts          # GET list, POST add
+      api/users/[id]/route.ts     # DELETE
     proxy.ts              # redirects requests without a session cookie to /
     lib/auth.ts           # Better Auth config
     lib/kosha.ts          # server-only deps: db, embedder, judge, config
     lib/session.ts        # requireUser(): session → { user, entity } or 401
+    lib/users.ts          # createUser(): validation + insert
+    scripts/add-user.ts   # first user only; calls createUser()
     components/
 ```
 
@@ -117,10 +122,23 @@ the server.
 The Better Auth `user` table gets one extra field, `entity` (string, required,
 `input: false`): the kosha entity name of that person, e.g. `arjun`.
 
-`npm run add-user -- --email x@zosma.ai --name "X" --entity x` inserts a user
-row with `id`, `name`, `email`, `emailVerified = true`, `entity`, timestamps.
-It runs on devserver only. Removing access = deleting the user row (sessions
-cascade).
+People are managed on the **Users page** (`/users`): list, add, remove. Any
+signed-in user can use it (everyone is admin). Adding takes email, name and
+entity, and inserts a row with `id`, `name`, `email`, `emailVerified = true`,
+`entity`, timestamps. Validation, shared by page and script, lives in one
+function `createUser()`:
+
+- email well formed, unique, and inside `KOSHA_ALLOWED_DOMAINS` when set
+- entity matches `^[a-z0-9][a-z0-9-]*$`
+
+Removing deletes the user row; sessions and accounts cascade, so their pi
+token stops working at the next call. A user cannot remove themselves, so the
+last user can never lock everyone out. Removing a user does not touch their
+kosha memories or entity.
+
+`npm run add-user -w web -- --email x@zosma.ai --name "X" --entity x` calls the same
+`createUser()`. It exists only to add the first user, on devserver, before
+anyone can sign in.
 
 ### pi extension: device login
 
@@ -172,6 +190,13 @@ Response `{ results: RecallHit[] }`.
 **`GET /api/graph`** — response: today's `viewer/server.ts` shape
 `{ entities, memories, generated_at }`.
 
+**`GET /api/users`** — `{ users: { id, name, email, entity, createdAt }[] }`.
+
+**`POST /api/users`** — body `{ email, name, entity }`; `createUser()`
+validation; `201 { user }`, `400` on invalid input, `409` on duplicate email.
+
+**`DELETE /api/users/:id`** — `204`; `400` when `id` is the caller.
+
 The extension formats these responses into the same text it returns today.
 
 ## Pages
@@ -183,6 +208,7 @@ The extension formats these responses into the same text it returns today.
 | `/memories` | Search (Command palette), results table, form to add a memory |
 | `/profile/[entity]` | Entries grouped by category; Timeline of superseded versions |
 | `/device` | Enter or confirm a device code, approve or deny |
+| `/users` | List people; add (email, name, entity); remove |
 
 Memories added from the web carry provenance
 `{ machine: "web", session_id: null, cwd: "", model: null }`.
@@ -217,7 +243,7 @@ with `--entity`.
 One spec, three phases, each shippable:
 
 1. **Web + auth + API** — workspace, config split, Better Auth, pages, API
-   routes, add-user, service and `tailscale serve`. The direct-DB extension
+   routes, Users page, add-user, service and `tailscale serve`. The direct-DB extension
    keeps working meanwhile.
 2. **Extension API mode** — HTTP client, `/kosha-login`, token store; the
    extension stops importing `src/db`.
@@ -229,7 +255,8 @@ One spec, three phases, each shippable:
 
 - Unit (vitest, no DB): config without `self`; `remember` without entity
   throws; API input validation; `requireUser` maps session to entity and
-  rejects missing ones; extension client formats responses and maps 401 to
+  rejects missing ones; `createUser()` rejects bad email, out-of-list domain
+  and bad entity; delete-self is refused; extension client formats responses and maps 401 to
   the sign-in text; token file written with mode `0600`; graph builder (moved
   test).
 - Manual on devserver: unknown Google account is rejected; pre-created user
