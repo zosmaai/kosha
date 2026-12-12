@@ -22,11 +22,12 @@ the database no longer accepts connections from the tailnet.
   Select, Dialog, Menu, Tabs, Toast, Field. Styled with Tailwind using the
   shadcn tokens.
 - **shadcn/ui** only for look and layout: theme tokens (CSS variables), Card,
-  Table, Badge, Separator, page shell. No interactive shadcn component is
-  installed, so no component exists twice.
-- **Better Auth** (pinned exact version, e.g. `1.7.30`) with plugins `bearer`
-  and `deviceAuthorization`, Postgres adapter on the kosha database
-- **3d-force-graph** for the graph page, ported from `viewer/`
+  Table, Badge, Separator, page shell. Its `ui-sdk` base style generates thin
+  wrappers over `@ui-sdk/react`, so no component exists twice.
+- **Better Auth** pinned exactly to `1.7.30` with plugins `bearer` and
+  `deviceAuthorization`, Postgres adapter on the kosha database
+- **3d-force-graph** `1.80.3` with its `three` peer for the graph page, ported
+  from `viewer/`
 
 ## Repository layout
 
@@ -37,26 +38,59 @@ scripts) and `web/`.
 
 ```bash
 npx create-next-app@latest web --ts --tailwind --eslint --app --src-dir \
-  --import-alias "@/*" --use-npm --disable-git --no-agent-feedback --yes
-cd web && npx shadcn@latest init        # tokens; then add card table badge separator
-npm i @ui-sdk/react@0.1.0-beta.25 @ui-sdk/core@0.1.0-beta.25 better-auth 3d-force-graph
+  --import-alias "@/*" --use-npm --disable-git --no-agent-feedback \
+  --no-agents-md --no-cache-components --no-react-compiler --yes
+cd web && npx shadcn@latest init -d -y --base ui-sdk
+npx shadcn@latest add card table badge separator -y
+npm i -E @ui-sdk/react@0.1.0-beta.25 @ui-sdk/core@0.1.0-beta.25 \
+  better-auth@1.7.30 3d-force-graph@1.80.3 three@0.187.0
+npm i -D -E @types/three
 ```
 
-`--disable-git` keeps one repository; delete `web/package-lock.json` because the
-root workspace owns the lockfile. Nothing else is created by hand.
+`-y` is what makes both generators non-interactive. `--no-cache-components` is
+required, not cosmetic: Cache Components is the App Router default, and with it
+on a page that awaits `cookies()` outside `<Suspense>` fails `next build`, and
+`export const dynamic = "force-dynamic"` is rejected as incompatible. That
+would break the "every page calls `getUser()`" design below. `--no-react-compiler`
+and `--no-agents-md` keep the output independent of saved generator preferences
+and of `web/AGENTS.md` being rewritten on every `next dev`.
+
+`--disable-git` keeps one repository. The generated `web/package-lock.json` is
+removed when the workspace already exists (the generator writes none in that
+case), because the root workspace owns the lockfile. `-E` saves exact versions:
+plain `pkg@1.2.3` would save a caret range, and `shadcn init` itself writes
+`^0.1.0-beta.25`.
+
+After `init`, `web/src/app/globals.css` holds the shadcn tokens. The ui-sdk
+layer stylesheet has to come first, above Tailwind, and `web.css` after it:
+
+```css
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+```
+
+The generated `web/package.json` is renamed `@zosmaai/kosha-web`; `-w web`
+still selects it by directory. Its `@types/node` is raised to `^24` to match the
+root.
 
 The generated layout puts the app in `web/src/`. `web/` imports core modules
 through a tsconfig path alias `@kosha/*` → `../src/*`, next to the generated
-`@/*` → `./src/*`, with `turbopack.root: ".."` in `next.config.ts`. For this to
-build, the relative `import`/`export` specifiers in `src/`, `extensions/`,
-`scripts/` and `tests/` drop their `.js` suffix (62 today): Turbopack does not
-map `.js` to `.ts` (vercel/next.js#82945). The root `tsconfig.json` already uses
-`moduleResolution: "bundler"`, and tsx, jiti and vitest resolve imports without
-an extension. `web/` does not depend on `@zosmaai/kosha` as a package, which
-would mean a symlink back to the repo.
+`@/*` → `./src/*`. No `turbopack.root` is needed: with the lockfile at the
+workspace root, Next picks that root up itself, and a relative `".."` only
+earns a warning. For this to build, the relative `import`/`export` specifiers in
+`src/`, `extensions/`, `scripts/` and `tests/` drop their `.js` suffix (62
+today): Turbopack does not map `.js` to `.ts` (vercel/next.js#82945). The root
+`tsconfig.json` already uses `moduleResolution: "bundler"`, and tsx, jiti and
+vitest resolve imports without an extension. `web/` does not depend on
+`@zosmaai/kosha` as a package, which would mean a symlink back to the repo.
 
 The root `package.json` gets a `files` field (`src`, `extensions`, `scripts`,
-`README.md`) so `web/` never ships in the pi package.
+`README.md`) so `web/` never ships in the pi package. That field only applies to
+the published package, so the extension is installed from npm
+(`npm:@zosmaai/kosha`); a `pi install git:…` still works but installs the web
+dependencies too, because pi installs at the clone root and that root is a
+workspace.
 
 ```
 kosha/
@@ -66,8 +100,9 @@ kosha/
   extensions/client.ts    # API client + token store
   scripts/                # migrate, backfill
   web/
-    next.config.ts              # turbopack.root: ".."
+    next.config.ts              # as generated
     tsconfig.json               # @/* → ./src/*, @kosha/* → ../src/*
+    vitest.config.mts           # resolve.tsconfigPaths, so @/ and @kosha/ resolve
     scripts/add-user.ts         # first user only; calls createUser()
     src/
       app/
@@ -88,7 +123,8 @@ kosha/
       lib/kosha.ts          # server-only deps: db, embedder, judge, config
       lib/session.ts        # getUser(): session (cookie or bearer) → { user, entity } | null
       lib/users.ts          # createUser(): validation + insert; no `server-only` import (tsx runs it)
-      components/
+      lib/graph.ts          # ported from viewer/graph.js
+      components/            # graph canvas is "use client" + dynamic import() of 3d-force-graph
 ```
 
 There is no `proxy.ts`. A proxy would have to skip `/api/auth/*`, bearer calls
@@ -184,7 +220,10 @@ Removing a user does not touch their kosha memories or entity.
 
 `npm run add-user -w web -- --email x@zosma.ai --name "X" --entity x` calls the
 same `createUser()`. It exists only to add the first user, on devserver, before
-anyone can sign in.
+anyone can sign in. tsx does not read `.env*` (Next does), so it takes the
+service environment file: `tsx --env-file=/etc/kosha-web.env
+scripts/add-user.ts`. `web/` also depends on `server-only`, which turns the
+`lib/users.ts` rule above into a build error instead of a test failure.
 
 ### pi extension: device login
 
@@ -272,8 +311,9 @@ Ports were checked on devserver on 2026-12-13: 443 already serves
 `127.0.0.1:3000`, and 8443 is a public Funnel to `127.0.0.1:4100`. 8791 is free
 locally and in `tailscale serve`.
 
-- devserver, Node under a systemd user service `kosha-web`, running
-  `next start -H 127.0.0.1 -p 8791`.
+- devserver, Node 22, `npm ci && npm run build -w web` in a checkout, then a
+  systemd user service `kosha-web` running `next start -H 127.0.0.1 -p 8791`
+  from `web/`.
 - `tailscale serve --bg --https=8791 http://127.0.0.1:8791` publishes it as
   `https://devserver.tail3ff43a.ts.net:8791`, tailnet only (no Funnel). Google
   needs https and a real domain for the redirect URI; `ts.net` qualifies.
@@ -320,6 +360,11 @@ One spec, three phases, each shippable:
 
 ## Testing
 
+- The root `vitest.config.ts` only includes `tests/**/*.test.ts`, so
+  `npm test` gains a second project for `web` (or `web/vitest.config.mts` runs
+  on its own and `npm test` chains both), with `resolve.tsconfigPaths: true` so
+  `@/` and `@kosha/` resolve. The moved graph test lives at
+  `web/src/lib/graph.test.ts`.
 - Unit (vitest, no DB): config without `self`; `remember` without entity
   throws; API input validation, including provenance length; `getUser` maps a
   session to its entity and returns null without one; `createUser()` rejects
@@ -327,7 +372,7 @@ One spec, three phases, each shippable:
   duplicate email or entity to 409; delete-self is refused; extension client
   formats responses, maps 401 to the sign-in text and network error, timeout
   and 5xx to the unavailable text; token file written with mode `0600`; graph
-  builder (moved test).
+  builder.
 - Manual on devserver: unknown Google account is rejected; pre-created user
   signs in; a page opened while signed out returns to that page after sign-in;
   `/kosha-login` from a second machine with no `dsn`, then
