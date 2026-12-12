@@ -33,14 +33,27 @@ the database no longer accepts connections from the tailnet.
 npm workspaces: the root package `@zosmaai/kosha` (core `src/`, the extension,
 scripts) and `web/`.
 
-`web/` imports core modules through a tsconfig path alias `@kosha/*` →
-`../src/*`, with `turbopack.root: ".."` in `next.config.ts`. For this to build,
-the relative `import`/`export` specifiers in `src/`, `extensions/`, `scripts/` and
-`tests/` drop their `.js` suffix (62 today):
-Turbopack does not map `.js` to `.ts` (vercel/next.js#82945). The root
-`tsconfig.json` already uses `moduleResolution: "bundler"`, and tsx, jiti and
-vitest resolve imports without an extension. `web/` does not depend on
-`@zosmaai/kosha` as a package, which would mean a symlink back to the repo.
+`web/` is a stock Next.js app built by the generator, never hand-written:
+
+```bash
+npx create-next-app@latest web --ts --tailwind --eslint --app --src-dir \
+  --import-alias "@/*" --use-npm --disable-git --no-agent-feedback --yes
+cd web && npx shadcn@latest init        # tokens; then add card table badge separator
+npm i @ui-sdk/react@0.1.0-beta.25 @ui-sdk/core@0.1.0-beta.25 better-auth 3d-force-graph
+```
+
+`--disable-git` keeps one repository; delete `web/package-lock.json` because the
+root workspace owns the lockfile. Nothing else is created by hand.
+
+The generated layout puts the app in `web/src/`. `web/` imports core modules
+through a tsconfig path alias `@kosha/*` → `../src/*`, next to the generated
+`@/*` → `./src/*`, with `turbopack.root: ".."` in `next.config.ts`. For this to
+build, the relative `import`/`export` specifiers in `src/`, `extensions/`,
+`scripts/` and `tests/` drop their `.js` suffix (62 today): Turbopack does not
+map `.js` to `.ts` (vercel/next.js#82945). The root `tsconfig.json` already uses
+`moduleResolution: "bundler"`, and tsx, jiti and vitest resolve imports without
+an extension. `web/` does not depend on `@zosmaai/kosha` as a package, which
+would mean a symlink back to the repo.
 
 The root `package.json` gets a `files` field (`src`, `extensions`, `scripts`,
 `README.md`) so `web/` never ships in the pi package.
@@ -53,26 +66,29 @@ kosha/
   extensions/client.ts    # API client + token store
   scripts/                # migrate, backfill
   web/
-    app/
-      page.tsx                    # sign-in
-      graph/page.tsx
-      memories/page.tsx           # search + add form
-      profile/[entity]/page.tsx
-      device/page.tsx             # approve a pi login code
-      users/page.tsx              # list, add, remove people
-      api/auth/[...all]/route.ts  # Better Auth
-      api/remember/route.ts
-      api/recall/route.ts
-      api/profile/route.ts
-      api/graph/route.ts
-      api/users/route.ts          # GET list, POST add
-      api/users/[id]/route.ts     # DELETE
-    lib/auth.ts           # Better Auth config
-    lib/kosha.ts          # server-only deps: db, embedder, judge, config
-    lib/session.ts        # getUser(): session (cookie or bearer) → { user, entity } | null
-    lib/users.ts          # createUser(): validation + insert; no `server-only` import (tsx runs it)
-    scripts/add-user.ts   # first user only; calls createUser()
-    components/
+    next.config.ts              # turbopack.root: ".."
+    tsconfig.json               # @/* → ./src/*, @kosha/* → ../src/*
+    scripts/add-user.ts         # first user only; calls createUser()
+    src/
+      app/
+        page.tsx                    # sign-in
+        graph/page.tsx
+        memories/page.tsx           # search + add form
+        profile/[entity]/page.tsx
+        device/page.tsx             # approve a pi login code
+        users/page.tsx              # list, add, remove people
+        api/auth/[...all]/route.ts  # Better Auth
+        api/remember/route.ts
+        api/recall/route.ts
+        api/profile/route.ts
+        api/graph/route.ts
+        api/users/route.ts          # GET list, POST add
+        api/users/[id]/route.ts     # DELETE
+      lib/auth.ts           # Better Auth config
+      lib/kosha.ts          # server-only deps: db, embedder, judge, config
+      lib/session.ts        # getUser(): session (cookie or bearer) → { user, entity } | null
+      lib/users.ts          # createUser(): validation + insert; no `server-only` import (tsx runs it)
+      components/
 ```
 
 There is no `proxy.ts`. A proxy would have to skip `/api/auth/*`, bearer calls
@@ -292,9 +308,10 @@ with `--entity`.
 One spec, three phases, each shippable:
 
 1. **Web + auth + API** — extensionless imports, workspace, core changes,
-   Better Auth, pages, API routes, Users page, add-user, service and
-   `tailscale serve`, `CONTEXT.md` and `docs/setup.md` database facts fixed.
-   The direct-DB extension keeps working meanwhile.
+   `create-next-app` + `shadcn init`, Better Auth, pages, API routes, Users
+   page, add-user, service and `tailscale serve`, `CONTEXT.md` and
+   `docs/setup.md` database facts fixed. The direct-DB extension keeps working
+   meanwhile.
 2. **Extension API mode** — HTTP client, `/kosha-login`, token store; the
    extension stops importing `src/db`.
 3. **Lockdown** — the four steps above, only after phase 2 works on every
