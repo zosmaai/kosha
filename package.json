@@ -5,12 +5,14 @@
   "description": "Kosha — curated, centralised company memory. Harness-neutral; pi is one client. One Postgres.",
   "license": "MIT",
   "engines": { "node": ">=24" },
+  "workspaces": ["web"],
+  "files": ["src", "extensions", "scripts", "README.md"],
   "pi": {
     "extensions": ["./extensions/kosha.ts"]
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "typecheck": "tsc --noEmit && npm run typecheck -w web",
+    "test": "vitest run && npm test -w web",
     "test:watch": "vitest",
     "migrate": "tsx scripts/migrate.ts",
     "backfill": "tsx scripts/backfill.ts",
