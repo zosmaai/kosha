@@ -80,3 +80,16 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): B
   }
   return cfg;
 }
+
+/** DSN only — for tools that need the database but no LLM config (e.g. the viewer server). */
+export function loadDsn(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  const merged: Record<string, unknown> = {};
+  for (const file of settingsFiles(cwd, env)) Object.assign(merged, readNamespace(file));
+  const dsn = (env.BRAIN_DSN ?? merged.dsn) as string | undefined;
+  if (!dsn) {
+    throw new Error(
+      `pi-company-brain config missing: dsn. Set BRAIN_DSN or "dsn" under "${CONFIG_KEY}" in settings.`,
+    );
+  }
+  return dsn;
+}

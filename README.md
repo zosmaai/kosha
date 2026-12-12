@@ -27,6 +27,17 @@ returns the current version.
 
 See [docs/setup.md](docs/setup.md).
 
+## Viewer
+
+A 3D browser view of the brain: entities and memories as nodes, category
+colours, supersession edges. A localhost-only Node server (`viewer/server.ts`)
+serves JSON from Postgres; the DSN stays server-side and embeddings are never
+sent to the browser.
+
+```bash
+npm run viewer    # http://127.0.0.1:8791 — DSN from BRAIN_DSN or settings
+```
+
 ## Development
 
 ```bash
