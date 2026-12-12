@@ -652,7 +652,11 @@ export default async function Home({
       <p className="text-muted-foreground text-sm">
         Company memory. Sign in with your work Google account.
       </p>
-      {error ? <p className="text-sm text-red-500">Sign-in was refused: {error}</p> : null}
+      {error ? (
+        <p className="text-sm text-red-500">
+          Sign-in was refused: {error === "signup_disabled" ? "sign-up is disabled — ask an admin to add you" : error}
+        </p>
+      ) : null}
       <SignInButton callbackURL={safePath(callbackURL) ?? "/graph"} />
     </main>
   );
@@ -699,7 +703,8 @@ export function SignInButton({ callbackURL }: { callbackURL: string }) {
         const { error } = await authClient.signIn.social({ provider: "google", callbackURL });
         if (error) {
           setBusy(false);
-          // disableSignUp surfaces here as a refusal
+          // POST-level failures only. disableSignUp is enforced at the OAuth
+          // callback, which lands on the sign-in page as /?error=signup_disabled.
           window.location.assign(`/?error=${encodeURIComponent(error.message ?? "sign-in failed")}`);
         }
       }}
@@ -938,8 +943,9 @@ export function json(body: unknown, status = 200): Response {
 export function errorResponse(error: unknown): Response {
   if (error instanceof BadInput || error instanceof UserInputError) return json({ error: error.message }, 400);
   if (error instanceof DuplicateUserError) return json({ error: error.message }, 409);
-  const message = error instanceof Error ? error.message : String(error);
-  return json({ error: message }, 500);
+  // Never echo internal text (DSN, SQL, LLM endpoint) to callers.
+  console.error(error);
+  return json({ error: "internal error" }, 500);
 }
 ```
 
