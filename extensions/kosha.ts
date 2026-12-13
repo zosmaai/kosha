@@ -3,12 +3,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { loadConfig, type KoshaConfig } from "../src/config";
 import { createDb, type Db } from "../src/db";
+import { createDecisionDeps } from "../src/decision-deps";
 import { createEmbedder, type Embedder } from "../src/embed";
 import { createJudge, type Judge } from "../src/llm";
 import { profile } from "../src/profile";
 import { recall } from "../src/recall";
 import { remember } from "../src/remember";
-import { DURABILITY_MIN } from "../src/validator";
+import type { Reranker } from "../src/reranker";
+import { DURABILITY_MIN, type Validator } from "../src/validator";
 import { CATEGORIES, CATEGORY_DESCRIPTION, type Category } from "../src/types";
 
 export interface KoshaDeps {
@@ -16,6 +18,8 @@ export interface KoshaDeps {
   cfg: KoshaConfig;
   embed: Embedder;
   judge: Judge;
+  validate?: Validator;
+  rerank?: Reranker;
 }
 
 function text(body: string) {
@@ -49,6 +53,7 @@ export function registerKosha(
       cfg,
       embed: createEmbedder(cfg),
       judge: createJudge(cfg),
+      ...createDecisionDeps(cfg),
     };
     cached = { cwd, deps };
     return deps;
@@ -152,7 +157,7 @@ export function registerKosha(
       try {
         const deps = resolveDeps(ctx.cwd ?? process.cwd());
         const input = params as { query: string; entity?: string; category?: Category; limit?: number };
-        const results = await recall({ db: deps.db, embed: deps.embed }, input);
+        const results = await recall({ db: deps.db, embed: deps.embed, rerank: deps.rerank }, input);
         if (results.length === 0) return text("No company memory matched.");
         const lines = results.map((hit) => {
           const source = (hit.provenance as { session_id?: string }).session_id;
