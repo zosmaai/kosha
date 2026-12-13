@@ -34,7 +34,9 @@ In `~/.pi/agent/settings.json`:
 
 `decisionEndpoint` is opt-in: unset (or `""`) disables the decision layer
 (validate / judge / rerank) and everything behaves as before. `decisionTimeoutMs`
-defaults to 3000 and must be a positive number.
+defaults to 3000 and must be a positive number. Memory content (write path)
+and query text (recall path) are sent to the decision endpoint over plain
+HTTP.
 
 List real model ids: `curl -s http://100.73.184.79:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
