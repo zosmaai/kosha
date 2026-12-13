@@ -80,3 +80,42 @@ describe("loadConfig", () => {
     );
   });
 });
+
+describe("decision layer config", () => {
+  it("defaults the timeout to 3000 and leaves the endpoint unset", () => {
+    const cwd = project({ "kosha": base });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
+    expect(cfg.decisionEndpoint).toBeUndefined();
+    expect(cfg.decisionTimeoutMs).toBe(3000);
+  });
+
+  it("reads decision keys from settings and lets env override them", () => {
+    const cwd = project({ "kosha": { ...base, decisionEndpoint: "http://d:5040/v1", decisionTimeoutMs: 1500 } });
+    const fromSettings = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
+    expect(fromSettings.decisionEndpoint).toBe("http://d:5040/v1");
+    expect(fromSettings.decisionTimeoutMs).toBe(1500);
+    const fromEnv = loadConfig(cwd, {
+      KOSHA_GLOBAL_SETTINGS: globalSettings({}),
+      KOSHA_DECISION_ENDPOINT: "http://e:6060",
+      KOSHA_DECISION_TIMEOUT_MS: "900",
+    });
+    expect(fromEnv.decisionEndpoint).toBe("http://e:6060");
+    expect(fromEnv.decisionTimeoutMs).toBe(900);
+  });
+
+  it("disables the layer when the endpoint is empty in env or settings", () => {
+    const cwd = project({ "kosha": { ...base, decisionEndpoint: "http://d:5040" } });
+    expect(
+      loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_DECISION_ENDPOINT: "" }).decisionEndpoint,
+    ).toBeUndefined();
+    const empty = project({ "kosha": { ...base, decisionEndpoint: "" } });
+    expect(loadConfig(empty, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) }).decisionEndpoint).toBeUndefined();
+  });
+
+  it("falls back to the default timeout when it is invalid or non-positive", () => {
+    const cwd = project({ "kosha": { ...base, decisionTimeoutMs: 0 } });
+    expect(loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) }).decisionTimeoutMs).toBe(3000);
+    const invalid = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_DECISION_TIMEOUT_MS: "abc" });
+    expect(invalid.decisionTimeoutMs).toBe(3000);
+  });
+});

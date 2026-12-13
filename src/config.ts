@@ -11,9 +11,12 @@ export interface KoshaConfig {
   self?: string;
   agentNames: string[];
   allowedDomains: string[];
+  decisionEndpoint?: string;
+  decisionTimeoutMs?: number;
 }
 
 export const CONFIG_KEY = "kosha";
+export const DEFAULT_DECISION_TIMEOUT_MS = 3000;
 
 const REQUIRED = [
   "dsn",
@@ -58,6 +61,9 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): K
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
+  const decisionEndpointRaw = env.KOSHA_DECISION_ENDPOINT ?? merged.decisionEndpoint;
+  const decisionTimeout = Number(env.KOSHA_DECISION_TIMEOUT_MS ?? merged.decisionTimeoutMs);
+
   const cfg: KoshaConfig = {
     dsn: (env.KOSHA_DSN ?? merged.dsn) as string,
     endpoint: (env.KOSHA_ENDPOINT ?? merged.endpoint) as string,
@@ -67,6 +73,11 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): K
     self: (env.KOSHA_SELF ?? merged.self) as string,
     agentNames,
     allowedDomains,
+    // Opt-in: unset or "" disables the whole decision layer.
+    decisionEndpoint:
+      typeof decisionEndpointRaw === "string" && decisionEndpointRaw !== "" ? decisionEndpointRaw : undefined,
+    decisionTimeoutMs:
+      Number.isFinite(decisionTimeout) && decisionTimeout > 0 ? decisionTimeout : DEFAULT_DECISION_TIMEOUT_MS,
   };
 
   const missing = REQUIRED.filter((key) => {
