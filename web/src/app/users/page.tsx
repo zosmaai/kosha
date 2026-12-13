@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { PageHeader } from "@/components/page-header";
 import { Shell } from "@/components/shell";
 import { UsersAdmin } from "@/components/users-admin";
 import { getPool } from "@/lib/pool";
@@ -13,6 +14,10 @@ export default async function UsersPage() {
   );
   return (
     <Shell user={user}>
+      <PageHeader
+        title="People"
+        description="Every person who may sign in. The pi extension does not use this list yet — it still talks to the database directly."
+      />
       <UsersAdmin initial={rows} me={user.id} />
     </Shell>
   );

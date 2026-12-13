@@ -7,15 +7,22 @@ import { Input } from "@ui-sdk/react/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { createToaster, Toast, ToastDescription, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { MemoryHit } from "@kosha/types";
 
 const CATEGORIES = ["fact", "lesson", "howto"] as const;
 
+const buttonClass =
+  "inline-flex h-9 items-center justify-center rounded-md bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50";
+
 export function MemoryForm({ q }: { q: string }) {
   const [toaster] = useState(() => createToaster());
   const [query, setQuery] = useState(q);
   const [category, setCategory] = useState<string>("fact");
+  // Recall filters by one category; a new memory can be filed under another.
+  const [saveCategory, setSaveCategory] = useState<string>("fact");
   const [content, setContent] = useState("");
   const [results, setResults] = useState<MemoryHit[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -43,12 +50,12 @@ export function MemoryForm({ q }: { q: string }) {
       const response = await fetch("/api/remember", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ category, content, provenance: { machine: "web" } }),
+        body: JSON.stringify({ category: saveCategory, content, provenance: { machine: "web" } }),
       });
       const body = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(body.error ?? `save failed: ${response.status}`);
       setContent("");
-      toaster("Memory saved", { description: `${category} stored for ${content.slice(0, 40)}` });
+      toaster("Memory saved", { description: `${saveCategory} stored for ${content.slice(0, 40)}` });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -57,59 +64,128 @@ export function MemoryForm({ q }: { q: string }) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-end gap-2">
-        <Field className="flex-1">
-          <FieldLabel>Search</FieldLabel>
-          <Input value={query} onValueChange={setQuery} placeholder="What do you want to recall?" />
-        </Field>
-        <Button disabled={busy || !query.trim()} onClick={search}>
-          Search
-        </Button>
+    <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
+      <div className="flex flex-col gap-4">
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-[10px] font-medium tracking-[0.18em] text-muted-foreground uppercase">
+              Recall
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 px-4">
+            <Field>
+              <FieldLabel className="text-xs text-muted-foreground">Question</FieldLabel>
+              <Input
+                value={query}
+                onValueChange={setQuery}
+                placeholder="What do we know about…"
+                className="h-9 w-full rounded-md border-input bg-background px-3 text-sm"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-xs text-muted-foreground">Category</FieldLabel>
+              <Select value={category} onValueChange={(value) => setCategory(String(value ?? "fact"))}>
+                <SelectTrigger className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CATEGORIES.map((item) => (
+                    <SelectItem key={item} value={item}>
+                      {item}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Button className={`${buttonClass} w-full`} disabled={busy || !query.trim()} onClick={search}>
+              {busy ? "Searching…" : "Search memory"}
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-[10px] font-medium tracking-[0.18em] text-muted-foreground uppercase">
+              New memory
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 px-4">
+            <Field>
+              <FieldLabel className="text-xs text-muted-foreground">One durable fact, lesson or how-to</FieldLabel>
+              <Textarea
+                value={content}
+                onValueChange={setContent}
+                rows={5}
+                placeholder="State it once, plainly, without the story around it."
+                className="w-full rounded-md border-input bg-background p-3 text-sm"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-xs text-muted-foreground">File as</FieldLabel>
+              <Select value={saveCategory} onValueChange={(value) => setSaveCategory(String(value ?? "fact"))}>
+                <SelectTrigger className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CATEGORIES.map((item) => (
+                    <SelectItem key={item} value={item}>
+                      {item}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Button className={`${buttonClass} w-full`} disabled={busy || !content.trim()} onClick={save}>
+              {busy ? "Saving…" : "Save to memory"}
+            </Button>
+            {error ? <p className="text-[13px] text-destructive">{error}</p> : null}
+          </CardContent>
+        </Card>
       </div>
-      <Field>
-        <FieldLabel>Category</FieldLabel>
-        <Select value={category} onValueChange={(value) => setCategory(String(value ?? "fact"))}>
-          <SelectTrigger>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {CATEGORIES.map((item) => (
-              <SelectItem key={item} value={item}>
-                {item}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </Field>
-      <Field>
-        <FieldLabel>New memory</FieldLabel>
-        <Textarea value={content} onValueChange={setContent} placeholder="One durable fact, lesson or how-to." />
-      </Field>
-      <div className="flex gap-2">
-        <Button disabled={busy || !content.trim()} onClick={save}>
-          Save memory
-        </Button>
-      </div>
-      {error ? <p className="text-sm text-red-500">{error}</p> : null}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Category</TableHead>
-            <TableHead>Entity</TableHead>
-            <TableHead>Content</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {results.map((hit) => (
-            <TableRow key={hit.id}>
-              <TableCell>{hit.category}</TableCell>
-              <TableCell>{hit.entity}</TableCell>
-              <TableCell>{hit.content}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+
+      <Card className="gap-0 py-0">
+        <CardHeader className="flex items-center justify-between border-b px-4 py-3">
+          <CardTitle className="text-[10px] font-medium tracking-[0.18em] text-muted-foreground uppercase">
+            Results
+          </CardTitle>
+          <span className="text-[11px] text-muted-foreground">
+            {results.length === 0 ? "no search yet" : `${results.length} matches`}
+          </span>
+        </CardHeader>
+        <CardContent className="px-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">Category</TableHead>
+                <TableHead>Entity</TableHead>
+                <TableHead className="pr-4">Content</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {results.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={3} className="py-16 text-center text-sm text-muted-foreground">
+                    Ask a question on the left and the closest memories appear here.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                results.map((hit) => (
+                  <TableRow key={hit.id}>
+                    <TableCell className="pl-4">
+                      <Badge variant="outline" className="h-6 rounded-full px-2.5 text-[10px]">
+                        {hit.category}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">{hit.entity}</TableCell>
+                    <TableCell className="pr-4">{hit.content}</TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
       <ToastRegion toaster={toaster}>
         {() => (
           <Toast>
