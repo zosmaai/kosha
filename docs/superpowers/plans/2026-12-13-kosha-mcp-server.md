@@ -58,6 +58,7 @@ Why this split: `mcp-claims` and `mcp-format` hold every piece of logic worth a 
 
 **Files:**
 - Modify: `web/package.json`
+- Modify: `package.json` (root — the `overrides` entry Step 2 may require)
 - Modify: `package-lock.json` (generated)
 
 - [ ] **Step 1: Install, pinned exactly**
@@ -78,6 +79,8 @@ npm ls zod
 
 Expected: one `zod@4.6.6` at the root of `web`, `deduped` under `better-auth`. If you see two versions, stop and pin `better-auth`'s copy by adding an `overrides` entry — two zod type identities break `registerTool` input types.
 
+As executed: `npm ls zod` found `4.6.6` in `web` plus a hoisted `4.6.7` (`@modelcontextprotocol/server` and `better-auth` both wanting `^4.6`, and `pi-coding-agent`'s tree too), so root `package.json` gained `"overrides": { "zod": "4.6.6" }` and one clean install followed. All ranges accept `4.6.6`; nothing was forced below its declared minimum.
+
 - [ ] **Step 3: Everything still green**
 
 ```bash
@@ -89,7 +92,7 @@ Expected: typecheck clean; root vitest and web vitest all pass. Nothing imports 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add web/package.json package-lock.json
+git add web/package.json package.json package-lock.json
 git commit -m "web: add MCP server and OAuth provider packages"
 ```
 
@@ -187,6 +190,8 @@ export function entityClaim(user: { entity?: unknown }): string {
   }
   return user.entity;
 }
+
+Callers pass an object literal, never a wide type: `entityClaim({ entity: user.entity })`. Handing it a `User & Record<string, unknown>` fails the weak-type check with `TS2559` — it shares no declared property with `{ entity?: unknown }` — even though the value is present at runtime. `callerFromClaims` below already satisfies this by casting.
 
 /** Reads the verified claims `requireMcpAuth` hands the MCP route. */
 export function callerFromClaims(extra: unknown): Caller {
@@ -488,7 +493,7 @@ export const auth = betterAuth({
       customAccessTokenClaims: ({ user }) => {
         // Null for client-credentials tokens: fail closed rather than mint a subject-less token.
         if (!user) throw new Error("MCP access requires an authenticated user");
-        return { entity: entityClaim(user), email: user.email };
+        return { entity: entityClaim({ entity: user.entity }), email: user.email };
       },
     }),
   ],
@@ -506,7 +511,7 @@ export { mcpResource };
 cd web && npx tsc --noEmit
 ```
 
-Expected: clean. `user` is `(User & Record<string, unknown>) | null | undefined`, which is why the callback opens with `if (!user) throw` — without it, `entityClaim(user)` and `user.email` both fail under `strict`, and a token gets minted with no subject.
+Expected: clean. `user` is `(User & Record<string, unknown>) | null | undefined`, which is why the callback opens with `if (!user) throw` — without it, `user.email` fails under `strict`, and a token gets minted with no subject. Passing `user` itself to `entityClaim` also fails, with `TS2559` at this line: the weak-type check needs a literal, hence `entityClaim({ entity: user.entity })`. Fail-closed survives — the property read is explicit and `undefined` still throws.
 
 - [ ] **Step 3: Build to prove the plugins resolve**
 
@@ -696,11 +701,13 @@ function registerTools(server: McpServer): void {
 }
 
 export function buildServer(): McpServer {
-  const server = new McpServer({ name: "kosha", version: "0.1.0", instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "kosha", version: "0.1.0" }, { instructions: INSTRUCTIONS });
   registerTools(server);
   return server;
 }
 ```
+
+`instructions` goes in the **second** argument: at `@modelcontextprotocol/server@2.5.0` the constructor is `(serverInfo: Implementation, options?: McpServerOptions)`, and `McpServerOptions` (`= ServerOptions & {...}`) is what carries `instructions?: string`. Putting it in server info is `TS2353`.
 
 Three things this deliberately does **not** do: no `entity` argument sets the caller — `rememberTarget` keeps `by` equal to the caller and is unit-tested in Task 2; `parseRemember` is reused rather than revalidated, so the MCP and HTTP paths cannot drift; `recall` degrades through `safeRecall` for config, database and model failures alike, while a missing token claim is a real error.
 
@@ -1004,10 +1011,10 @@ function ConsentForm() {
         )}
       </div>
       <div className="flex flex-col gap-2">
-        <Button size="lg" disabled={pending} onClick={() => respond(true)}>
+        <Button disabled={pending} onClick={() => respond(true)}>
           Allow access
         </Button>
-        <Button size="lg" variant="outline" disabled={pending} onClick={() => respond(false)}>
+        <Button disabled={pending} onClick={() => respond(false)}>
           Deny
         </Button>
       </div>
@@ -1023,6 +1030,8 @@ export default function McpConsentPage() {
   );
 }
 ```
+
+`Button` comes from `@ui-sdk/react/button`, whose `ButtonOptions` is `disabled`, `focusableWhenDisabled`, `type`, `pendingAnnouncement`, `debug` — no `size`, no `variant`. Do not add them; both fail `TS2322`.
 
 - [ ] **Step 2: Build**
 
@@ -1071,6 +1080,24 @@ Expected: clean, web tests pass.
 git add web/src/app/api/remember/route.ts
 git commit -m "web: default remember entity to the signed-in user"
 ```
+
+---
+
+## Applied during implementation (Tasks 1–10)
+
+Written after the code existed and was independently reviewed. The snippets above have been corrected to match the committed code, so a re-run reproduces it without re-deriving anything. Four deviations, each verified against the installed typings rather than assumed:
+
+| Task | Plan originally said | Committed instead | Reason |
+|---|---|---|---|
+| 1 | pin zod in `web/package.json` | also root `"overrides": { "zod": "4.6.6" }` | a hoisted `4.6.7` gave two zod type identities |
+| 4 | `entityClaim(user)` | `entityClaim({ entity: user.entity })` | `TS2559` weak-type check on `User & Record<string, unknown>` |
+| 5 | `instructions` in server info | second argument, `McpServerOptions` | `TS2353`; the field lives in the options type at 2.5.0 |
+| 9 | `<Button size="lg" variant=…>` | plain `<Button>` | `ButtonOptions` has no `size`/`variant` |
+
+Two gaps the review left open. Neither blocks Task 11, and both cost more to leave than to fix once the deploy is proven:
+
+1. **`customAccessTokenClaims` has no test.** The spec's testing section asks for it — a user with `entity` yields the claim, a user without one throws. `entityClaim` is tested; the callback that wraps it is not, and it is the only thing between a userless grant and a minted token. Fail-closed holds today because `resolveAccessTokenClaims` awaits the callback with no `try`/`catch` and both call sites let the throw abort the response (`@better-auth/oauth-provider` internals) — library behaviour nobody would notice breaking. Smallest fix: move the three lines into `mcp-claims.ts` as `accessTokenClaims(user)` and assert accept/throw there.
+2. **`mcp-resource.ts` hardcodes `api/mcp`** while `auth.ts` derives the audience from `MCP_RESOURCE_URL`. Point the env var at another path and the plugin would serve `/.well-known/oauth-protected-resource/<that>` while this route 404s it, so clients lose discovery. Latent: the deploy uses the default. Fix if it ever matters by deriving the path from `mcpResource` instead of the constant.
 
 ---
 
