@@ -7,7 +7,10 @@
   "engines": { "node": ">=24" },
   "workspaces": ["web"],
   "overrides": {
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "@earendil-works/pi-coding-agent": {
+      "minimatch": "11.0.10"
+    }
   },
   "files": ["src", "extensions", "scripts", "README.md"],
   "pi": {
