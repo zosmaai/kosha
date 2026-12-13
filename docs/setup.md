@@ -35,3 +35,29 @@ the credentials; the next call asks you to sign in again.
 Schema and backfill still run where the database is reachable, with the service
 env: `npm run migrate`, `npm run backfill -- --sessions … --entity …`. These are
 not agent paths and are not available on client machines.
+
+They read the `kosha` key in `~/.pi/agent/settings.json` (a relative
+`.pi/settings.json` wins over it; `KOSHA_GLOBAL_SETTINGS` relocates the global
+file) or the same names as env vars: `KOSHA_DSN`, `KOSHA_ENDPOINT`,
+`KOSHA_LLM_MODEL`, `KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`,
+`KOSHA_SELF`, `KOSHA_AGENT_NAMES` (comma separated), `KOSHA_DECISION_ENDPOINT`,
+`KOSHA_DECISION_TIMEOUT_MS`.
+
+`decisionEndpoint` is opt-in: unset (or `""`) disables the decision layer
+(validate / judge / rerank) and everything behaves as before.
+`decisionTimeoutMs` defaults to 3000 and must be a positive number. Memory
+content (the new item and the nearby memories it is compared with) and, on
+recall, the query plus the matching memory text are sent to the decision
+endpoint over plain HTTP.
+
+List real model ids: `curl -s http://100.73.184.79:8001/v1/models`. Get the
+embedding dimension from the model itself, not from its name:
+
+```bash
+curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/json' \
+  -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
+```
+
+`embeddingDim` is baked into the schema: changing the embedding model to one
+with a different dimension needs a fresh table (or an `ALTER TABLE` rewrite) —
+decide the model before the first write.

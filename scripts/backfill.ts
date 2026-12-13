@@ -3,11 +3,16 @@ import { hostname } from "node:os";
 import { basename } from "node:path";
 import { loadConfig, type KoshaConfig } from "../src/config";
 import { createDb, type Db } from "../src/db";
+import { createDecisionDeps } from "../src/decision-deps";
 import { createEmbedder, type Embedder } from "../src/embed";
 import { createDistiller, createJudge, type Distiller, type Judge } from "../src/llm";
 import { remember } from "../src/remember";
 import { chunkText, parseSessionText } from "../src/session";
 import type { Category } from "../src/types";
+import type { Validator } from "../src/validator";
+
+/** One validate() call per this many candidates (spec §B batch cap). */
+const VALIDATE_BATCH = 10;
 
 export interface BackfillDeps {
   db: Db;
@@ -15,6 +20,7 @@ export interface BackfillDeps {
   embed: Embedder;
   judge: Judge;
   distill: Distiller;
+  validate?: Validator;
   log?: (line: string) => void;
 }
 
@@ -29,6 +35,7 @@ export interface BackfillSummary {
   inserted: number;
   superseded: number;
   duplicates: number;
+  rejected: number;
   failed: number;
 }
 
@@ -37,7 +44,7 @@ export async function runBackfill(
   options: BackfillOptions,
 ): Promise<BackfillSummary> {
   const log = deps.log ?? ((line: string) => console.log(line));
-  const summary: BackfillSummary = { inserted: 0, superseded: 0, duplicates: 0, failed: 0 };
+  const summary: BackfillSummary = { inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 0 };
 
   for (const file of options.files) {
     try {
@@ -48,11 +55,37 @@ export async function runBackfill(
         continue;
       }
 
+      let chunkFailed = false;
       for (const chunk of chunks) {
         const candidates = await deps.distill(chunk);
-        for (const candidate of candidates) {
+        let validated: { keep: boolean; category: Category; probability: number }[] | undefined;
+        if (deps.validate && candidates.length > 0) {
+          try {
+            for (let i = 0; i < candidates.length; i += VALIDATE_BATCH) {
+              const batch = candidates.slice(i, i + VALIDATE_BATCH);
+              const results = await deps.validate(
+                batch.map((candidate) => ({ category: candidate.category, content: candidate.content })),
+              );
+              validated = (validated ?? []).concat(results);
+            }
+          } catch (error) {
+            summary.failed += 1;
+            chunkFailed = true;
+            const message = error instanceof Error ? error.message : String(error);
+            log(`failed ${file}: validate ${message}`);
+            continue;
+          }
+        }
+        for (const [index, candidate] of candidates.entries()) {
+          const verdict = validated?.[index];
+          if (verdict && !verdict.keep) {
+            summary.rejected += 1;
+            log(`[validate] rejected (${verdict.probability.toFixed(2)}): ${candidate.content}`);
+            continue;
+          }
+          const category = (verdict?.category ?? candidate.category) as Category;
           if (options.dryRun) {
-            log(`[dry-run] ${candidate.category}: ${candidate.content}`);
+            log(`[dry-run] ${category}: ${candidate.content}`);
             summary.inserted += 1;
             continue;
           }
@@ -67,16 +100,20 @@ export async function runBackfill(
                 machine: options.machine,
                 cwd: doc.cwd,
                 model: doc.model,
+                // The chunk was validated above (spec §A); remember() honours
+                // the caller's stamp instead of overwriting it.
+                validation: deps.validate ? "run" : "skipped",
               },
             },
-            { category: candidate.category as Category, content: candidate.content, entity: options.entity },
+            { category, content: candidate.content, entity: options.entity },
           );
           if (result.action === "inserted") summary.inserted += 1;
           else if (result.action === "superseded") summary.superseded += 1;
-          else summary.duplicates += 1;
+          else if (result.action === "duplicate") summary.duplicates += 1;
+          else summary.rejected += 1;
         }
       }
-      log(`ok ${file}: ${doc.sessionId}`);
+      if (!chunkFailed) log(`ok ${file}: ${doc.sessionId}`);
     } catch (error) {
       summary.failed += 1;
       const message = error instanceof Error ? error.message : String(error);
@@ -107,19 +144,23 @@ async function main(): Promise<void> {
   try {
     const files = globSync(args.sessions).map((file) => String(file)).sort();
     console.log(`backfilling ${files.length} session file(s) for entity ${args.entity}`);
+    const decision = createDecisionDeps(cfg);
     const summary = await runBackfill(
       {
         db,
         cfg,
         embed: createEmbedder(cfg),
-        judge: createJudge(cfg),
+        // Decision judge when the layer is configured; the chat judge stays
+        // as the unset fallback (spec §B).
+        judge: decision.judge ?? createJudge(cfg),
         distill: createDistiller(cfg),
+        validate: decision.validate,
       },
       { files, entity: args.entity, dryRun: args.dryRun, machine: hostname() },
     );
     console.log(
       `done: ${summary.inserted} inserted, ${summary.superseded} superseded, ` +
-        `${summary.duplicates} duplicate, ${summary.failed} failed`,
+        `${summary.duplicates} duplicate, ${summary.rejected} rejected, ${summary.failed} failed`,
     );
   } finally {
     await db.close();

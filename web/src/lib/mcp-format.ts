@@ -14,6 +14,10 @@ export function failure(tool: string, error: unknown): string {
 }
 
 export function formatRemember(result: RememberResult): string {
+  // The durability validator can refuse a memory outright; say so and say how to fix it.
+  if (result.action === "rejected") {
+    return `Not stored: the durability check scored this ${result.probability.toFixed(2)}. If it is durable knowledge, say why — e.g. "we decided X because Y".`;
+  }
   if (result.action === "duplicate") return `Already known (memory ${result.id}); nothing stored.`;
   if (result.action === "superseded") {
     const count = result.superseded_ids.length;

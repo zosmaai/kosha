@@ -55,12 +55,30 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 1, superseded: 0, duplicates: 0, failed: 0 });
+    expect(summary).toEqual({ inserted: 1, superseded: 0, duplicates: 0, rejected: 0, failed: 0 });
     const insert = d.db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
     const provenance = JSON.parse(String(insert?.params?.[4]));
     expect(provenance.session_id).toBe("sess-1");
     expect(provenance.machine).toBe("omarchy");
     expect(provenance.cwd).toBe("/work");
+    expect(provenance.validation).toBe("skipped");
+  });
+
+  it("stamps validation run when the chunk was validated", async () => {
+    const d = {
+      ...deps([{ category: "fact", content: "a" }]),
+      validate: async (items: { category: string; content: string }[]) =>
+        items.map(() => ({ keep: true, category: "fact" as const, probability: 0.9 })),
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary.inserted).toBe(1);
+    const insert = d.db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(JSON.parse(String(insert?.params?.[4])).validation).toBe("run");
   });
 
   it("writes nothing on a dry run but still reports candidates", async () => {
@@ -94,7 +112,7 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 0, superseded: 1, duplicates: 1, failed: 0 });
+    expect(summary).toEqual({ inserted: 0, superseded: 1, duplicates: 1, rejected: 0, failed: 0 });
   });
 
   it("skips a failed session and rethrows nothing", async () => {
@@ -122,6 +140,84 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, failed: 0 });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 0 });
+  });
+
+  it("chunk-validates candidates in batches of ten", async () => {
+    const candidates = Array.from({ length: 11 }, (_, i) => ({ category: "fact" as const, content: `c${i}` }));
+    const sizes: number[] = [];
+    const d = {
+      ...deps(candidates),
+      validate: async (items: { category: string; content: string }[]) => {
+        sizes.push(items.length);
+        return items.map(() => ({ keep: true, category: "fact" as const, probability: 0.9 }));
+      },
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(sizes).toEqual([10, 1]);
+    expect(summary.inserted).toBe(11);
+  });
+
+  it("counts rejected candidates and logs them", async () => {
+    const lines: string[] = [];
+    const d = {
+      ...deps([{ category: "fact", content: "transient" }]),
+      log: (line: string) => lines.push(line),
+      validate: async () => [{ keep: false, category: "fact" as const, probability: 0.2 }],
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 1, failed: 0 });
+    expect(lines.some((l) => l.includes("rejected") && l.includes("0.20"))).toBe(true);
+  });
+
+  it("fails the chunk when validation throws", async () => {
+    const lines: string[] = [];
+    const d = {
+      ...deps([{ category: "fact", content: "a" }]),
+      log: (l: string) => lines.push(l),
+      validate: async () => Promise.reject(new Error("llm down")),
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 1 });
+    // A file whose chunk failed must not also print "ok <file>" (review 9).
+    expect(lines.some((l) => l.startsWith("ok"))).toBe(false);
+  });
+
+  it("dry-run validates and logs rejects without inserting", async () => {
+    const lines: string[] = [];
+    const d = {
+      ...deps([{ category: "fact", content: "keep me" }, { category: "fact", content: "drop me" }]),
+      log: (line: string) => lines.push(line),
+      validate: async (items: { category: string; content: string }[]) => [
+        { keep: true, category: "howto" as const, probability: 0.9 },
+        { keep: false, category: "fact" as const, probability: 0.1 },
+      ],
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: true,
+      machine: "omarchy",
+    });
+    expect(summary.inserted).toBe(1);
+    expect(summary.rejected).toBe(1);
+    expect(lines.some((l) => l.includes("[dry-run] howto: keep me"))).toBe(true);
+    expect(lines.some((l) => l.includes("rejected") && l.includes("drop me"))).toBe(true);
+    expect(d.db.calls.some((c) => c.sql.includes("INSERT INTO memories"))).toBe(false);
   });
 });

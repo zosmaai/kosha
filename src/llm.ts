@@ -114,9 +114,12 @@ export function createJudge(cfg: LlmConfig, fetchImpl: typeof fetch = fetch): Ju
   };
 }
 
+/** Durability wording shared by the distiller and the decision-layer validator. */
+export const DURABILITY_CRITERIA = `Save only knowledge a future colleague or agent would need: durable facts, settled decisions, corrections ("we used to do X, now Y"), mistakes not to repeat, and procedures that were done and corrected.
+Do NOT save routine progress, greetings, transient debugging, or anything only meaningful inside one conversation.`;
+
 const DISTILL_SYSTEM = `You distil work sessions into durable company memory.
-Save only knowledge a future colleague or agent would need: durable facts, settled decisions, corrections ("we used to do X, now Y"), mistakes not to repeat, and procedures that were done and corrected.
-Do NOT save routine progress, greetings, transient debugging, or anything only meaningful inside one conversation.
+${DURABILITY_CRITERIA}
 Each memory is one self-contained sentence, understandable without the session.
 Reply with JSON only: {"memories":[{"category":"fact","content":"..."}]}
 category is one of: fact (durable fact or preference), lesson (a mistake and what not to do), howto (a procedure that works). Return {"memories":[]} when the session holds nothing durable.`;

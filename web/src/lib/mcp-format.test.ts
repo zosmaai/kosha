@@ -18,6 +18,10 @@ describe("formatRemember", () => {
     expect(formatRemember({ action: "inserted", id: "m1" })).toBe("Stored memory m1.");
   });
 
+  it("reports a durability rejection without a write", () => {
+    expect(formatRemember({ action: "rejected", probability: 0.12 })).toContain("Not stored");
+  });
+
   it("reports a duplicate without a write", () => {
     expect(formatRemember({ action: "duplicate", id: "m1" })).toBe("Already known (memory m1); nothing stored.");
   });
