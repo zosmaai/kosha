@@ -6,6 +6,9 @@
   "license": "MIT",
   "engines": { "node": ">=24" },
   "workspaces": ["web"],
+  "overrides": {
+    "zod": "4.6.6"
+  },
   "files": ["src", "extensions", "scripts", "README.md"],
   "pi": {
     "extensions": ["./extensions/kosha.ts"]
