@@ -1,0 +1,1393 @@
+# Kosha MCP Server — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use /skill:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Kosha becomes an MCP server inside the dashboard (`/api/mcp`) where Better Auth is the OAuth 2.1 authorization server, pi is the client, and the direct-database pi extension is deleted.
+
+**Architecture:** Four new server modules (`mcp-claims`, `mcp-format`, `mcp-tools`, `mcp-resource`), two new pages (`/sign-in`, `/mcp-consent`), two new routes (`/api/mcp`, `/.well-known/oauth-protected-resource/[...resource]`), and four lines in `auth.ts`. Entity identity comes from the access token, never from a tool argument. No client code ships.
+
+**Tech Stack:** Next.js 16, Better Auth 1.7.30 (`jwt`, `mcp`), `@better-auth/oauth-provider` 1.7.30, `@modelcontextprotocol/server` 2.5.0, zod 4, vitest.
+
+**Roadmap:** None. Spec: `docs/superpowers/specs/2026-12-13-kosha-mcp-server-design.md`.
+
+**Phase:** Single-plan implementation (the spec's rollout steps 1–5).
+
+---
+
+## Before you start
+
+Read the spec. It is the source of truth; this plan is its execution order.
+
+Facts that will otherwise cost an hour:
+
+- **Two kosha checkouts.** This machine has `/home/arjun/code/pi-packages/kosha-phase2`. Devserver has `~/code/kosha` and that is the one with the database, the service and the tailnet name. `~/code/pi-packages` on devserver is a different workspace root and must not be used.
+- **Deps and lockfile.** Committed `package-lock.json` is stale; `npm ci` fails. Use `npm install`. Adding packages here does not update the lockfile on devserver until that checkout runs `npm install` too (Task 11).
+- **The service is a systemd *user* service.** Restart with `systemctl --user restart kosha-web`, never `sudo systemctl`.
+- **Env is the only source in production.** `npm run start` ignores `.env.local`. Build with the env file exported; a `NEXT_PUBLIC_*` change needs a rebuild, not a restart.
+- **`SCHEMA_MISMATCH`.** Add a plugin without running the CLI migrate and every auth request 500s. A running service caches the failed check, so restart after migrating.
+- **zod is already 4.** `better-auth@1.7.30` depends on `zod ^4.6.6`; the MCP SDK wants `^4.2`. One zod, no duplicate-types problem. (`@better-auth/cli` is versioned separately: `1.4.21`.)
+- **Branch.** Work on `phase-2/extension-api-mode`. Nothing merges to `main` until the manual checklist in Task 12 passes.
+
+Every task ends green: `npm run typecheck && npm test` at the repo root, plus `npx tsc --noEmit` inside `web/`.
+
+---
+
+## File structure
+
+| File | Responsibility |
+|---|---|
+| `web/src/lib/mcp-claims.ts` | **Create.** Token claim ↔ entity. Pure, no imports from `src/`. |
+| `web/src/lib/mcp-format.ts` | **Create.** Tool output as text: recall/profile/remember formatting, safe failure lines, `safeRecall`. Pure. |
+| `web/src/lib/mcp-resource.ts` | **Create.** Which well-known resource path is ours. Pure. |
+| `web/src/lib/mcp-tools.ts` | **Create.** `buildServer()`: four tool registrations, zod schemas, claim lookup, calls into `@kosha/*`. |
+| `web/src/app/api/mcp/route.ts` | **Create.** Host/origin guards, `requireMcpAuth`, `createMcpHandler`. |
+| `web/src/app/.well-known/oauth-protected-resource/[...resource]/route.ts` | **Create.** RFC 9728 discovery, delegates to `auth.handler`. |
+| `web/src/app/sign-in/page.tsx` | **Create.** `loginPage`: Google sign-in that returns to the authorize request. |
+| `web/src/app/mcp-consent/page.tsx` | **Create.** `consentPage`: allow/deny, posts to Better Auth's consent endpoint. |
+| `web/src/lib/auth.ts` | **Modify.** `jwt()` + `mcp()` plugins, `mcpResource` export. |
+| `web/src/app/api/remember/route.ts` | **Modify.** `entity ?? user.entity`. |
+| `extensions/kosha.ts`, `tests/extension.test.ts` | **Delete.** Direct-DB path. |
+| `package.json` (root) | **Modify.** Drop `pi`, `extensions` from `files`, `@earendil-works/pi-coding-agent`, `typebox`. |
+| `docs/setup.md`, `web/README.deploy.md` | **Modify.** Client setup is `pi mcp add`; MCP section for deploy. |
+
+Why this split: `mcp-claims` and `mcp-format` hold every piece of logic worth a test and import nothing from `@kosha/*` at runtime. `mcp-tools` is wiring — a library call with a zod schema — so it is verified by Task 12, not by a unit test that would re-assert the SDK.
+
+---
+
+## Task 1: Install the MCP and OAuth packages
+
+**Files:**
+- Modify: `web/package.json`
+- Modify: `package-lock.json` (generated)
+
+- [ ] **Step 1: Install, pinned exactly**
+
+```bash
+cd /home/arjun/code/pi-packages/kosha-phase2/web
+npm install --save-exact @better-auth/mcp@1.7.30 @better-auth/oauth-provider@1.7.30 @modelcontextprotocol/server@2.5.0 zod@4.6.6
+```
+
+`@better-auth/oauth-provider` is a dependency of `@better-auth/mcp`, but the plan imports it in no file — it is pinned so the authorization server cannot float to a version kosha did not test.
+
+- [ ] **Step 2: Confirm one zod**
+
+```bash
+cd /home/arjun/code/pi-packages/kosha-phase2
+npm ls zod
+```
+
+Expected: one `zod@4.6.6` at the root of `web`, `deduped` under `better-auth`. If you see two versions, stop and pin `better-auth`'s copy by adding an `overrides` entry — two zod type identities break `registerTool` input types.
+
+- [ ] **Step 3: Everything still green**
+
+```bash
+npm run typecheck && npm test
+```
+
+Expected: typecheck clean; root vitest and web vitest all pass. Nothing imports the new packages yet.
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add web/package.json package-lock.json
+git commit -m "web: add MCP server and OAuth provider packages"
+```
+
+---
+
+## Task 2: Token claims ↔ entity
+
+**Files:**
+- Create: `web/src/lib/mcp-claims.ts`
+- Test: `web/src/lib/mcp-claims.test.ts`
+
+- [ ] **Step 1: Write the failing test**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { ClaimsError, callerFromClaims, entityClaim } from "./mcp-claims";
+
+describe("entityClaim", () => {
+  it("returns the entity", () => {
+    expect(entityClaim({ entity: "arjun" })).toBe("arjun");
+  });
+
+  it("throws when the user has no entity", () => {
+    expect(() => entityClaim({})).toThrow(ClaimsError);
+  });
+
+  it("throws on a blank entity", () => {
+    expect(() => entityClaim({ entity: "   " })).toThrow(ClaimsError);
+  });
+});
+
+describe("callerFromClaims", () => {
+  it("maps subject and entity", () => {
+    expect(callerFromClaims({ sub: "u1", entity: "arjun" })).toEqual({ userId: "u1", entity: "arjun" });
+  });
+
+  it("throws when the claims are missing", () => {
+    expect(() => callerFromClaims(undefined)).toThrow(ClaimsError);
+  });
+
+  it("throws when the subject is missing", () => {
+    expect(() => callerFromClaims({ entity: "arjun" })).toThrow(ClaimsError);
+  });
+
+  it("throws when the entity is missing", () => {
+    expect(() => callerFromClaims({ sub: "u1" })).toThrow(ClaimsError);
+  });
+});
+```
+
+- [ ] **Step 2: Run it to verify it fails**
+
+```bash
+cd web && npx vitest run src/lib/mcp-claims.test.ts
+```
+
+Expected: FAIL — `Failed to resolve import "./mcp-claims"`.
+
+- [ ] **Step 3: Write the implementation**
+
+```ts
+export class ClaimsError extends Error {}
+
+export interface Caller {
+  userId: string;
+  entity: string;
+}
+
+/** The access-token claim that carries whose memory this is. Fails closed. */
+export function entityClaim(user: { entity?: unknown }): string {
+  if (typeof user.entity !== "string" || user.entity.trim() === "") {
+    throw new ClaimsError("user has no entity");
+  }
+  return user.entity;
+}
+
+/** Reads the verified claims `requireMcpAuth` hands the MCP route. */
+export function callerFromClaims(extra: unknown): Caller {
+  if (extra === null || typeof extra !== "object") throw new ClaimsError("missing MCP token claims");
+  const claims = extra as { sub?: unknown };
+  if (typeof claims.sub !== "string" || claims.sub === "") throw new ClaimsError("token has no subject");
+  return { userId: claims.sub, entity: entityClaim(claims as { entity?: unknown }) };
+}
+```
+
+- [ ] **Step 4: Run it to verify it passes**
+
+```bash
+cd web && npx vitest run src/lib/mcp-claims.test.ts
+```
+
+Expected: PASS, 7 tests.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/src/lib/mcp-claims.ts web/src/lib/mcp-claims.test.ts
+git commit -m "web: token claim to entity helpers for MCP"
+```
+
+---
+
+## Task 3: Tool output as text, and recall that never throws
+
+The formatting is lifted from `extensions/kosha.ts` so the model sees the same shape it sees today. `safeRecall` is the AGENTS.md invariant “recall never fails a task”, made testable.
+
+**Files:**
+- Create: `web/src/lib/mcp-format.ts`
+- Test: `web/src/lib/mcp-format.test.ts`
+
+- [ ] **Step 1: Write the failing test**
+
+```ts
+import { describe, expect, it } from "vitest";
+import type { MemoryHit } from "@kosha/types";
+import { failure, formatProfile, formatRecall, formatRemember, safeRecall } from "./mcp-format";
+
+const hit = (over: Partial<MemoryHit> = {}): MemoryHit => ({
+  id: "m1",
+  category: "fact",
+  content: "Books close on the 5th.",
+  entity: "arjun",
+  created_at: "2026-12-01T10:00:00.000Z",
+  provenance: {},
+  ...over,
+});
+
+describe("formatRemember", () => {
+  it("reports inserts", () => {
+    expect(formatRemember({ action: "inserted", id: "m1" })).toBe("Stored memory m1.");
+  });
+
+  it("reports a duplicate without a write", () => {
+    expect(formatRemember({ action: "duplicate", id: "m1" })).toBe("Already known (memory m1); nothing stored.");
+  });
+
+  it("reports one superseded entry in the singular", () => {
+    expect(formatRemember({ action: "superseded", id: "m2", superseded_ids: ["m1"] })).toBe(
+      "Stored memory m2 and superseded 1 earlier entry: m1.",
+    );
+  });
+
+  it("reports several superseded entries in the plural", () => {
+    expect(formatRemember({ action: "superseded", id: "m3", superseded_ids: ["m1", "m2"] })).toBe(
+      "Stored memory m3 and superseded 2 earlier entries: m1, m2.",
+    );
+  });
+});
+
+describe("formatRecall", () => {
+  it("says so when nothing matched", () => {
+    expect(formatRecall([])).toBe("No company memory matched.");
+  });
+
+  it("renders one line per hit with the session when present", () => {
+    const text = formatRecall([
+      hit({ provenance: { session_id: "s-1" } }),
+      hit({ id: "m2", category: "lesson", entity: "pm-agent", content: "Do not rebase shared branches." }),
+    ]);
+    expect(text).toBe(
+      "2 memories:\n" +
+        "- [fact] (arjun, 2026-12-01) Books close on the 5th.\n  session: s-1\n" +
+        "- [lesson] (pm-agent, 2026-12-01) Do not rebase shared branches.",
+    );
+  });
+});
+
+describe("formatProfile", () => {
+  it("groups by category and marks truncation", () => {
+    const text = formatProfile({
+      entity: "arjun",
+      entries: [
+        { id: "m2", category: "howto", content: "Ship via prod batch.", created_at: "2026-12-02T00:00:00.000Z", provenance: {} },
+        { id: "m1", category: "fact", content: "Books close on the 5th.", created_at: "2026-12-01T00:00:00.000Z", provenance: {} },
+      ],
+      truncated: true,
+    });
+    expect(text).toBe(
+      "Profile: arjun\n\n## fact\n- (2026-12-01) Books close on the 5th.\n\n## howto\n- (2026-12-02) Ship via prod batch.\n\n(truncated at 200 entries)",
+    );
+  });
+
+  it("says so when the entity is unknown", () => {
+    expect(formatProfile({ entity: "nobody", entries: [], truncated: false })).toBe("No company memory for nobody.");
+  });
+});
+
+describe("failure", () => {
+  it("echoes our own input errors", () => {
+    expect(failure("remember", new Error("content is empty"))).toBe("kosha remember: content is empty");
+  });
+
+  it("hides internal errors", () => {
+    expect(failure("remember", new Error("password authentication failed for user brain"))).toBe(
+      "kosha remember: internal error",
+    );
+  });
+});
+
+describe("safeRecall", () => {
+  it("returns the hit text", async () => {
+    expect(await safeRecall(async () => [hit()])).toContain("Books close on the 5th.");
+  });
+
+  it("degrades to text instead of throwing", async () => {
+    const timeout = new Error("timed out");
+    timeout.name = "TimeoutError";
+    expect(await safeRecall(async () => { throw timeout; })).toBe("kosha: recall unavailable (TimeoutError)");
+  });
+});
+```
+
+The `failure` test asserts that a DSN-shaped message is not echoed. `failure` does that by class, not by string matching: our own `BadInput` and `ClaimsError` are safe to show, everything else is logged and replaced — the same rule `web/src/lib/http.ts` already applies to HTTP responses.
+
+- [ ] **Step 2: Run it to verify it fails**
+
+```bash
+cd web && npx vitest run src/lib/mcp-format.test.ts
+```
+
+Expected: FAIL — `Failed to resolve import "./mcp-format"`.
+
+- [ ] **Step 3: Write the implementation**
+
+```ts
+import type { ProfileResult } from "@kosha/profile";
+import type { RememberResult } from "@kosha/remember";
+import { CATEGORIES, type MemoryHit } from "@kosha/types";
+import { ClaimsError } from "./mcp-claims";
+import { BadInput } from "./validate";
+
+const reason = (error: unknown) => (error instanceof Error && error.name ? error.name : "error");
+
+/** One line, never a stack trace. */
+export function failure(tool: string, error: unknown): string {
+  if (error instanceof BadInput || error instanceof ClaimsError) return `kosha ${tool}: ${error.message}`;
+  console.error(error);
+  return `kosha ${tool}: internal error`;
+}
+
+export function formatRemember(result: RememberResult): string {
+  if (result.action === "duplicate") return `Already known (memory ${result.id}); nothing stored.`;
+  if (result.action === "superseded") {
+    const count = result.superseded_ids.length;
+    return `Stored memory ${result.id} and superseded ${count} earlier entr${count === 1 ? "y" : "ies"}: ${result.superseded_ids.join(", ")}.`;
+  }
+  return `Stored memory ${result.id}.`;
+}
+
+export function formatRecall(results: MemoryHit[]): string {
+  if (results.length === 0) return "No company memory matched.";
+  const lines = results.map((hit) => {
+    const source = (hit.provenance as { session_id?: string }).session_id;
+    const line = `- [${hit.category}] (${hit.entity}, ${hit.created_at.slice(0, 10)}) ${hit.content}`;
+    return source ? `${line}\n  session: ${source}` : line;
+  });
+  return `${results.length} memor${results.length === 1 ? "y" : "ies"}:\n${lines.join("\n")}`;
+}
+
+export function formatProfile(result: ProfileResult): string {
+  if (result.entries.length === 0) return `No company memory for ${result.entity}.`;
+  const lines: string[] = [`Profile: ${result.entity}`];
+  for (const category of CATEGORIES) {
+    const entries = result.entries.filter((entry) => entry.category === category);
+    if (entries.length === 0) continue;
+    lines.push(`\n## ${category}`);
+    for (const entry of entries) lines.push(`- (${entry.created_at.slice(0, 10)}) ${entry.content}`);
+  }
+  if (result.truncated) lines.push("\n(truncated at 200 entries)");
+  return lines.join("\n");
+}
+
+/** Recall never fails a task: any throw degrades to text the model can read. */
+export async function safeRecall(run: () => Promise<MemoryHit[]>): Promise<string> {
+  try {
+    return formatRecall(await run());
+  } catch (error) {
+    console.error(error);
+    return `kosha: recall unavailable (${reason(error)})`;
+  }
+}
+```
+
+- [ ] **Step 4: Run it to verify it passes**
+
+```bash
+cd web && npx vitest run src/lib/mcp-format.test.ts
+```
+
+Expected: PASS, 10 tests. The `failure` internal-error case prints the error to stderr — that output is expected.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/src/lib/mcp-format.ts web/src/lib/mcp-format.test.ts
+git commit -m "web: MCP tool text formatting and safe recall"
+```
+
+---
+
+## Task 4: Add the OAuth plugins to the auth config
+
+**Files:**
+- Modify: `web/src/lib/auth.ts` (whole file below)
+
+- [ ] **Step 1: Replace `web/src/lib/auth.ts` with**
+
+```ts
+import { mcp } from "@better-auth/mcp";
+import { betterAuth } from "better-auth";
+import { bearer, deviceAuthorization, jwt } from "better-auth/plugins";
+import { entityClaim } from "./mcp-claims";
+import { getPool } from "./pool";
+
+const domains = (process.env.KOSHA_ALLOWED_DOMAINS ?? "")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+
+/** The MCP endpoint's audience. Tokens minted for anything else are rejected. */
+const mcpResource = process.env.MCP_RESOURCE_URL ?? `${process.env.BETTER_AUTH_URL ?? ""}/api/mcp`;
+
+export const auth = betterAuth({
+  baseURL: process.env.BETTER_AUTH_URL,
+  secret: process.env.BETTER_AUTH_SECRET,
+  database: getPool(),
+  socialProviders: {
+    google: {
+      clientId: process.env.GOOGLE_CLIENT_ID ?? "",
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+      disableSignUp: true,
+      includeGrantedScopes: false,
+      prompt: "select_account",
+      ...(domains.length === 1 ? { hd: domains[0] } : {}),
+    },
+  },
+  user: {
+    additionalFields: {
+      entity: { type: "string", required: true, unique: true, input: false },
+    },
+  },
+  session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
+  plugins: [
+    bearer(),
+    deviceAuthorization({ validateClient: (clientId) => clientId === "kosha-pi" }),
+    jwt(),
+    mcp({
+      resource: mcpResource,
+      loginPage: "/sign-in",
+      consentPage: "/mcp-consent",
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      // The whole identity story: the token carries the entity, so no tool needs a lookup.
+      customAccessTokenClaims: ({ user }) => ({ entity: entityClaim(user), email: user.email }),
+    }),
+  ],
+  onAPIError: { errorURL: "/" },
+});
+
+export { mcpResource };
+```
+
+`jwt()` is not decorative: `requireMcpAuth` verifies tokens against the JWKS it publishes. `deviceAuthorization()` stays until cleanup; nothing new uses it.
+
+- [ ] **Step 2: Typecheck**
+
+```bash
+cd web && npx tsc --noEmit
+```
+
+Expected: clean. If `entityClaim(user)` complains, the argument type is narrower than `{ entity?: unknown }` — that would mean `additionalFields` stopped typing `user.entity`, in which case cast at the call site (`entityClaim(user as { entity?: unknown })`) and note it in the commit message.
+
+- [ ] **Step 3: Build to prove the plugins resolve**
+
+```bash
+cd web && npx next build
+```
+
+Expected: build succeeds. A module-not-found for `@better-auth/mcp` means Task 1 ran in the wrong directory (the repo root, not `web/`).
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add web/src/lib/auth.ts
+git commit -m "web: expose kosha as an OAuth resource with entity claims"
+```
+
+---
+
+## Task 5: Register the four MCP tools
+
+**Files:**
+- Create: `web/src/lib/mcp-tools.ts`
+
+- [ ] **Step 1: Write the module**
+
+```ts
+import { McpServer } from "@modelcontextprotocol/server";
+import { profile } from "@kosha/profile";
+import { recall } from "@kosha/recall";
+import { remember } from "@kosha/remember";
+import { CATEGORIES, type Category } from "@kosha/types";
+import { z } from "zod";
+import { koshaDeps } from "./kosha";
+import { callerFromClaims } from "./mcp-claims";
+import { failure, formatProfile, formatRemember, safeRecall } from "./mcp-format";
+import { parseRemember } from "./validate";
+
+const INSTRUCTIONS = `Kosha is the company's curated memory, shared by people and agents.
+
+Store durable, reusable knowledge only: settled decisions, corrections to how something is done, mistakes not to repeat, and procedures that were fixed. Never store routine progress, greetings, or transient debugging.
+
+Recall before asking a person, and before solving something that may already have been solved and corrected. When you correct earlier knowledge, store the correction — the entry it replaces is superseded automatically. One memory per call, one self-contained sentence.`;
+
+const CATEGORY = z.enum([...CATEGORIES] as [Category, ...Category[]]);
+const CATEGORY_DESCRIPTION =
+  "fact = durable fact, preference, or how things are done here; " +
+  "lesson = a mistake made and what not to do; " +
+  "howto = a procedure that was done and corrected, so the next agent does not redo the correction.";
+
+const text = (body: string) => ({ content: [{ type: "text" as const, text: body }] });
+const failed = (body: string) => ({ content: [{ type: "text" as const, text: body }], isError: true });
+
+type ToolContext = { http?: { authInfo?: { extra?: unknown } } };
+
+/** Verified claims, or a throw. Never read identity from a tool argument. */
+const callerOf = (ctx: unknown) => callerFromClaims((ctx as ToolContext | undefined)?.http?.authInfo?.extra);
+
+function registerTools(server: McpServer): void {
+  server.registerTool(
+    "whoami",
+    {
+      title: "Who am I",
+      description: "Which kosha entity this connection writes as. Use it to check the connection.",
+      inputSchema: {},
+    },
+    async (_args, ctx) => {
+      try {
+        const caller = callerOf(ctx);
+        return text(
+          `entity: ${caller.entity}\nuser: ${caller.userId}\ntools: whoami, recall, remember, profile`,
+        );
+      } catch (error) {
+        return failed(failure("whoami", error));
+      }
+    },
+  );
+
+  server.registerTool(
+    "recall",
+    {
+      title: "Recall",
+      description:
+        "Search company memory for knowledge learned anywhere: durable facts, mistakes not to repeat, and procedures that already work. Use it before asking a person and before solving something that may already be solved.",
+      inputSchema: {
+        query: z.string().min(1).describe("What you want to know. Natural language; specific terms help."),
+        entity: z.string().max(200).optional().describe("Only memories belonging to this person or agent."),
+        category: CATEGORY.optional().describe(CATEGORY_DESCRIPTION),
+        limit: z.number().int().min(1).max(50).optional().describe("Maximum entries. Default 10."),
+      },
+    },
+    async (args, ctx) => {
+      try {
+        callerOf(ctx);
+        const { db, embed } = koshaDeps();
+        return text(await safeRecall(() => recall({ db, embed }, args)));
+      } catch (error) {
+        return failed(failure("recall", error));
+      }
+    },
+  );
+
+  server.registerTool(
+    "remember",
+    {
+      title: "Remember",
+      description:
+        "Store one durable piece of knowledge, visible to every agent and person. Remember only what a colleague or future agent would need: durable facts, settled decisions, corrections, mistakes not to repeat, fixed procedures. Do NOT store routine progress, greetings, or transient debugging. Dedupe and supersession are automatic.",
+      inputSchema: {
+        category: CATEGORY.describe(CATEGORY_DESCRIPTION),
+        content: z
+          .string()
+          .min(1)
+          .max(4000)
+          .describe(
+            "One self-contained sentence, understandable without this conversation. " +
+              "Example: 'Accounting closes the books on the 5th; requests after the 3rd slip to next month.'",
+          ),
+        entity: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("Who the memory is about. Defaults to you (the authenticated entity)."),
+        kind: z
+          .enum(["human", "agent"])
+          .optional()
+          .describe("Entity kind when creating a new entity. Inferred from configured agent names otherwise."),
+        provenance: z
+          .object({
+            session_id: z.string().max(500).nullable().optional(),
+            machine: z.string().max(500).optional(),
+            cwd: z.string().max(500).optional(),
+            model: z.string().max(500).nullable().optional(),
+          })
+          .optional()
+          .describe("Where the memory came from. Optional; `by` is always set from your identity."),
+      },
+    },
+    async (args, ctx) => {
+      try {
+        const caller = callerOf(ctx);
+        const input = parseRemember({
+          category: args.category,
+          content: args.content,
+          entity: args.entity,
+          kind: args.kind,
+          provenance: args.provenance,
+        });
+        const result = await remember(
+          { ...koshaDeps(), provenance: { ...input.provenance, by: caller.entity } },
+          {
+            category: input.category,
+            content: input.content,
+            entity: input.entity ?? caller.entity,
+            kind: input.kind,
+          },
+        );
+        return text(formatRemember(result));
+      } catch (error) {
+        return failed(failure("remember", error));
+      }
+    },
+  );
+
+  server.registerTool(
+    "profile",
+    {
+      title: "Profile",
+      description:
+        "Everything memory holds about one person or agent, grouped by category, newest first. Use it when taking over someone's work or to see what an agent has accumulated.",
+      inputSchema: {
+        entity: z.string().max(200).describe("Person or agent name."),
+        category: CATEGORY.optional().describe(CATEGORY_DESCRIPTION),
+      },
+    },
+    async (args, ctx) => {
+      try {
+        callerOf(ctx);
+        const { db } = koshaDeps();
+        return text(formatProfile(await profile({ db }, args)));
+      } catch (error) {
+        return failed(failure("profile", error));
+      }
+    },
+  );
+}
+
+export function buildServer(): McpServer {
+  const server = new McpServer({ name: "kosha", version: "0.1.0", instructions: INSTRUCTIONS });
+  registerTools(server);
+  return server;
+}
+```
+
+Three things this deliberately does **not** do: no `entity` argument sets the caller (only `provenance.by`, which is always overwritten); `parseRemember` is reused rather than revalidated, so the MCP and HTTP paths cannot drift; `recall` degrades through `safeRecall`, while a missing token claim is a real error.
+
+- [ ] **Step 2: Typecheck**
+
+```bash
+cd web && npx tsc --noEmit
+```
+
+Expected: clean. If `z.enum([...CATEGORIES] as ...)` errors, `CATEGORIES` lost its literal types — replace with `z.enum(["fact", "lesson", "howto"])` and note it.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add web/src/lib/mcp-tools.ts
+git commit -m "web: kosha MCP tools with entity from token claims"
+```
+
+---
+
+## Task 6: The MCP endpoint
+
+**Files:**
+- Create: `web/src/app/api/mcp/route.ts`
+
+- [ ] **Step 1: Write the route**
+
+```ts
+import { requireMcpAuth } from "@better-auth/mcp";
+import {
+  createMcpHandler,
+  hostHeaderValidationResponse,
+  localhostAllowedHostnames,
+  localhostAllowedOrigins,
+  originValidationResponse,
+} from "@modelcontextprotocol/server";
+import { auth, mcpResource } from "@/lib/auth";
+import { buildServer } from "@/lib/mcp-tools";
+
+const allowedHostnames = () => {
+  const configured = [process.env.BETTER_AUTH_URL, process.env.MCP_RESOURCE_URL]
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .map((value) => new URL(value).hostname);
+  return [...new Set([...localhostAllowedHostnames(), ...configured])];
+};
+
+const mcpHandler = createMcpHandler(() => buildServer());
+
+const protectedHandler = requireMcpAuth(
+  auth,
+  async (request, claims) => {
+    const token = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const scope = typeof claims.scope === "string" ? claims.scope : "";
+    return mcpHandler.fetch(request, {
+      authInfo: {
+        token,
+        clientId: typeof claims.aud === "string" ? claims.aud : "",
+        scopes: scope.length > 0 ? scope.split(" ") : [],
+        expiresAt: claims.exp,
+        extra: claims,
+      },
+    });
+  },
+  { resource: mcpResource },
+);
+
+export async function POST(request: Request): Promise<Response> {
+  const hosts = allowedHostnames();
+  const rejected =
+    hostHeaderValidationResponse(request, hosts) ??
+    originValidationResponse(request, [...localhostAllowedOrigins(), ...hosts]);
+  if (rejected) return rejected;
+  return protectedHandler(request);
+}
+```
+
+`extra: claims` is what makes `callerOf(ctx)` work in the tools: the verified claims arrive as `ctx.http.authInfo.extra`.
+
+- [ ] **Step 2: Build**
+
+```bash
+cd web && npx next build
+```
+
+Expected: build succeeds with `/api/mcp` in the route list.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add web/src/app/api/mcp/route.ts
+git commit -m "web: MCP endpoint behind requireMcpAuth"
+```
+
+---
+
+## Task 7: RFC 9728 discovery
+
+**Files:**
+- Create: `web/src/lib/mcp-resource.ts`
+- Test: `web/src/lib/mcp-resource.test.ts`
+- Create: `web/src/app/.well-known/oauth-protected-resource/[...resource]/route.ts`
+
+- [ ] **Step 1: Write the failing test**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { isMcpResourcePath } from "./mcp-resource";
+
+describe("isMcpResourcePath", () => {
+  it("accepts the MCP endpoint", () => {
+    expect(isMcpResourcePath(["api", "mcp"])).toBe(true);
+  });
+
+  it("rejects anything else", () => {
+    expect(isMcpResourcePath(["api", "recall"])).toBe(false);
+    expect(isMcpResourcePath([])).toBe(false);
+  });
+});
+```
+
+- [ ] **Step 2: Run it to verify it fails**
+
+```bash
+cd web && npx vitest run src/lib/mcp-resource.test.ts
+```
+
+Expected: FAIL — `Failed to resolve import "./mcp-resource"`.
+
+- [ ] **Step 3: Write the helper and the route**
+
+```ts
+export const MCP_PATH = "api/mcp";
+
+/** Only the MCP endpoint advertises protected-resource metadata. */
+export function isMcpResourcePath(segments: string[]): boolean {
+  return segments.join("/") === MCP_PATH;
+}
+```
+
+```ts
+import { auth } from "@/lib/auth";
+import { isMcpResourcePath } from "@/lib/mcp-resource";
+
+type RouteContext = { params: Promise<{ resource: string[] }> };
+
+export async function GET(request: Request, context: RouteContext): Promise<Response> {
+  const { resource } = await context.params;
+  if (!isMcpResourcePath(resource)) return new Response(null, { status: 404 });
+  return auth.handler(request);
+}
+```
+
+- [ ] **Step 4: Run the test**
+
+```bash
+cd web && npx vitest run src/lib/mcp-resource.test.ts
+```
+
+Expected: PASS, 2 tests.
+
+- [ ] **Step 5: Build**
+
+```bash
+cd web && npx next build
+```
+
+Expected: succeeds. A route that only answers `GET` is correct here — RFC 9728 metadata is fetched by GET.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add web/src/lib/mcp-resource.ts web/src/lib/mcp-resource.test.ts \
+  "web/src/app/.well-known/oauth-protected-resource/[...resource]/route.ts"
+git commit -m "web: RFC 9728 protected-resource discovery for the MCP endpoint"
+```
+
+---
+
+## Task 8: The sign-in page
+
+The plugin redirects an unauthenticated authorize request to `<loginPage>?<signed authorization params>`. Signing in must return the browser to that same query, or the OAuth request is lost.
+
+**Files:**
+- Create: `web/src/app/sign-in/page.tsx`
+
+- [ ] **Step 1: Write the page**
+
+```tsx
+"use client";
+
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { SignInButton } from "@/components/sign-in-button";
+import { Brand } from "@/components/brand";
+
+function SignInForm() {
+  const query = useSearchParams().toString();
+  const callbackURL = query.length > 0 ? `/api/auth/oauth2/authorize?${query}` : "/graph";
+  return (
+    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 p-8">
+      <div className="flex flex-col gap-2">
+        <Brand />
+        <h1 className="text-xl font-semibold">Sign in to Kosha</h1>
+        <p className="text-sm text-muted-foreground">
+          An application is asking for access to company memory. Sign in to review the request.
+        </p>
+      </div>
+      <SignInButton callbackURL={callbackURL} />
+    </main>
+  );
+}
+
+export default function SignInPage() {
+  return (
+    <Suspense>
+      <SignInForm />
+    </Suspense>
+  );
+}
+```
+
+`Suspense` is required: `useSearchParams` in a client component suspends, and Next 16 fails the build without a boundary.
+
+- [ ] **Step 2: Build**
+
+```bash
+cd web && npx next build
+```
+
+Expected: build succeeds with `/sign-in` in the route list.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add web/src/app/sign-in/page.tsx
+git commit -m "web: sign-in page that returns to the OAuth authorize request"
+```
+
+---
+
+## Task 9: The consent page
+
+**Files:**
+- Create: `web/src/app/mcp-consent/page.tsx`
+
+- [ ] **Step 1: Write the page**
+
+```tsx
+"use client";
+
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Button } from "@ui-sdk/react/button";
+
+type ConsentResponse = { url?: string; redirectUri?: string };
+
+function ConsentForm() {
+  const params = useSearchParams();
+  const clientId = params.get("client_id") ?? "";
+  const scope = params.get("scope") ?? "";
+  const oauthQuery = params.toString();
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  const respond = async (accept: boolean) => {
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/oauth2/consent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accept, scope, oauth_query: oauthQuery }),
+      });
+      const result = (await response.json()) as ConsentResponse;
+      const redirectTo = result.url ?? result.redirectUri;
+      if (redirectTo) window.location.href = redirectTo;
+      else throw new Error(`consent failed: ${response.status}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Consent request failed");
+      setPending(false);
+    }
+  };
+
+  return (
+    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 p-8">
+      <div className="flex flex-col gap-2">
+        <h1 className="text-xl font-semibold">Authorize access</h1>
+        <p className="text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">{clientId || "An AI assistant"}</span> wants to read and
+          write company memory as you.
+        </p>
+        {scope.length > 0 && (
+          <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+            Requested scopes: {scope}
+          </p>
+        )}
+        {error.length > 0 && (
+          <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-2">
+        <Button size="lg" disabled={pending} onClick={() => respond(true)}>
+          Allow access
+        </Button>
+        <Button size="lg" variant="outline" disabled={pending} onClick={() => respond(false)}>
+          Deny
+        </Button>
+      </div>
+    </main>
+  );
+}
+
+export default function McpConsentPage() {
+  return (
+    <Suspense>
+      <ConsentForm />
+    </Suspense>
+  );
+}
+```
+
+- [ ] **Step 2: Build**
+
+```bash
+cd web && npx next build
+```
+
+Expected: build succeeds with `/mcp-consent` in the route list. If `Button` has no `size` or `variant` prop in `@ui-sdk/react/button`, drop those props — the page is a form, not a design showcase.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add web/src/app/mcp-consent/page.tsx
+git commit -m "web: MCP consent page"
+```
+
+---
+
+## Task 10: Fix the remember route's entity fallback
+
+The dashboard's Remember form posts no `entity`, and the server has no `KOSHA_SELF`, so saving a memory from the web UI is a 500 today.
+
+**Files:**
+- Modify: `web/src/app/api/remember/route.ts:14-16`
+
+- [ ] **Step 1: Change the call**
+
+```ts
+    const result = await remember(
+      { ...koshaDeps(), provenance: { ...body.provenance, by: user.entity } },
+      { category: body.category, content: body.content, entity: body.entity ?? user.entity, kind: body.kind },
+    );
+```
+
+- [ ] **Step 2: Typecheck and test**
+
+```bash
+cd web && npx tsc --noEmit && npx vitest run
+```
+
+Expected: clean, web tests pass.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add web/src/app/api/remember/route.ts
+git commit -m "web: default remember entity to the signed-in user"
+```
+
+---
+
+## Task 11: Generate and apply the OAuth schema on devserver
+
+This is the only task that can damage existing data, so it starts with a backup and ends with row counts that match.
+
+**Files:**
+- Modify: database `brain` on devserver (`public` schema)
+- Modify: `~/code/kosha` checkout on devserver
+
+- [ ] **Step 1: Back up the database and prove the backup is readable**
+
+```bash
+mkdir -p ~/backups
+ssh zosma@devserver 'docker exec company-brain-db pg_dump -U brain brain | gzip -9' \
+  > ~/backups/kosha-pre-mcp-$(date +%F).sql.gz
+ls -lh ~/backups/kosha-pre-mcp-*.sql.gz | tail -1
+gzip -t ~/backups/kosha-pre-mcp-$(date +%F).sql.gz && echo backup-ok
+```
+
+Expected: `backup-ok`, file larger than 100 KB.
+
+- [ ] **Step 2: Record the row counts to compare against later**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -At -c \
+  "select (select count(*) from memories), (select count(*) from entities), (select count(*) from \"user\")"'
+```
+
+Expected: three numbers, e.g. `1234|8|5`. Write them down; Step 7 must match.
+
+- [ ] **Step 3: Sync the branch and install**
+
+```bash
+ssh zosma@devserver 'cd ~/code/kosha && git fetch origin && git checkout phase-2/extension-api-mode && git pull --ff-only'
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha && npm install'
+```
+
+Expected: install completes. `npm ci` is not used — the committed lockfile is stale by design.
+
+- [ ] **Step 4: Generate the schema without touching the database, and read it**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha/web && \
+  npx @better-auth/cli@1.4.21 generate -y --config src/lib/auth.ts && ls -l auth-schema.ts'
+```
+
+Expected: `auth-schema.ts` written. Read it:
+
+```bash
+ssh zosma@devserver 'sed -n "1,120p" ~/code/kosha/web/auth-schema.ts'
+```
+
+Confirm, in this order:
+
+1. It contains `jwks`, `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion`, each with camelCase column names in double quotes;
+2. it still lists `user`, `session`, `account`, `verification`, `deviceCode` — the plugin is additive, not a replacement;
+3. `user` still has `entity` (required).
+
+If any table is missing from that list, the plugin is not registered — re-check Task 4 and stop before applying anything. Delete `auth-schema.ts` afterwards so it is not committed:
+
+```bash
+ssh zosma@devserver 'rm ~/code/kosha/web/auth-schema.ts'
+```
+
+- [ ] **Step 5: Apply**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha/web && \
+  npx @better-auth/cli@1.4.21 migrate -y --config src/lib/auth.ts'
+```
+
+Expected: output naming the created tables. A `relation already exists` error means it tried to recreate an existing table — stop, restore from Step 1 only if rows were changed, and re-read Step 4.
+
+- [ ] **Step 6: Verify the tables exist**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -At -c \
+  "select table_name from information_schema.tables where table_schema = '"'"'public'"'"' order by 1"'
+```
+
+Expected: the 8 new names plus `account`, `deviceCode`, `entities`, `entity_supersessions`, `memories`, `session`, `user`, `verification`, `jwks`.
+
+- [ ] **Step 7: Prove existing data is untouched**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -At -c \
+  "select (select count(*) from memories), (select count(*) from entities), (select count(*) from \"user\")"'
+```
+
+Expected: the exact numbers from Step 2.
+
+No commit — this task changes devserver, not the repo. If `npm install` rewrote the lockfile there, leave it; lockfile refresh is a separate decision.
+
+---
+
+## Task 12: Deploy and verify end to end
+
+**Files:**
+- Modify: `~/code/kosha` build on devserver
+- No repo changes
+
+- [ ] **Step 1: Build with the service env**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha && npm install && npm run build -w web'
+```
+
+Expected: build succeeds. `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined here — if the env file is not exported around the build, the client bundle points at the wrong origin.
+
+- [ ] **Step 2: Restart and check the service**
+
+```bash
+ssh zosma@devserver 'systemctl --user restart kosha-web && sleep 4 && systemctl --user is-active kosha-web'
+curl -s -o /dev/null -w '%{http_code}\n' https://devserver.tail3ff43a.ts.net:8791/
+```
+
+Expected: `active`, then `200`. A 500 on `/` means `SCHEMA_MISMATCH` — Task 11 did not apply.
+
+- [ ] **Step 3: Prove the endpoint refuses anonymous callers**
+
+```bash
+curl -si -X POST https://devserver.tail3ff43a.ts.net:8791/api/mcp \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}' \
+  | head -12
+```
+
+Expected: `HTTP/2 401` and a `www-authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/api/mcp"` header. Any `200` here is a release blocker: it means `requireMcpAuth` is not wrapping the handler.
+
+- [ ] **Step 4: Prove discovery answers only for `/api/mcp`**
+
+```bash
+curl -s https://devserver.tail3ff43a.ts.net:8791/.well-known/oauth-protected-resource/api/mcp | head -c 400; echo
+curl -s -o /dev/null -w '%{http_code}\n' https://devserver.tail3ff43a.ts.net:8791/.well-known/oauth-protected-resource/api/recall
+```
+
+Expected: JSON naming the authorization server (`"resource":"https://devserver.tail3ff43a.ts.net:8791/api/mcp"`, `"authorization_servers":[...]`), then `404`.
+
+- [ ] **Step 5: Connect pi from this laptop**
+
+```bash
+pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp login kosha
+```
+
+Expected: a browser opens Google sign-in, then the kosha authorize page, then the consent page. Approve. The terminal reports the server connected.
+
+If the browser does not open, `pi mcp login kosha` prints the URL to open. That same paste-the-redirected-URL path is how a headless machine (devserver) signs in.
+
+- [ ] **Step 6: Run the tools through the model**
+
+In a pi session:
+
+```
+Use mcp__kosha__whoami, then remember that "Kosha MCP went live on 2026-12-13" as a fact about the entity pm-agent, then recall "kosha mcp".
+```
+
+Expected, in order: `entity: <your entity>`; `Stored memory …`; the new memory in the recall output.
+
+- [ ] **Step 7: Verify attribution and the web path**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -c \
+  "select e.name, m.category, m.content, m.provenance->>'"'"'by'"'"' as by from memories m join entities e on e.id = m.entity_id where m.content like '"'"'Kosha MCP went live%'"'"'"'
+```
+
+Expected: `entity = pm-agent`, `by = <your entity>` — the subject is the agent, the writer is the person. Then in the dashboard open `/memories`, write a memory through the form, and confirm it saves (Task 10) instead of returning 500.
+
+- [ ] **Step 8: Prove a revoked user cannot read**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -c \
+  "delete from session where \"userId\" = (select id from \"user\" where entity = '"'"'<a test user>'"'"')"'
+```
+
+Then in pi, `pi mcp logout kosha` and `pi mcp login kosha` as that user — the tool call after a session delete returns 401 and pi asks to sign in again. Skip this step if there is no second user; Task 12 Step 3 already proved the unauthenticated path.
+
+Nothing is committed in this task.
+
+---
+
+## Task 13: Delete the extension and move the client to MCP
+
+Only after Task 12 passes. The server is live, so no machine is left without kosha for longer than its next `npm update`.
+
+**Files:**
+- Delete: `extensions/kosha.ts`, `tests/extension.test.ts`
+- Modify: `package.json` (root), `docs/setup.md`, `web/README.deploy.md`
+
+- [ ] **Step 1: Prove nothing else needs the extension's dependencies**
+
+```bash
+cd /home/arjun/code/pi-packages/kosha-phase2
+grep -rn "pi-coding-agent\|typebox" src scripts tests viewer web/src 2>/dev/null
+```
+
+Expected: no matches. Matches mean something else imports them — keep the dependency and only delete the `pi` block.
+
+- [ ] **Step 2: Delete the direct-DB path**
+
+```bash
+git rm extensions/kosha.ts tests/extension.test.ts
+```
+
+- [ ] **Step 3: Update `package.json`**
+
+Replace the `files` line and delete the `pi` block:
+
+```json
+  "workspaces": ["web"],
+  "files": ["src", "scripts", "README.md"],
+```
+
+Delete these from `devDependencies` and `peerDependencies` (only if Step 1 was empty):
+
+```json
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "typebox": "1.3.27",
+```
+
+```json
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+```
+
+The whole `peerDependencies` block goes; the trailing comma after the `devDependencies` closing brace stays valid because `peerDependencies` was last — check `node -e 'require("./package.json")'` after editing.
+
+- [ ] **Step 4: Rewrite the client setup in `docs/setup.md`**
+
+Replace sections 2, 4 and 5 with:
+
+```markdown
+## 2. Connect pi to the server
+
+Authentication is OAuth: pi discovers the server, registers itself, and stores
+the token. There is no DSN and no model config on the client.
+
+```bash
+pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp login kosha
+```
+
+Sign in with the Google account that holds your kosha user. On a headless
+machine, `pi mcp login kosha` prints a URL: open it anywhere, approve, and paste
+the redirected URL back.
+
+The tools arrive as `mcp__kosha__remember`, `mcp__kosha__recall`,
+`mcp__kosha__profile` and `mcp__kosha__whoami`. `pi mcp logout kosha` removes
+the credentials; the next call asks you to sign in again.
+
+## 3. Admin (devserver only)
+
+Schema and backfill still run where the database is reachable, with the service
+env: `npm run migrate`, `npm run backfill -- --sessions … --entity …`. These are
+not agent paths and are not available on client machines.
+```
+
+- [ ] **Step 5: Add the MCP section to `web/README.deploy.md`**
+
+Insert before `## 5. Phase-1 manual checklist`:
+
+```markdown
+## 5. MCP server
+
+Agents reach kosha at `/api/mcp`, authenticated by Better Auth as an OAuth 2.1
+authorization server. `MCP_RESOURCE_URL` is optional and defaults to
+`${BETTER_AUTH_URL}/api/mcp`; set it only if the public URL differs.
+
+Adding the `jwt` and `mcp` plugins required a schema migration
+(`npx @better-auth/cli@1.4.21 migrate -y --config src/lib/auth.ts` in `web/`
+with the env loaded). Without it every auth request 500s with `SCHEMA_MISMATCH`,
+and a running service caches that failure — restart after migrating.
+
+Verify after deploy:
+
+```bash
+curl -si -X POST https://<host>/api/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | head -5
+```
+
+Expected `401` with a `www-authenticate` header pointing at
+`/.well-known/oauth-protected-resource/api/mcp`. A `200` here is a security
+regression.
+```
+
+- [ ] **Step 6: Everything green without the extension**
+
+```bash
+cd /home/arjun/code/pi-packages/kosha-phase2
+npm run typecheck && npm test
+```
+
+Expected: typecheck clean; 13 root test files plus web tests pass; no `extension.test.ts` in the output.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add -A
+git commit -m "kosha: agents use MCP; delete the direct-database extension"
+```
+
+---
+
+## Task 14: Roll out to the team, then lock the database
+
+**Files:** none. This is the operational close-out.
+
+- [ ] **Step 1: Tag and publish**
+
+```bash
+cd /home/arjun/code/pi-packages/kosha-phase2
+git tag v0.2.0 && git push origin phase-2/extension-api-mode --tags
+```
+
+Publishing to npm is optional: the dashboard imports `src/` through the workspace, and no client needs the package any more. Publish only if some machine still installs it for `scripts/`.
+
+- [ ] **Step 2: Migrate every team machine**
+
+On each machine that ran the extension:
+
+```bash
+pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp login kosha
+```
+
+Then remove the now-dead client config from `~/.pi/agent/settings.json` (the `kosha` key with `dsn`, `endpoint`, `llmModel`, `embeddingModel`, `self`, `agentNames`). Nothing reads it.
+
+- [ ] **Step 3: Confirm nobody writes through the old path**
+
+```bash
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -At -c \
+  "select count(*) from memories where created_at > now() - interval '"'"'1 day'"'"' and provenance->>'"'"'by'"'"' is null"'
+```
+
+Expected: `0`. Any row without `by` came from the extension. Talk to that machine before locking anything.
+
+- [ ] **Step 4: Phase 3 — close the database to the tailnet**
+
+```bash
+ssh zosma@devserver 'docker stop company-brain-db'
+ssh zosma@devserver 'docker update --restart=no company-brain-db'   # if it auto-restarts
+ssh zosma@devserver 'docker run -d --name company-brain-db \
+  -e POSTGRES_PASSWORD=… -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
+  -p 127.0.0.1:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
+```
+
+Recreating the container is destructive if the data volume is not named — **check `docker inspect company-brain-db` for a named volume first**. If the data lives in the container's writable layer, do not recreate it; instead either `iptables` the published port off the tailnet interface or accept the port until the volume is migrated. Then verify from this laptop:
+
+```bash
+psql "postgres://brain:brain@100.98.23.124:5435/brain" -c '\dt'   # must fail
+curl -s -o /dev/null -w '%{http_code}\n' https://devserver.tail3ff43a.ts.net:8791/  # 200
+```
+
+Expected: the psql call is refused or times out; the dashboard is still `200`.
+
+---
+
+## Self-review notes
+
+- **Spec coverage.** Every spec section maps to a task: packages → 1, identity/claims → 2, formatting + recall-never-fails → 3, auth plugins → 4, tools → 5, endpoint → 6, discovery → 7, `loginPage` → 8, `consentPage` → 9, the remember bug → 10, schema → 11, rollout/verification → 12, extension deletion + docs → 13, phase-3 lockdown → 14.
+- **Not covered, deliberately:** CIMD (spec says skip), a CLI (spec says out of scope), removing `deviceAuthorization()`/`bearer()` (cleanup phase), npm publishing (optional).
+- **Signature risk:** `hostHeaderValidationResponse`, `originValidationResponse`, `localhostAllowedHostnames`, `createMcpHandler` and `requireMcpAuth` are used exactly as moneta uses them at 1.7.30 / 2.5.0. If the SDK renamed one, `npx tsc --noEmit` catches it in Task 6 — do not guess a replacement, read the installed `d.ts`.
+- **Recorded fact correction:** `better-auth@1.7.30` depends on `zod ^4.6.6`, so the plan's single-zod assumption holds and the spec's “Better Auth carries zod 3” line was wrong.

@@ -84,9 +84,10 @@ authorization server does not advertise Client ID Metadata Documents, and
 `allowDynamicClientRegistration` is what the plugin needs. Add CIMD only if
 sign-in reports a client it cannot register.
 
-zod 4 (MCP) and zod 3 (Better Auth) coexist; the latter stays nested. This is
-the one install risk: npm workspaces hoist differently from the pnpm setup
-moneta uses, so `npm run build -w web` is the check.
+zod is not a coexistence problem after all: `better-auth@1.7.30` already depends
+on `zod ^4.6.6`, and the MCP SDK wants `^4.2`. One zod, one type identity. (The
+install risk noted during brainstorming came from moneta's older pin, not from
+this version.)
 
 ### `web/src/lib/auth.ts`
 
@@ -100,7 +101,7 @@ mcp({
   consentPage: "/mcp-consent",
   allowDynamicClientRegistration: true,
   allowUnauthenticatedClientRegistration: true,
-  customAccessTokenClaims: async ({ user }) => ({ entity: user.entity }),
+  customAccessTokenClaims: async ({ user }) => ({ entity: entityClaim(user), email: user.email }),
 }),
 ```
 
