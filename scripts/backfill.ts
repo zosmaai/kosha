@@ -98,6 +98,9 @@ export async function runBackfill(
                 machine: options.machine,
                 cwd: doc.cwd,
                 model: doc.model,
+                // The chunk was validated above (spec §A); remember() honours
+                // the caller's stamp instead of overwriting it.
+                validation: deps.validate ? "run" : "skipped",
               },
             },
             { category, content: candidate.content, entity: options.entity },
@@ -139,14 +142,17 @@ async function main(): Promise<void> {
   try {
     const files = globSync(args.sessions).map((file) => String(file)).sort();
     console.log(`backfilling ${files.length} session file(s) for entity ${args.entity}`);
+    const decision = createDecisionDeps(cfg);
     const summary = await runBackfill(
       {
         db,
         cfg,
         embed: createEmbedder(cfg),
-        judge: createJudge(cfg),
+        // Decision judge when the layer is configured; the chat judge stays
+        // as the unset fallback (spec §B).
+        judge: decision.judge ?? createJudge(cfg),
         distill: createDistiller(cfg),
-        validate: createDecisionDeps(cfg).validate,
+        validate: decision.validate,
       },
       { files, entity: args.entity, dryRun: args.dryRun, machine: hostname() },
     );

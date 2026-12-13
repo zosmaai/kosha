@@ -61,6 +61,24 @@ describe("runBackfill", () => {
     expect(provenance.session_id).toBe("sess-1");
     expect(provenance.machine).toBe("omarchy");
     expect(provenance.cwd).toBe("/work");
+    expect(provenance.validation).toBe("skipped");
+  });
+
+  it("stamps validation run when the chunk was validated", async () => {
+    const d = {
+      ...deps([{ category: "fact", content: "a" }]),
+      validate: async (items: { category: string; content: string }[]) =>
+        items.map(() => ({ keep: true, category: "fact" as const, probability: 0.9 })),
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary.inserted).toBe(1);
+    const insert = d.db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(JSON.parse(String(insert?.params?.[4])).validation).toBe("run");
   });
 
   it("writes nothing on a dry run but still reports candidates", async () => {

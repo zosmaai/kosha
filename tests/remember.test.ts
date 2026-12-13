@@ -247,6 +247,22 @@ describe("remember", () => {
     expect(JSON.parse(String(plainInsert?.params?.[4])).validation).toBe("skipped");
   });
 
+  it("keeps a caller-supplied validation stamp", async () => {
+    const db = dbWith({});
+    await remember(
+      {
+        db,
+        cfg,
+        embed,
+        judge: async () => ({ action: "insert" }),
+        provenance: { ...provenance, validation: "run" },
+      },
+      { category: "fact", content: "x" },
+    );
+    const insert = db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(JSON.parse(String(insert?.params?.[4])).validation).toBe("run");
+  });
+
   it("throws when neither input.entity nor cfg.self is set", async () => {
     const noSelf = { ...cfg, self: undefined } as KoshaConfig;
     await expect(

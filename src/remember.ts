@@ -50,7 +50,8 @@ export async function remember(deps: RememberDeps, input: RememberInput): Promis
   // Touchpoint A validates before anything is resolved or embedded; a
   // validator failure must never lose the memory.
   let category: Category = input.category;
-  let validation: Provenance["validation"] = "skipped";
+  // Honour a caller-supplied stamp (backfill validates its chunk itself).
+  let validation: Provenance["validation"] = deps.provenance.validation ?? "skipped";
   if (deps.validate) {
     try {
       const [result] = await deps.validate([{ category: input.category, content }]);
