@@ -52,6 +52,16 @@ LLM calls (supersede/duplicate judgement, backfill distillation) and embeddings
 go to an OpenAI-compatible endpoint (llama-swap on local GPUs). Model ids are
 never assumed — configured explicitly. See [CONTEXT.md](CONTEXT.md).
 
+## Decision layer (opt-in)
+
+When `decisionEndpoint` is set, a decision-model endpoint adds calibrated
+quality checks to the same write/read path: a durability gate and category
+correction at ingestion, insert/duplicate/supersede judging (replacing the
+chat-LLM judge), and a relevance rerank over recall results. Unset — the
+default — none of it runs and kosha behaves exactly as before; every decision
+call failure degrades safely. Config and env keys: [docs/setup.md](docs/setup.md);
+design: [the spec](docs/superpowers/specs/2026-12-13-kosha-decision-layer-design.md).
+
 ## Web
 
 A Next.js app in `web/` serves kosha over the tailnet: a 3D graph,
