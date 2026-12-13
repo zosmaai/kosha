@@ -37,3 +37,39 @@ export function fakeFetch(body: unknown, status = 200) {
   }) as unknown as typeof fetch;
   return { impl, requests };
 }
+
+/** Echoing fetch: answers every requested question id with `handler`'s payload. */
+export function echoingFetch(handler: (question: { id: string; type: string }) => Record<string, unknown>) {
+  const requests: { url: string; body: unknown }[] = [];
+  const impl = (async (url: string | URL | Request, init?: RequestInit) => {
+    const body = (init?.body ? JSON.parse(String(init.body)) : { questions: [] }) as {
+      questions?: { id: string; type: string }[];
+    };
+    requests.push({ url: String(url), body });
+    const answers: Record<string, unknown> = {};
+    for (const question of body.questions ?? []) answers[question.id] = handler(question);
+    return new Response(JSON.stringify({ model: "test-model", answers, usage: {}, latency_ms: 1 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+  return { impl, requests };
+}
+
+/** Fetch stub that only resolves after `delayMs`, rejecting early on AbortSignal. */
+export function abortableFetch(delayMs: number) {
+  const requests: { url: string; signal?: AbortSignal }[] = [];
+  const impl = ((url: string | URL | Request, init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) => {
+      const signal = init?.signal;
+      requests.push({ url: String(url), signal: signal ?? undefined });
+      const timer = setTimeout(() => resolve(new Response("{}")), delayMs);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason ?? new Error("aborted"));
+      };
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener("abort", onAbort, { once: true });
+    })) as unknown as typeof fetch;
+  return { impl, requests };
+}
