@@ -1105,6 +1105,8 @@ Two gaps the review left open. Neither blocks Task 11, and both cost more to lea
 
 This is the only task that can damage existing data, so it starts with a backup and a schema snapshot, and ends with a diff that is additive and row counts that match.
 
+> **Applied 2026-12-14.** Backup `~/backups/kosha-pre-mcp-2026-12-14.sql.gz` (40 MB, `gzip -t` clean, exactly one completion marker, one `COPY public.memories`). Schema diff 484 added lines, **0 removed** — 8 tables and 13 indexes, all `jwks`/`oauth*`. Counts `10619|1|1` before and identical after. `migrate` applied directly, no `relation "user" already exists`, so the fallback was never needed. Devserver checkout moved `main` → `phase-2/extension-api-mode` at `2f7ca93`; that box has no GitHub SSH key, so it fetched over HTTPS instead and its remote URL was left as it was.
+
 **Files:**
 - Modify: database `brain` on devserver (`public` schema)
 - Modify: `~/code/kosha` checkout on devserver
@@ -1117,11 +1119,11 @@ ssh zosma@devserver 'bash -c "set -o pipefail; docker exec company-brain-db pg_d
   > ~/backups/kosha-pre-mcp-$(date +%F).sql.gz
 ls -lh ~/backups/kosha-pre-mcp-*.sql.gz | tail -1
 gzip -t ~/backups/kosha-pre-mcp-$(date +%F).sql.gz && echo gzip-ok
-zcat ~/backups/kosha-pre-mcp-$(date +%F).sql.gz | tail -3 | grep -q 'dump complete' && echo dump-ok
+zcat ~/backups/kosha-pre-mcp-$(date +%F).sql.gz | tail -5 | grep -q 'dump complete' && echo dump-ok
 zcat ~/backups/kosha-pre-mcp-$(date +%F).sql.gz | grep -c '^COPY public.memories'
 ```
 
-Expected: `gzip-ok`, `dump-ok`, and a `COPY` count of at least 1. `pipefail` is what makes a failed `pg_dump` fail this command instead of shipping a valid gzip of an error message; `dump complete` is `pg_dump`'s own last line, so `dump-ok` means the stream is whole.
+Expected: `gzip-ok`, `dump-ok`, and a `COPY` count of at least 1. `pipefail` is what makes a failed `pg_dump` fail this command instead of shipping a valid gzip of an error message; `dump complete` is `pg_dump`'s own marker, so `dump-ok` means the stream is whole. Use `tail -5`, not `tail -3`: Postgres 18 wraps the dump in `\restrict`/`\unrestrict` with a random token, so the marker is not literally the last line — the same quirk Step 8 filters.
 
 Restore, if it is ever needed:
 
@@ -1158,18 +1160,18 @@ Expected: `npm install` completes, and both `rev-parse` lines print the same sho
 
 ```bash
 ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha/web && \
-  npx -y auth@1.7.30 generate --config ./src/lib/auth.ts --output /tmp/kosha-oauth.sql'
+  npx -y auth@1.7.30 generate --config ./src/lib/auth.ts --output /tmp/kosha-oauth.sql --yes'
 ssh zosma@devserver 'cat /tmp/kosha-oauth.sql'
 ```
 
-Expected: the SQL itself. `generate` prints nothing of its own — the file is the output, and it lives in `/tmp`, so nothing lands in the checkout to delete afterwards.
+Expected: the SQL itself. `generate` prints nothing of its own — the file is the output, and it lives in `/tmp`, so nothing lands in the checkout to delete afterwards. `--yes` is required: without it the CLI prompts, gets no tty, and exits 2.
 
 `auth@1.7.30` is the CLI that already created the phase-1 tables (Task 6 of `docs/superpowers/plans/2026-12-13-kosha-web-phase-1-web-auth-api.md`). Do not substitute `@better-auth/cli@1.4.x`: that is a separate, older line, and its `getMigrations` has not been run against 1.7.30 plugin schemas.
 
 Confirm, in this order:
 
 1. all eight new tables are there — `jwks`, `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion` — with camelCase column names in double quotes;
-2. the existing tables still appear: `user`, `session`, `account`, `verification`, `deviceCode`;
+2. no `CREATE TABLE` for the tables that already exist — the CLI diffs against the live database, so on a database that has the phase-1 tables the file contains only the eight missing ones, and the old tables appear only as foreign-key targets;
 3. `user` still has `entity`, required.
 
 If a table is missing, the plugin is not registered — re-check Task 4 and stop before applying anything. If the statements for tables that already exist are plain `CREATE TABLE` with no `IF NOT EXISTS`, note that before Step 5: applying the whole file will stop on the first existing table.
@@ -1190,7 +1192,7 @@ ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN
   "select table_name from information_schema.tables where table_schema = '"'"'public'"'"' order by 1"'
 ```
 
-Expected: the eight new names — `jwks`, `oauthAccessToken`, `oauthClient`, `oauthClientAssertion`, `oauthClientResource`, `oauthConsent`, `oauthRefreshToken`, `oauthResource` — plus the eight that were already there: `account`, `deviceCode`, `entities`, `entity_supersessions`, `memories`, `session`, `user`, `verification`.
+Expected: **15** tables — the eight new ones (`jwks`, `oauthAccessToken`, `oauthClient`, `oauthClientAssertion`, `oauthClientResource`, `oauthConsent`, `oauthRefreshToken`, `oauthResource`) plus the seven already there: `account`, `deviceCode`, `entities`, `memories`, `session`, `user`, `verification`. There is no `entity_supersessions` table and never was — supersession is the `superseded_at`/`superseded_by` columns on `memories`, and no code references such a table. An earlier draft of this plan listed it; the 2026-12-14 apply confirmed 15.
 
 - [ ] **Step 7: Prove existing data is untouched**
 
