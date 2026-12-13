@@ -218,9 +218,11 @@ stay short; pi renders them as `mcp__kosha__<tool>`.
 
 - Unauthenticated, expired or wrong-audience token: the middleware's `401`
   before any tool runs. Pi turns that into a sign-in prompt.
-- A tool that fails returns `isError: true` with one line — `kosha: no entity
-  "x"` or `kosha: server unavailable (timeout)` — never a stack trace and never
-  a DSN, SQL string or LLM endpoint.
+- A tool that fails returns `isError: true` with one line — `kosha remember:
+  category must be one of fact, lesson, howto` — never a stack trace and never a
+  DSN, SQL string or LLM endpoint. Anything not raised as `BadInput` or
+  `ClaimsError` is logged and replaced by `internal error`, because only those
+  two are known to be caller-facing text.
 - `recall` catches everything and degrades to `kosha: recall unavailable
   (<reason>)`. Recall never fails a task; that is an AGENTS.md invariant and it
   survives the transport change.
