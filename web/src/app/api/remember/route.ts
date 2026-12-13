@@ -12,7 +12,7 @@ export async function POST(request: Request) {
     const body = parseRemember((await request.json()) as Record<string, unknown>);
     const result = await remember(
       { ...koshaDeps(), provenance: { ...body.provenance, by: user.entity } },
-      { category: body.category, content: body.content, entity: body.entity, kind: body.kind },
+      { category: body.category, content: body.content, entity: body.entity ?? user.entity, kind: body.kind },
     );
     return json(result);
   } catch (error) {

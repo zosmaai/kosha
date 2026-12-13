@@ -26,13 +26,21 @@ This is machine/deployment detail, not design — design lives in
 
 ## Configuration
 
-- Settings key `kosha` in `~/.pi/agent/settings.json`, merged under
-  `KOSHA_*` env overrides (`KOSHA_GLOBAL_SETTINGS` relocates the settings file).
-- Env: `KOSHA_DSN`, `KOSHA_ENDPOINT`, `KOSHA_LLM_MODEL`,
-  `KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`, `KOSHA_SELF`,
-  `KOSHA_AGENT_NAMES`, `KOSHA_VIEWER_PORT`, `KOSHA_DECISION_ENDPOINT`,
-  `KOSHA_DECISION_TIMEOUT_MS`.
-- `KOSHA_SELF` identifies the calling entity (agent name / person).
+- **Server** (`web/`): every key lives in `/home/zosma/.config/kosha-web.env` on
+  devserver — `KOSHA_DSN`, `KOSHA_ENDPOINT`, `KOSHA_LLM_MODEL`,
+  `KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`, `KOSHA_ALLOWED_DOMAINS`,
+  `KOSHA_AGENT_NAMES`, `KOSHA_DECISION_ENDPOINT`, `KOSHA_DECISION_TIMEOUT_MS`,
+  `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`; `MCP_RESOURCE_URL` is optional and defaults to
+  `${BETTER_AUTH_URL}/api/mcp`.
+- **Clients** carry no config at all: the entity is the `entity` claim on the
+  OAuth token, never a setting. `pi mcp add kosha --url …`, `pi mcp login kosha`.
+- The library still reads `KOSHA_*` (and a `kosha` key in
+  `~/.pi/agent/settings.json`, `KOSHA_GLOBAL_SETTINGS` relocating it) for the
+  admin scripts only: `npm run migrate`, `npm run backfill`, and the viewer
+  (`KOSHA_VIEWER_PORT`).
+- `KOSHA_SELF` names the entity a **backfill** writes as. Agent calls take it
+  from the token.
 
 ## Decision layer
 
@@ -46,6 +54,6 @@ This is machine/deployment detail, not design — design lives in
 
 - Source: pi session logs at `~/.pi/agent/sessions/**/*.jsonl`.
 - Run: `npm run backfill -- --sessions '<glob>' --entity <name> [--dry-run]`.
-  Distils each session through the same write path as `kosha_remember`.
+  Distils each session through the same write path as the MCP `remember` tool.
 - State/logs are written under `~/.local/state/` (the in-flight run used
   `~/.local/state/pi-company-brain/` before the rename).
