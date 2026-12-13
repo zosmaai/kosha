@@ -1,151 +1,254 @@
-# kosha Decision Layer — Design (Phase 1)
+# Kosha Decision Layer — Design Spec (Phase 1)
 
-Date: 2026-12-13 · Branch: `feat/decision-model` · Status: approved in chat (approach 1), pending written-spec review
+Date: 2026-12-13 · Branch: `feat/decision-model` (worktree `~/code/pi-packages/kosha-decision-model`)
+Status: **rev 2 — revised per review; awaiting user review**
 
-## Context
+## Problem
 
-kosha stores curated company memory (fact/lesson/howto) with a hybrid recall path
-(vector + FTS, RRF-fused) and a chat-LLM judge for insert/duplicate/supersede.
-Two quality gaps:
+Kosha's ingestion is chat-LLM-driven end to end: the backfill distiller proposes
+candidate memories, and the chat-LLM judge decides insert/duplicate/supersede.
+Quality control and dedup depend on one generative model doing classification
+work, with no durability gate at all (distiller output goes straight to the
+judge) and no quality layer on recall (RRF order is final).
 
-1. **Ingestion quality** — the distiller (backfill) and the agent (live `kosha_remember`)
-   decide what is durable and which category; nothing second-checks. Backfill runs over
-   long sessions and can admit transient noise.
-2. **Recall quality** — RRF fusion is a single-shot lexical+vector ranking; nothing
-   judges whether a hit actually answers the query.
+The decision model (`drex-max-v1` on `cachyos:5040`, `POST /v1/systemone`) is a
+fast (~60–180 ms measured), cheap calibrated judge for exactly this: bounded
+questions with known labels. Phase 1 inserts it at three touchpoints without
+changing the tool surface, schema, or embeddings.
 
-The decision model (`drex-max-v1`, `POST /v1/systemone` on cachyos:5040) does bounded
-judgments — choice / noul / score with calibrated probabilities. This design adds a
-**decision layer** at three touchpoints. The tool surface (`kosha_remember`,
-`kosha_recall`, `kosha_profile`), the schema, and the embedding path do not change.
-
-## Goals / Non-goals
-
-**Goals**
-- Validate + categorize candidate memories before they are stored.
-- Upgrade the dedup judge from chat-LLM to decision-model judgments.
-- Rerank recall results with a relevance rubric.
-- Every touchpoint is optional: unset endpoint or any failure degrades to today's behavior.
-
-**Non-goals**
-- Tool surface changes, schema migrations, embedding changes, pi dependency.
-- MCP server work (separate branch `phase-2/extension-api-mode`).
-- Episodic experience, reflection/thoughts, task-conditioned retrieval — **Phase 2**, see below.
-
-## Architecture
+## Touchpoints
 
 ```
-backfill: chunk ──► distiller (generation, unchanged)
-                        │ candidates
-                        ▼
-              [A] validate — one decide() call per chunk
-                  noul "durable?" + choice fact/lesson/howto per candidate
-                        │ kept candidates (category = decision model's)
-                        ▼
-live: remember ──► [A] validate (single item, one call; skipped if chunk-pre-validated)
-                        ▼
-                  embed ──► candidates(top 8) ──► [B] judge — one decide() call
-                        │                          choice insert/duplicate/supersede
-                        │                          + noul "makes it obsolete?" per candidate
-                        ▼
-                    Postgres (unchanged)
+backfill chunk ──► [A] validate (batch noul durability + category choice)
+                       │ kept candidates
+live remember()  ──► [A'] validate (single item)
+                       │
+                    remember: entity → embed ──► [B] judge
+                       │                           action choice + per-candidate
+                       ▼                           obsolescence noul
+                    Postgres
 
-recall: vector+FTS ──► RRF ──► [C] rerank — one decide() call, score rubric
-                                   failure/timeout → RRF order unchanged
+recall: vector+FTS ──► RRF fuse ──► [C] rerank (score rubric, top-20 pool) ──► top-k
 ```
 
-### One client: `src/decision.ts`
+### A. Validate (ingestion gate)
 
-A thin, dependency-free wrapper (plain `fetch`, no pi):
+New `Validator` type, batch-shaped: `(items) => per-item {keep, category}`.
+
+- **Backfill:** validates each whole chunk (max **10 candidates** per call —
+  larger chunks split; cap keeps the call small: ≤ 20 questions per batch of 10)
+  in **one** `decide()` call — two questions per candidate
+  (`durable_i` noul, `category_i` choice). Rejected candidates are logged and
+  counted in `BackfillSummary.rejected`; backfill calls `remember()` per kept
+  candidate **without** a `validate` dep (the chunk was already validated).
+  Backfill is a re-runnable batch job: if the validate call **throws**, the
+  chunk counts as `failed` and is logged (not silently admitted). Dry-run
+  validates too and logs rejected lines — that is its purpose.
+- **`remember()` (live path):** calls `deps.validate?.([item])` with the single
+  item; keeps the existing "no deps → behave as today" pattern, so
+  `remember.test.ts` is unaffected. Validate runs **before `resolveEntity`**
+  (today `resolveEntity` upserts the entity row first — a rejected memory must
+  not create one) and before embed.
+- Durability noul reuses the `DISTILL_SYSTEM` criteria wording (probe evidence:
+  vague wording gave 0.64 on a durable fact; explicit criteria gave 0.99 vs
+  0.002 on transient items — the 0.5 threshold only works with good wording).
+  Keep if `noul >= 0.5` (constant).
+- Category choice reuses `CATEGORY_DESCRIPTION`; overrides the caller's
+  category **only when the choice confidence ≥ `CATEGORY_OVERRIDE_MIN_CONFIDENCE`
+  (0.5 constant)** — a deliberate human/agent pick is not overridden by a
+  low-confidence call. `remember()` must carry the category in a local
+  variable used for both the INSERT and `JudgeInput` (it currently reads
+  `input.category` twice).
+- `RememberResult` gains a `rejected` variant; the extension reports
+  "not durable, nothing stored (p=<probability>)" so the caller can tell why.
+- Dashboard (human) submissions are gated the same way as agents — one rule,
+  no per-source exceptions.
+
+### B. Judge (dedup / supersession)
+
+New `createDecisionJudge(cfg, fetch): Judge` implementing the existing `Judge`
+interface from `src/llm.ts`. **`remember.ts` is untouched by B** (it is touched
+by A for the validate step only).
+
+`state` lists existing memories and the new item as `id → content`; each
+`obsolete_<id>` question instruction names its candidate explicitly (the model
+must not have to infer which UUID is which).
+
+One `decide()` call with:
+
+- `rel` choice question (criteria keys `none | dup | sup`, `dup`/`sup`
+  only when existing memories exist).
+- One `obsolete_<id>` noul question per existing memory.
+- One `action` choice question (criteria keys `insert | duplicate | supersede`).
+
+**Verdict precedence — `action` is authoritative:**
+
+- `action=duplicate` → use the `dup` question's id; if `dup=none` the verdict
+  becomes **insert** (a duplicate verdict discards the new memory — mapping
+  `none` to "first candidate" is a data-loss path; today's `parseVerdict`
+  only falls back to the first candidate when no id was given at all).
+- `action=supersede` → use the `obsolete_*` ids with noul ≥ 0.5; an empty set
+  becomes **insert**.
+- `action=insert` → everything else is ignored.
+- `duplicate` is honored only when the choice confidence ≥ 0.5
+  (`DUPLICATE_MIN_CONFIDENCE` constant).
+
+The questions are packed into one raw `{action, id, ids}` object and passed
+through the **existing `parseVerdict(raw, candidateIds)`** — id-safety and the
+unknown-action guard are reused, not reimplemented.
+
+**Deliberate exception to "degrade to today's behavior":** the old behavior is
+the *chat* judge; when the decision judge's call fails it degrades to a blind
+insert (fail-open), **not** to the chat judge — falling back would reintroduce
+the latency and cost phase 1 removes. This is intentional.
+
+### C. Rerank (recall quality)
+
+New `Reranker` type: `(task, hits) => ordered hits`. `RecallDeps` gains
+optional `rerank?: Reranker` (it has no `cfg` today, so the "when configured"
+check must be injection, not config read).
+
+- Pool: rerank the RRF top-**20**; hits beyond the pool are appended after the
+  reranked ones in RRF order (so `limit > 20` still returns `limit` hits).
+  Per-hit text is capped (~500 chars) in `state`.
+- One `decide()` call, score rubric over hits (`hit_i`), ties broken by
+  original RRF order. Rerank **reorders only — it never filters** low scorers.
+- Hit content goes in `state` (`hit_i → content`); the question instruction
+  names the task and the relevance criteria.
+- Rerank failure (timeout, validation error) returns hits in original RRF
+  order — today's behavior.
+- `recall()` needs a small restructure: currently `slice(0, limit)` runs before
+  the id→hit mapping. New order: fuse → map to hits → rerank → slice.
+
+## decide() client (`src/decision.ts`)
+
+Plain `fetch`, zero new dependencies (works from MCP server, backfill, web):
 
 ```ts
-decide(cfg, state, questions, fetchImpl?) => Promise<Record<string, DecisionAnswer>>
+type Q =
+  | { id: string; type: "noul"; instructions: string }
+  | { id: string; type: "choice"; instructions: string; criteria: Record<string, null> }
+  | { id: string; type: "score"; instructions: string; criteria: string[] };
+
+async function decide(endpoint: string, timeoutMs: number, state: string,
+  questions: Q[]): Promise<Record<string, unknown>>
 ```
 
-- `POST ${decisionEndpoint}/v1/systemone` with `{ state, questions }`,
-  `AbortSignal.timeout(decisionTimeoutMs)`.
-- Questions: `{ [id]: { type: "choice" | "noul" | "score", instructions, criteria } }`.
-- Answers (wire contract verified against `system-one-core` validation):
-  - choice → `{ choice: label, probabilities, confidence }`
-  - noul → `{ noul: probability }`
-  - score → `{ score, probabilities, legend }`
-- Throws on transport/HTTP/protocol errors; every touchpoint catches and degrades.
-- No `model` field — the endpoint serves the fixed decision model.
+Wire contract (verified against `system-one-core` `validation.js`/`http.js` and
+a live probe of `drex-max-v1`):
 
-### Config (two new optional keys)
+- Request: `{state, questions}` (no `model` — default). Response envelope:
+  `{model, answers: {[id]: {type, …}}, usage, latency_ms}`.
+- Answers keyed by question id; each carries a `type` discriminator that must
+  match the question type: noul → `{noul}` in [0,1]; choice → `{choice,
+  probabilities, confidence}`; score → `{score, probabilities, confidence,
+  legend}`. Score is **fractional** (e.g. 1.88 on a 0–2 rubric); `legend` is
+  keyed by slot index, not level name.
+- Choice `criteria` is an object keyed by label with `null` values; score
+  `criteria` is an ordered array (≥ 2 levels). Noul has no `criteria`.
+- `decide()` is **all-or-nothing** and throws on: missing answer for a question
+  id; `type` mismatch; noul outside [0,1]; choice not among criteria keys;
+  score NaN or outside [0, n−1]. A NaN score would make score sorts return
+  undefined order silently — hence strictness.
+- Per-call timeout via `AbortSignal.timeout(decisionTimeoutMs)`.
 
-| Key | Env | Default |
-|---|---|---|
-| `decisionEndpoint` | `KOSHA_DECISION_ENDPOINT` | `http://100.73.184.79:5040` (empty string disables) |
-| `decisionTimeoutMs` | `KOSHA_DECISION_TIMEOUT_MS` | `10000` |
+### Endpoint + timeout config
 
-Thresholds and pool sizes are named constants in code, not config: durability gate
-`0.5`, obsolescence gate `0.5`, rerank pool `20`.
+- `decisionEndpoint?: string` — **opt-in, no default.** Unset (or `""` in env
+  or settings) means the whole layer is disabled and everything behaves as
+  today. Measured latencies (~60–180 ms) make per-call overhead acceptable,
+  but a default private Tailscale IP would cost every off-tailnet deployment a
+  full timeout per call and silently swap the judge on upgrade.
+- `decisionTimeoutMs?: number` — default **3000** (not 10 s: this sits on the
+  agent's critical path); validated as a positive number, else default.
+- Trailing slash normalized the way `llm.ts` already does — `…:5040` and
+  `…:5040/v1` both resolve to `POST <base>/systemone` (a user who appends `/v1`
+  must not get `/v1/v1/systemone` 404s).
+- Env `KOSHA_DECISION_ENDPOINT` / `KOSHA_DECISION_TIMEOUT_MS` override settings.
+  Both keys are **optional** in the `KoshaConfig` type, so existing test config
+  literals keep passing `typecheck`. New config tests must set
+  `KOSHA_GLOBAL_SETTINGS` (several existing tests read the real
+  `~/.pi/agent/settings.json`).
+- **Circuit breaker:** after a `decide()` failure, skip calls for 60 s
+  (in-process module state) so a dead endpoint costs one timeout per minute,
+  not per call.
+- Both new keys documented in `docs/setup.md` and `CONTEXT.md`.
 
-### Touchpoint A — validate (ingestion gate)
+### Wiring
 
-- **Backfill:** after `distill(chunk)`, one `decide()` call packs all candidates of the
-  chunk (questions `durable_i` noul + `category_i` choice). Drop candidates with
-  `noul < 0.5`; store the decision model's category. Then `remember()` runs with
-  validation skipped (`RememberDeps.validated = true`).
-- **Live `remember()`:** validates the single item in one call (before embed, so a
-  rejected memory costs no embedding) unless `deps.validated`. Non-durable → `{ action: "rejected" }` (new `RememberResult`
-  variant; `kosha_remember` reports it as "not durable, nothing stored").
-- **Category rule:** the decision model's choice wins; the caller's category is only
-  the fallback when the decision layer is unavailable.
-- **Failure:** decide throws → keep the candidate with the caller's category (fail-open:
-  a possible junk memory beats a lost one, consistent with the judge's fail-open).
+One helper: `createDecisionDeps(cfg, fetch?)` returns
+`{judge, validate, rerank}` (each null when the endpoint is unset). Call sites:
+backfill `main()`, `extensions/kosha.ts` (forward through `KoshaDeps`, which
+gains the optional fields), and `web/src/lib/kosha.ts` (web gets the same
+behavior as the extension — one rule everywhere). `RecallDeps`/`RememberDeps`
+callers (`extensions/kosha.ts`, `web/src/app/api/recall/route.ts`) pick fields
+explicitly, so wiring must reach both.
 
-### Touchpoint B — decision judge (replaces chat judge when configured)
+### Provenance
 
-`createDecisionJudge(cfg, fetch)` implements the existing `Judge` interface;
-`remember.ts` is untouched (judge is injected). Wiring (backfill `main()`, extension)
-picks `createDecisionJudge` when `decisionEndpoint` is set, else `createJudge`.
+`remember()` records `provenance.validation: "run" | "skipped"` (optional key
+in `Provenance`, jsonb — no schema change), mirroring existing `dedup`, so a
+silently-disabled layer is detectable.
 
-One `decide()` call per remember, state = new memory + candidate list, questions:
-- `action`: choice `{ insert, duplicate, supersede }`
-- `dup`: choice over candidate ids + `none` (which candidate is the duplicate)
-- `obsolete_<id>`: noul per candidate ("does the new memory make this obsolete?")
+## Ripple list (the plan must reach all of these)
 
-Verdict mapping keeps `parseVerdict`'s safety: supersede ids = candidates with
-`noul >= 0.5` (none → insert); duplicate id = `dup` answer if a candidate id, else
-first candidate; unknown/invented ids can never retire a memory. Judge failure →
-fail-open insert with `dedup: "skipped"` (unchanged).
-
-### Touchpoint C — rerank (recall)
-
-In `recall()`, after RRF and before `slice(0, limit)`: when the decision layer is
-configured and the fused list has > 1 entry, take the top 20 (RRF order), one
-`decide()` call with state = query and one `score` question per hit
-(rubric: not relevant / partially relevant / directly relevant), sort by score
-descending with ties in RRF order, return top `limit`. Any failure → RRF order
-unchanged (today's behavior).
+- `extensions/kosha.ts:113-122`: `rejected` currently falls through to
+  "Stored memory ${result.id}." → prints "undefined". Add the branch.
+- `web/src/components/memory-form.tsx:55-58`: any 200 shows "Memory saved" —
+  wrong for `rejected`; `/api/remember` returns the result as-is.
+- `scripts/backfill.ts:74-76`: `else` branch counts everything non-insert/
+  supersede as `duplicates`; add `rejected`.
+- `BackfillSummary` gains `rejected`; `tests/backfill.test.ts:58,97,125` use
+  exact `toEqual` — all three break until updated.
+- `RecallDeps`/`RememberDeps`/`KoshaDeps` type additions; both recall and
+  remember call sites forward them.
+- `tests/fakes.ts`: `fakeFetch` returns one fixed body — add a helper that
+  echoes the request's question ids (judge/validate/rerank tests) and a `fetch`
+  stub honoring `signal` (timeout test).
 
 ## Error handling
 
-- Kosha invariant: recall/remember never fail a task on memory-infrastructure errors.
-  All three touchpoints wrap `decide()` and degrade: A → keep candidate; B → insert;
-  C → RRF order. Timeout is one of the failure modes (`decisionTimeoutMs`).
-- drex serves one slot (`-np 1`); concurrent touches queue. Acceptable: each call is
-  small, and timeouts degrade rather than block.
+Every touchpoint degrades safely on any failure (timeout, HTTP error, wire
+validation error, circuit-breaker open): A → memory not validated but kept
+(skipped recorded in provenance); B → blind insert (deliberate exception,
+see B); C → RRF order. The breaker prevents a dead endpoint from costing
+timeouts on the agent path. **Invariant preserved: memory infra never fails a
+task.**
 
-## Testing (vitest, no DB/endpoint — stub `fetchImpl`)
+## Testing
 
-- `decision.ts`: request shape, answer normalization per type, throw on bad JSON /
-  non-OK / timeout.
-- validate: filters below threshold, category override, fail-open on throw,
-  chunk-batching = one call.
-- decision judge: verdict mapping incl. supersede-from-noul, duplicate fallback,
-  invented ids discarded.
-- rerank: order by score, tie → RRF, failure → unchanged.
-- config: env overrides, default endpoint, empty-string disable.
+TDD per AGENTS.md. `fakeFetch`-style dependency injection (no network):
 
-## Phase 2 — deferred (do after Phase 1 ships)
+- `decision.test.ts`: request shape; each answer type parsed; each all-or-nothing
+  throw condition; timeout aborts; trailing-slash normalization.
+- `validate` tests: gate at 0.49/0.5; category override honored below the
+  confidence threshold; rejected result shape; validate-before-`resolveEntity`
+  (no entity row on reject).
+- decision-judge tests: each precedence rule incl. `dup=none` → insert and
+  empty-obsolete → insert; low-confidence duplicate ignored; failure → blind
+  insert; existing `parseVerdict` id-safety cases still pass through it.
+- rerank tests: reorder, ties by RRF order, pool overflow appended, never
+  filters, failure keeps order.
+- backfill tests: rejected counter (and the three exact-`toEqual` updates);
+  validate-throw → chunk failed; batch cap split at 10.
+- config tests: optional keys absent → disabled; env `""` disables; timeout
+  normalization; `KOSHA_GLOBAL_SETTINGS` isolation.
 
-Recorded 2026-12-13 after landscape research (wiki:
-`sources/obs-2026-12-13-agent-memory-landscape-2026-vs-kosha-experience-reflection-t`):
-episodic task-level experience, reflection/"thoughts" consolidation
-(Generative-Agents-style memory stream + reflection tree, Letta sleep-time rethink),
-and task-conditioned retrieval (recency × importance × relevance). Phase 1 constraints
-for it: schema stays free to grow (Phase 1 adds no tables), `src/decision.ts` is the
-shared primitive (importance scoring, workflow-worthiness noul, reranker all reuse it).
+## Out of scope (Phase 2, recorded per user decision 2026-12-13)
+
+- Episodic "experience" memory type; thought/reflection consolidation
+  (SCM/ReMe pattern: transient thoughts distilled on a cycle into curated
+  lessons); task-conditioned recall.
+- Constraints phase 1 must honor: category set stays additive (`fact|lesson|
+  howto` + phase-2 additions); provenance jsonb is the extension point for
+  thought-lineage; the validate/judge/rerank seams (Validator, Reranker,
+  Judge) are where task-conditioning hooks in later.
+
+## Risks
+
+- `drex-max-v1` context window vs. a 60k-char chunk — the 10-candidate batch
+  cap keeps calls small, but the plan should probe one real-size chunk before
+  shipping.
+- Threshold calibration (0.5 durability, 0.5 category confidence, 0.5
+  duplicate) rests on four durability probes; expect tuning after first real
+  backfill runs.
