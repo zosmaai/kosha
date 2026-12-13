@@ -83,10 +83,20 @@ describe("decide", () => {
   });
 
   it("throws on a choice not among the criteria keys", async () => {
-    const decide = await loadDecide();
-    const { impl } = fakeFetch({ answers: { q1: { type: "choice", choice: "ghost", confidence: 0.9 } } });
     const question: DecisionQuestion = { id: "q1", type: "choice", instructions: "i", criteria: { a: null, b: null } };
-    await expect(decide("http://d:5040", 1000, "s", [question], impl)).rejects.toThrow(/choice/i);
+    // "toString" is on Object.prototype, not an own criteria key.
+    for (const value of ["ghost", "toString"]) {
+      const decide = await loadDecide();
+      const { impl } = fakeFetch({ answers: { q1: { type: "choice", choice: value, confidence: 0.9 } } });
+      await expect(decide("http://d:5040", 1000, "s", [question], impl)).rejects.toThrow(/choice/i);
+    }
+  });
+
+  it("throws on a choice answer without a confidence", async () => {
+    const decide = await loadDecide();
+    const { impl } = fakeFetch({ answers: { q1: { type: "choice", choice: "a", probabilities: [1, 0] } } });
+    const question: DecisionQuestion = { id: "q1", type: "choice", instructions: "i", criteria: { a: null, b: null } };
+    await expect(decide("http://d:5040", 1000, "s", [question], impl)).rejects.toThrow(/confidence/i);
   });
 
   it("throws on score NaN or outside [0, n-1] and accepts fractional scores", async () => {

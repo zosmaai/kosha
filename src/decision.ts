@@ -73,8 +73,12 @@ export async function decide(
         }
       } else if (question.type === "choice") {
         const value = answer.choice;
-        if (typeof value !== "string" || !(value in question.criteria)) {
+        // hasOwn, not `in`: Object.prototype keys like "toString" are not choices.
+        if (typeof value !== "string" || !Object.hasOwn(question.criteria, value)) {
           throw new Error(`decision answer for ${question.id}: choice not among criteria`);
+        }
+        if (typeof answer.confidence !== "number" || !Number.isFinite(answer.confidence)) {
+          throw new Error(`decision answer for ${question.id}: choice confidence missing`);
         }
       } else {
         const value = answer.score;
