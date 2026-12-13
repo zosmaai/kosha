@@ -45,18 +45,18 @@ describe("createReranker", () => {
       "this is the thing being asked for",
     ]);
     expect(qs[0].instructions).toContain("deploy steps");
-    expect(qs[0].instructions).toContain("use niri");
+    // Hit text travels in state only, not also in the instructions.
+    expect(qs[0].instructions).not.toContain("use niri");
     expect(body.state).toBe("r_0: use niri\nr_1: use ghostty");
   });
 
-  it("caps per-hit text at 500 chars in instructions and state", async () => {
+  it("caps per-hit text at 500 chars in state", async () => {
     const long = `${"x".repeat(500)}TAIL`;
     const { impl, requests } = echoingFetch(score(0));
     await createReranker(cfg, impl)({ query: "q", hits: [{ id: "a", text: long }] });
     const body = requests[0].body as { questions: Record<string, { instructions: string }>; state: string };
     const q0 = Object.values(body.questions)[0];
-    expect(q0.instructions).toContain("x".repeat(490));
-    expect(q0.instructions).not.toContain("TAIL");
+    expect(q0.instructions).not.toContain("x".repeat(490));
     expect(body.state).toBe(`r_0: ${"x".repeat(500)}`);
   });
 

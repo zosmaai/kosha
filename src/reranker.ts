@@ -31,7 +31,9 @@ export function createReranker(cfg: Parameters<typeof decisionTarget>[0], fetchI
     const questions: DecisionQuestion[] = hits.map((hit, i) => ({
       id: `r_${i}`,
       type: "score",
-      instructions: `How relevant is this memory to the query?\n\nQuery: ${query}\n\nMemory: ${hit.text.slice(0, RERANK_TEXT_CAP)}`,
+      // The hit text travels once, in state (r_<i>); instructions name the
+      // task and query only (review 13).
+      instructions: `How relevant is this memory to the query?\n\nQuery: ${query}`,
       criteria: [...RUBRIC],
     }));
     const state = hits.map((hit, i) => `r_${i}: ${hit.text.slice(0, RERANK_TEXT_CAP)}`).join("\n");
