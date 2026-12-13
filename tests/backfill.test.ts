@@ -181,8 +181,10 @@ describe("runBackfill", () => {
   });
 
   it("fails the chunk when validation throws", async () => {
+    const lines: string[] = [];
     const d = {
       ...deps([{ category: "fact", content: "a" }]),
+      log: (l: string) => lines.push(l),
       validate: async () => Promise.reject(new Error("llm down")),
     };
     const summary = await runBackfill(d, {
@@ -192,6 +194,8 @@ describe("runBackfill", () => {
       machine: "omarchy",
     });
     expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 1 });
+    // A file whose chunk failed must not also print "ok <file>" (review 9).
+    expect(lines.some((l) => l.startsWith("ok"))).toBe(false);
   });
 
   it("dry-run validates and logs rejects without inserting", async () => {

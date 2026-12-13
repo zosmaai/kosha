@@ -55,6 +55,7 @@ export async function runBackfill(
         continue;
       }
 
+      let chunkFailed = false;
       for (const chunk of chunks) {
         const candidates = await deps.distill(chunk);
         let validated: { keep: boolean; category: Category; probability: number }[] | undefined;
@@ -69,6 +70,7 @@ export async function runBackfill(
             }
           } catch (error) {
             summary.failed += 1;
+            chunkFailed = true;
             const message = error instanceof Error ? error.message : String(error);
             log(`failed ${file}: validate ${message}`);
             continue;
@@ -111,7 +113,7 @@ export async function runBackfill(
           else summary.rejected += 1;
         }
       }
-      log(`ok ${file}: ${doc.sessionId}`);
+      if (!chunkFailed) log(`ok ${file}: ${doc.sessionId}`);
     } catch (error) {
       summary.failed += 1;
       const message = error instanceof Error ? error.message : String(error);
