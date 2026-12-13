@@ -81,17 +81,19 @@ One `decide()` call with:
 - One `obsolete_<id>` noul question per existing memory.
 - One `action` choice question (criteria keys `insert | duplicate | supersede`).
 
-**Verdict precedence — `action` is authoritative:**
+**Verdict precedence — `action` is authoritative. Every gate is
+all-or-nothing: an unmet gate becomes insert, never a different verdict.**
 
-- `action=duplicate` → use the `dup` question's id; if `dup=none` the verdict
-  becomes **insert** (a duplicate verdict discards the new memory — mapping
-  `none` to "first candidate" is a data-loss path; today's `parseVerdict`
-  only falls back to the first candidate when no id was given at all).
-- `action=supersede` → use the `obsolete_*` ids with noul ≥ 0.5; an empty set
-  becomes **insert**.
+- `action=duplicate` requires `rel=dup` (any other `rel` becomes **insert**),
+  the `durable` noul ≥ 0.5 (`DUPLICATE_MIN_DURABILITY`) and the `action`
+  choice's confidence ≥ 0.5 (`DUPLICATE_MIN_CONFIDENCE`). The verdict discards
+  the new memory, so it needs a target: the candidate with the highest
+  `obsolete_*` noul, ties keeping candidate order (similarity order).
+  `obsolete` is **not** a gate for duplicate — a duplicate is by definition
+  not obsolete, and the empty-obsolete → insert rule belongs to supersede.
+- `action=supersede` requires `rel=sup` and the `obsolete_*` ids with
+  noul ≥ 0.5 (`OBSOLETE_MIN`); an empty set becomes **insert**.
 - `action=insert` → everything else is ignored.
-- `duplicate` is honored only when the choice confidence ≥ 0.5
-  (`DUPLICATE_MIN_CONFIDENCE` constant).
 
 The questions are packed into one raw `{action, id, ids}` object and passed
 through the **existing `parseVerdict(raw, candidateIds)`** — id-safety and the

@@ -99,7 +99,7 @@ export function createDecisionJudge(
         if (score > obsolete[target]) target = i;
       });
       raw = { action: "duplicate", id: candidateIds[target] };
-    } else if (action.choice === "supersede" && rel !== "none") {
+    } else if (action.choice === "supersede" && rel === "sup") {
       raw = {
         action: "supersede",
         ids: input.candidates.filter((_, i) => obsolete[i] >= OBSOLETE_MIN).map((c) => c.id),

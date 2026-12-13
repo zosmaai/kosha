@@ -130,6 +130,13 @@ describe("createDecisionJudge", () => {
     expect(await judge(input)).toEqual({ action: "insert" });
   });
 
+  it("requires rel=sup exactly for a supersede verdict", async () => {
+    const judge = await loadJudge(
+      echoingFetch(answers({ rel: "dup", action: "supersede", obsolete: [0.9, 0.1] })).impl,
+    );
+    expect(await judge(input)).toEqual({ action: "insert" });
+  });
+
   it("never maps supersede to duplicate", async () => {
     const judge = await loadJudge(
       echoingFetch(answers({ rel: "sup", action: "supersede", obsolete: [0.9, 0.9] })).impl,
