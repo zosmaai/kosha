@@ -7,15 +7,9 @@
   "engines": { "node": ">=24" },
   "workspaces": ["web"],
   "overrides": {
-    "zod": "4.6.6",
-    "@earendil-works/pi-coding-agent": {
-      "minimatch": "11.0.10"
-    }
+    "zod": "4.6.6"
   },
-  "files": ["src", "extensions", "scripts", "README.md"],
-  "pi": {
-    "extensions": ["./extensions/kosha.ts"]
-  },
+  "files": ["src", "scripts", "README.md"],
   "scripts": {
     "typecheck": "tsc --noEmit && npm run typecheck -w web",
     "test": "vitest run && npm test -w web",
@@ -27,16 +21,10 @@
     "pg": "^8.16.0"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.8.0",
     "@types/node": "^24.13.3",
     "@types/pg": "^8.15.5",
     "tsx": "^4.20.6",
-    "typebox": "1.3.27",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
-  },
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "typebox": "*"
   }
 }

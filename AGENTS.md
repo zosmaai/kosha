@@ -6,8 +6,8 @@ live in [CONTEXT.md](CONTEXT.md).
 ## What this is
 
 `kosha` is the company's curated memory: humans and agents as equal entities,
-one Postgres store, three tools (`kosha_remember`, `kosha_recall`,
-`kosha_profile`). Harness-neutral — pi is the reference client, not the only one.
+one Postgres store, four tools (`whoami`, `recall`, `remember`, `profile`)
+served over MCP. Harness-neutral — pi is the reference client, not the only one.
 
 ## Invariants (do not break)
 
@@ -24,7 +24,7 @@ one Postgres store, three tools (`kosha_remember`, `kosha_recall`,
 ## Layout
 
 - `src/` — config, db schema, embedder, llm judge, remember/recall/profile.
-- `extensions/kosha.ts` — the pi extension (tool registration).
+- `web/src/lib/mcp-tools.ts` — the four MCP tools served at /api/mcp.
 - `scripts/` — `migrate.ts` (DDL), `backfill.ts` (mine session JSONL).
 - `tests/` — unit tests, no database required.
 

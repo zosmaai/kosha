@@ -6,7 +6,7 @@ from and writes back to.
 
 Harness-neutral by design: **pi is just one client.** The core is a Postgres
 store plus a thin write/read path; any harness can talk to it. The reference
-client today is a pi extension.
+client today is pi, over MCP.
 
 ## What it stores
 
@@ -30,13 +30,14 @@ linked to its replacement; recall always returns the current version.
   index, provenance (session / model / machine), and validity window.
 - **Profile** — everything known about one entity, per category.
 
-## Tools (pi client)
+## Tools (MCP server)
 
 | Tool | Purpose |
 |---|---|
-| `kosha_remember` | Store one memory (deduped and supersession-checked) |
-| `kosha_recall` | Hybrid vector + full-text search over the whole kosha |
-| `kosha_profile` | Everything known about one person or agent |
+| `whoami` | Which entity this connection writes as |
+| `remember` | Store one memory (deduped and supersession-checked) |
+| `recall` | Hybrid vector + full-text search over the whole kosha |
+| `profile` | Everything known about one person or agent |
 
 ## Architecture
 
@@ -44,7 +45,7 @@ Three thin pieces, no graph DB, no queues:
 
 1. **Postgres + pgvector** — the single store. Embeddings for semantic search,
    built-in FTS for exact terms, combined with reciprocal-rank fusion.
-2. **pi extension** (`extensions/kosha.ts`) — registers the three tools.
+2. **MCP server** (`web/src/lib/mcp-tools.ts`) — the four tools, behind OAuth.
 3. **Backfill script** — mines existing session JSONL through the same write
    path, so prior work seeds the brain.
 
@@ -57,9 +58,8 @@ never assumed — configured explicitly. See [CONTEXT.md](CONTEXT.md).
 A Next.js app in `web/` serves kosha over the tailnet: a 3D graph,
 search/save memories, entity profiles, people administration, and the device
 approval page. It runs on devserver — deployment steps are in
-[web/README.deploy.md](web/README.deploy.md). It shares the same Postgres as
-the pi extension; the extension still talks to Postgres directly until phase 2,
-when it moves to the web API.
+[web/README.deploy.md](web/README.deploy.md). It shares the same Postgres as the server library; agents reach kosha through
+the MCP server at `/api/mcp`, authenticated with OAuth, never with the DSN.
 
 Add a person with the add-user script on devserver:
 

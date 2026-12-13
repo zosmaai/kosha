@@ -12,57 +12,26 @@ ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
 
 DSN from any machine on Tailscale: `postgres://brain:brain@100.98.23.124:5435/brain`
 
-## 2. Settings on every machine
+## 2. Connect pi to the server
 
-In `~/.pi/agent/settings.json`:
-
-```json
-{
-  "kosha": {
-    "dsn": "postgres://brain:brain@100.98.23.124:5435/brain",
-    "endpoint": "http://100.73.184.79:8001/v1",
-    "llmModel": "zorro-davidau-3.8-flash-next",
-    "embeddingModel": "embeddinggemma-2",
-    "embeddingDim": 768,
-    "self": "arjun",
-    "agentNames": ["pm-agent", "research-agent"]
-  }
-}
-```
-
-List real model ids: `curl -s http://100.73.184.79:8001/v1/models`. Get the
-embedding dimension from the model itself, not from its name:
+Authentication is OAuth: pi discovers the server, registers itself, and stores
+the token. There is no DSN and no model config on the client.
 
 ```bash
-curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/json' \
-  -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
+pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp login kosha
 ```
 
-Env overrides, same names: `KOSHA_DSN`, `KOSHA_ENDPOINT`, `KOSHA_LLM_MODEL`,
-`KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`, `KOSHA_SELF`,
-`KOSHA_AGENT_NAMES` (comma separated), `KOSHA_GLOBAL_SETTINGS`.
+Sign in with the Google account that holds your kosha user. On a headless
+machine, `pi mcp login kosha` prints a URL: open it anywhere, approve, and paste
+the redirected URL back.
 
-## 3. Migrate
+The tools arrive as `mcp__kosha__remember`, `mcp__kosha__recall`,
+`mcp__kosha__profile` and `mcp__kosha__whoami`. `pi mcp logout kosha` removes
+the credentials; the next call asks you to sign in again.
 
-```bash
-npm run migrate
-```
+## 3. Admin (devserver only)
 
-`embeddingDim` is baked into the schema. Changing the embedding model to one
-with a different dimension needs a fresh table (or an `ALTER TABLE` rewrite)
-— decide the model before the first write.
-
-## 4. Install the extension
-
-Point pi at the package (or install from git). The extension entry is
-`./extensions/kosha.ts`.
-
-## 5. Seed from existing sessions
-
-```bash
-npm run backfill -- --sessions "$HOME/.pi/agent/sessions/**/*.jsonl" \
-  --entity arjun --dry-run
-```
-
-Drop `--dry-run` once the candidates look right. Run once per machine; all
-machines write to the same database.
+Schema and backfill still run where the database is reachable, with the service
+env: `npm run migrate`, `npm run backfill -- --sessions … --entity …`. These are
+not agent paths and are not available on client machines.

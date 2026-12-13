@@ -37,6 +37,6 @@ This is machine/deployment detail, not design — design lives in
 
 - Source: pi session logs at `~/.pi/agent/sessions/**/*.jsonl`.
 - Run: `npm run backfill -- --sessions '<glob>' --entity <name> [--dry-run]`.
-  Distils each session through the same write path as `kosha_remember`.
+  Distils each session through the same write path as the MCP `remember` tool.
 - State/logs are written under `~/.local/state/` (the in-flight run used
   `~/.local/state/pi-company-brain/` before the rename).

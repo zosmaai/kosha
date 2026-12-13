@@ -88,7 +88,32 @@ service after any other env change.
 leaves the client posting to its own origin, which happens to be right here —
 but it breaks if the tailnet name changes.
 
-## 5. Phase-1 manual checklist
+## 5. MCP server
+
+Agents reach kosha at `/api/mcp`, authenticated by Better Auth as an OAuth 2.1
+authorization server. `MCP_RESOURCE_URL` is optional and defaults to
+`${BETTER_AUTH_URL}/api/mcp`; set it only if the public URL differs.
+
+Adding the `jwt` and `mcp` plugins required a schema migration
+(`npx -y auth@1.7.30 migrate --config ./src/lib/auth.ts -y` in `web/`
+with the env loaded). Without it every auth request 500s with `SCHEMA_MISMATCH`,
+and a running service caches that failure — restart after migrating.
+
+Point agents at it with `pi mcp add kosha --url https://<host>/api/mcp`, then
+`pi mcp login kosha`.
+
+Verify after deploy:
+
+```bash
+curl -si -X POST https://<host>/api/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | head -5
+```
+
+Expected `401` with a `www-authenticate` header pointing at
+`/.well-known/oauth-protected-resource/api/mcp`. A `200` here is a security
+regression.
+
+## 6. Phase-1 manual checklist
 
 Walk through on the deployed instance:
 
