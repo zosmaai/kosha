@@ -54,12 +54,13 @@ export function MemoryForm({ q }: { q: string }) {
       });
       const body = (await response.json()) as { error?: string; action?: string; probability?: number };
       if (!response.ok) throw new Error(body.error ?? `save failed: ${response.status}`);
-      setContent("");
       if (body.action === "rejected") {
+        // Keep the text so it can be rephrased (review 7).
         toaster("Memory not stored", {
           description: `Validation scored it ${(body.probability ?? 0).toFixed(2)} — too transient for the kosha`,
         });
       } else {
+        setContent("");
         toaster("Memory saved", { description: `${saveCategory} stored for ${content.slice(0, 40)}` });
       }
     } catch (cause) {
