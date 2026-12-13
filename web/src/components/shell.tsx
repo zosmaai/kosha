@@ -77,7 +77,30 @@ export function Shell({ user, children }: { user: CurrentUser; children: React.R
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <main className="w-full flex-1 px-7 py-7 lg:px-9">{children}</main>
+        <div className="flex items-center gap-4 overflow-x-auto border-b border-sidebar-border bg-sidebar px-4 py-2.5 md:hidden">
+          <Link href="/graph" className="shrink-0">
+            <Brand dark />
+          </Link>
+          <nav className="flex items-center gap-1">
+            {nav.map((item) => {
+              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors",
+                    active ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-sidebar-foreground/60",
+                  )}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+        <main className="w-full flex-1 px-4 py-5 sm:px-7 sm:py-7 lg:px-9">{children}</main>
       </div>
     </div>
   );

@@ -1,59 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { GraphCanvas } from "@/components/graph-canvas";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
-type Memory = {
+export type MapRow = {
   id: string;
-  category: "fact" | "lesson" | "howto";
+  category: string;
   content: string;
-  status: string;
-  created_at: string;
-  machine?: string | null;
-  model?: string | null;
-  session_id?: string | null;
+  date: string;
+  model: string | null;
+  session: string | null;
 };
 
-type Mix = { key: string; label: string; color: string }[];
+export type MapTotals = Record<string, number>;
 
 const COLUMNS = ["fact", "lesson", "howto"] as const;
-const PER_COLUMN = 80;
 
-const shortDate = new Intl.DateTimeFormat("en", { day: "numeric", month: "short" });
-
-export function GraphCard({ mix }: { mix: Mix }) {
+export function GraphCard({
+  mix,
+  rows,
+  totals,
+}: {
+  mix: { key: string; label: string; color: string }[];
+  rows: MapRow[];
+  totals: MapTotals;
+}) {
   const [view, setView] = useState<"orbit" | "map">("orbit");
-  const [memories, setMemories] = useState<Memory[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (view !== "map" || memories) return;
-    let alive = true;
-    fetch("/api/graph")
-      .then((r) => r.json())
-      .then((data: { memories?: Memory[] }) => {
-        if (!alive) return;
-        setMemories(
-          (data.memories ?? [])
-            .filter((m) => m.status === "active")
-            .sort((a, b) => b.created_at.localeCompare(a.created_at)),
-        );
-      })
-      .catch(() => alive && setMemories([]));
-    return () => {
-      alive = false;
-    };
-  }, [view, memories]);
-
-  const byCategory = useMemo(() => {
-    const groups: Record<string, Memory[]> = { fact: [], lesson: [], howto: [] };
-    for (const memory of memories ?? []) groups[memory.category]?.push(memory);
-    return groups;
-  }, [memories]);
-
-  const selected = memories?.find((m) => m.id === picked) ?? null;
+  const selected = rows.find((row) => row.id === picked) ?? null;
 
   return (
     <Card className="gap-0 overflow-hidden py-0">
@@ -71,6 +48,7 @@ export function GraphCard({ mix }: { mix: Mix }) {
                 key={mode}
                 type="button"
                 onClick={() => setView(mode)}
+                aria-pressed={view === mode}
                 className={`rounded-full px-2.5 py-0.5 text-[10px] tracking-wide capitalize transition-colors ${
                   view === mode ? "bg-primary/15 text-primary" : "text-muted-foreground/70 hover:text-foreground"
                 }`}
@@ -101,47 +79,44 @@ export function GraphCard({ mix }: { mix: Mix }) {
         <CardContent className="px-0">
           <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0">
             {COLUMNS.map((category) => {
-              const rows = byCategory[category] ?? [];
+              const column = rows.filter((row) => row.category === category);
+              const label = mix.find((m) => m.key === category);
               return (
                 <div key={category} className="flex flex-col">
                   <div className="flex items-baseline justify-between px-4 py-2.5">
                     <span className="flex items-center gap-1.5 text-[10px] tracking-[0.16em] text-muted-foreground/80 uppercase">
-                      <span className={`size-1.5 rounded-full ${mix.find((m) => m.key === category)?.color ?? ""}`} />
-                      {mix.find((m) => m.key === category)?.label ?? category}
+                      <span className={`size-1.5 rounded-full ${label?.color ?? ""}`} />
+                      {label?.label ?? category}
                     </span>
                     <span className="font-mono text-[10px] tabular-nums text-muted-foreground/60">
-                      {memories ? rows.length.toLocaleString("en") : "…"}
+                      {(totals[category] ?? 0).toLocaleString("en")}
                     </span>
                   </div>
                   <div className="flex max-h-[42vh] flex-col gap-1.5 overflow-y-auto px-3 pb-3">
-                    {!memories ? (
-                      <p className="px-1 py-6 text-center text-[11px] text-muted-foreground/60">loading…</p>
-                    ) : rows.length === 0 ? (
+                    {column.length === 0 ? (
                       <p className="px-1 py-6 text-center text-[11px] text-muted-foreground/60">nothing here yet</p>
                     ) : (
-                      rows.slice(0, PER_COLUMN).map((memory) => (
+                      column.map((row) => (
                         <button
-                          key={memory.id}
+                          key={row.id}
                           type="button"
-                          onClick={() => setPicked(memory.id)}
+                          onClick={() => setPicked(row.id)}
+                          aria-pressed={picked === row.id}
                           className={`rounded-md border px-2.5 py-2 text-left transition-colors ${
-                            picked === memory.id
+                            picked === row.id
                               ? "border-primary/40 bg-primary/10"
                               : "border-border/70 bg-card hover:border-border hover:bg-muted/40"
                           }`}
                         >
-                          <p className="line-clamp-2 text-[11.5px] leading-snug text-foreground/90">{memory.content}</p>
-                          <p className="mt-1 font-mono text-[9.5px] whitespace-nowrap text-muted-foreground/50">
-                            {shortDate.format(new Date(memory.created_at))}
-                            {memory.machine ? ` · ${memory.machine}` : ""}
-                          </p>
+                          <p className="line-clamp-2 text-[11.5px] leading-snug text-foreground/90">{row.content}</p>
+                          <p className="mt-1 truncate font-mono text-[9.5px] text-muted-foreground/50">{row.date}</p>
                         </button>
                       ))
                     )}
                   </div>
-                  {memories && rows.length > PER_COLUMN ? (
+                  {column.length > 0 && (totals[category] ?? 0) > column.length ? (
                     <p className="border-t border-border px-4 py-1.5 text-[9.5px] text-muted-foreground/50">
-                      newest {PER_COLUMN} of {rows.length.toLocaleString("en")}
+                      newest {column.length.toLocaleString("en")} of {(totals[category] ?? 0).toLocaleString("en")}
                     </p>
                   ) : null}
                 </div>
@@ -149,20 +124,22 @@ export function GraphCard({ mix }: { mix: Mix }) {
             })}
           </div>
 
-          <div className="border-t border-border px-4 py-3">
+          <div className="border-t border-border px-4 py-3" aria-live="polite">
             {selected ? (
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline" className="h-5 rounded-full px-2 text-[9.5px]">
                     {selected.category}
                   </Badge>
-                  <span className="font-mono text-[10px] text-muted-foreground/60">
-                    {new Date(selected.created_at).toISOString().slice(0, 10)}
+                  <span className="truncate font-mono text-[10px] text-muted-foreground/60">
+                    {selected.date}
                     {selected.model ? ` · ${selected.model}` : ""}
-                    {selected.session_id ? ` · ${selected.session_id.slice(0, 8)}` : ""}
+                    {selected.session ? ` · ${selected.session}` : ""}
                   </span>
                 </div>
-                <p className="text-[12.5px] leading-relaxed text-foreground/90">{selected.content}</p>
+                <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-foreground/90">
+                  {selected.content}
+                </p>
               </div>
             ) : (
               <p className="text-[11px] text-muted-foreground/60">Pick a card to read the whole memory.</p>

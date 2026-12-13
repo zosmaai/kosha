@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { GraphCard } from "@/components/graph-card";
+import { GraphCard, type MapRow } from "@/components/graph-card";
 import { PageHeader } from "@/components/page-header";
 import { Shell } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
@@ -21,20 +21,31 @@ type Counts = {
 
 type Recent = { id: string; category: string; content: string; entity: string; created_at: string };
 
+type MapQueryRow = {
+  id: string;
+  category: string;
+  content: string;
+  model: string | null;
+  session_id: string | null;
+  created_at: Date;
+};
+
 const CATEGORY_TONE: Record<string, string> = {
   fact: "border-chart-1/35 text-chart-1",
   lesson: "border-chart-2/35 text-chart-2",
   howto: "border-chart-5/35 text-chart-5",
 };
 
-const shortDate = new Intl.DateTimeFormat("en", { day: "numeric", month: "short" });
+const shortDate = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC" });
+
+const MAP_PER_COLUMN = 80;
 
 export default async function OverviewPage() {
   const user = await getUser(await headers());
   if (!user) redirect("/?callbackURL=/graph");
 
   const pool = getPool();
-  const [{ rows: totals }, { rows: recent }] = await Promise.all([
+  const [{ rows: totals }, { rows: recent }, { rows: mapRows }] = await Promise.all([
     pool.query<Counts>(
       `SELECT (SELECT count(*) FROM memories WHERE status = 'active')::int AS memories,
               (SELECT count(*) FROM entities)::int AS entities,
@@ -51,7 +62,28 @@ export default async function OverviewPage() {
         ORDER BY m.created_at DESC
         LIMIT 7`,
     ),
+    pool.query<MapQueryRow>(
+      `SELECT id, category, content, provenance->>'model' AS model,
+              provenance->>'session_id' AS session_id, created_at
+         FROM (
+           SELECT id, category, content, provenance, created_at,
+                  row_number() OVER (PARTITION BY category ORDER BY created_at DESC) AS rn
+             FROM memories
+            WHERE status = 'active' AND category IN ('fact', 'lesson', 'howto')
+         ) ranked
+        WHERE rn <= ${MAP_PER_COLUMN}
+        ORDER BY created_at DESC`,
+    ),
   ]);
+
+  const map = mapRows.map((row) => ({
+    id: row.id,
+    category: row.category,
+    content: row.content,
+    date: shortDate.format(row.created_at),
+    model: row.model,
+    session: row.session_id ? row.session_id.slice(0, 8) : null,
+  }));
 
   const counts = totals[0] ?? { memories: 0, entities: 0, superseded: 0, fact: 0, lesson: 0, howto: 0, latest: null };
   const total = Math.max(counts.memories, 1);
@@ -107,7 +139,7 @@ export default async function OverviewPage() {
       </Card>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[2.2fr_1fr]">
-        <GraphCard mix={mix} />
+        <GraphCard mix={mix} rows={map} totals={{ fact: counts.fact, lesson: counts.lesson, howto: counts.howto }} />
 
         <Card className="gap-0 py-0">
           <CardHeader className="border-b border-border px-4 py-2.5">
@@ -176,7 +208,7 @@ export default async function OverviewPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-[11.5px] text-muted-foreground">{row.entity}</TableCell>
-                    <TableCell className="max-w-[540px] truncate text-[12.5px]">{row.content}</TableCell>
+                    <TableCell className="text-[12.5px]">{row.content}</TableCell>
                     <TableCell className="pr-4 text-right font-mono text-[10.5px] whitespace-nowrap text-muted-foreground/60">
                       {shortDate.format(new Date(row.created_at))}
                     </TableCell>

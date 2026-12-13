@@ -9,6 +9,7 @@ export function GraphCanvas() {
   const [filters] = useState<GraphFilters>({ entity: "", categories: ["fact", "lesson", "howto"], activeOnly: true });
 
   useEffect(() => {
+    let cancelled = false;
     let dispose = () => {};
     (async () => {
       try {
@@ -21,8 +22,10 @@ export function GraphCanvas() {
             .sort((a: { created_at?: string }, b: { created_at?: string }) => String(b.created_at).localeCompare(String(a.created_at)))
             .slice(0, 900);
         }
-        const el = host.current!;
         const { default: ForceGraph3D } = await import("3d-force-graph");
+        // Unmounting mid-fetch or mid-chunk would otherwise leave a live canvas and rAF loop.
+        if (cancelled || !host.current) return;
+        const el = host.current;
         const graph = new ForceGraph3D(el)
           .backgroundColor("rgba(0,0,0,0)")
           .width(el.clientWidth)
@@ -46,13 +49,17 @@ export function GraphCanvas() {
           fit.disconnect();
           graph._destructor();
         };
+        if (cancelled) dispose();
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
       }
     })();
-    return () => dispose();
+    return () => {
+      cancelled = true;
+      dispose();
+    };
   }, [filters]);
 
-  if (error) return <p className="p-4 text-sm text-red-400">{error}</p>;
+  if (error) return <p className="p-4 text-sm text-destructive">{error}</p>;
   return <div ref={host} className="h-full w-full" />;
 }

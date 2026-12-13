@@ -16,7 +16,7 @@ export default async function UsersPage() {
     <Shell user={user}>
       <PageHeader
         title="People"
-        description="Every person who may sign in. Agents are provisioned by the extension, not here."
+        description="Every person who may sign in. The pi extension does not use this list yet — it still talks to the database directly."
       />
       <UsersAdmin initial={rows} me={user.id} />
     </Shell>

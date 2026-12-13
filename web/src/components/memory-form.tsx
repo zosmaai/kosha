@@ -21,6 +21,8 @@ export function MemoryForm({ q }: { q: string }) {
   const [toaster] = useState(() => createToaster());
   const [query, setQuery] = useState(q);
   const [category, setCategory] = useState<string>("fact");
+  // Recall filters by one category; a new memory can be filed under another.
+  const [saveCategory, setSaveCategory] = useState<string>("fact");
   const [content, setContent] = useState("");
   const [results, setResults] = useState<MemoryHit[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -48,12 +50,12 @@ export function MemoryForm({ q }: { q: string }) {
       const response = await fetch("/api/remember", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ category, content, provenance: { machine: "web" } }),
+        body: JSON.stringify({ category: saveCategory, content, provenance: { machine: "web" } }),
       });
       const body = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(body.error ?? `save failed: ${response.status}`);
       setContent("");
-      toaster("Memory saved", { description: `${category} stored for ${content.slice(0, 40)}` });
+      toaster("Memory saved", { description: `${saveCategory} stored for ${content.slice(0, 40)}` });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -117,6 +119,21 @@ export function MemoryForm({ q }: { q: string }) {
                 placeholder="State it once, plainly, without the story around it."
                 className="w-full rounded-md border-input bg-background p-3 text-sm"
               />
+            </Field>
+            <Field>
+              <FieldLabel className="text-xs text-muted-foreground">File as</FieldLabel>
+              <Select value={saveCategory} onValueChange={(value) => setSaveCategory(String(value ?? "fact"))}>
+                <SelectTrigger className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CATEGORIES.map((item) => (
+                    <SelectItem key={item} value={item}>
+                      {item}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
             <Button className={`${buttonClass} w-full`} disabled={busy || !content.trim()} onClick={save}>
               {busy ? "Saving…" : "Save to memory"}
