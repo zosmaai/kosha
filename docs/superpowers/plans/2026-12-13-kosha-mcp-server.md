@@ -1218,6 +1218,10 @@ No commit — this task changes devserver, not the repo. If `npm install` rewrot
 
 ## Task 12: Deploy and verify end to end
 
+> **Verified 2026-12-14.** Build clean with the service env; 18 routes, including `/.well-known/oauth-protected-resource/[...resource]`, `/api/mcp`, `/mcp-consent` and `/sign-in`. Restart → `active`, `/` → `200` (no `SCHEMA_MISMATCH`). Anonymous `POST /api/mcp` → `401` with `www-authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/api/mcp"`; discovery for `/api/mcp` returns the resource and authorization server, `/api/recall` → `404`. `pi mcp add` → `needs sign-in`; `pi mcp login` → Google → consent → **connected, 4 tools**. The access token carries `entity: arjun`, `sub`, `email` and the MCP audience, so the assumption that `user.entity` survives into the token is proven. `whoami` → `entity: arjun`; `remember` for entity `pm-agent` → `Stored memory 7791cbc0…`; `recall` → that memory first. SQL attribution: `entity = pm-agent`, `by = arjun`. The dashboard `/memories` form saved through the browser as `arjun` — Task 10's fix confirmed live. Model endpoint at port 9 → recall still answers from FTS (see Step 9). `pi mcp logout` → `needs sign-in` while the old bearer token keeps returning `200` until it expires: the one-hour window this design accepts, measured. Signed back in afterwards.
+>
+> Authorization-server metadata is served by Better Auth at `/api/auth/.well-known/oauth-authorization-server` (and `…/openid-configuration`), not at the site root. pi's client resolves that; a stricter RFC 8414 client that only tries `/.well-known/oauth-authorization-server/api/auth` would 404, so a rewrite there is the place to look if another client cannot connect.
+
 **Files:**
 - Modify: `~/code/kosha` build on devserver
 - No repo changes
