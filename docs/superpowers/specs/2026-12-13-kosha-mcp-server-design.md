@@ -101,7 +101,11 @@ mcp({
   consentPage: "/mcp-consent",
   allowDynamicClientRegistration: true,
   allowUnauthenticatedClientRegistration: true,
-  customAccessTokenClaims: async ({ user }) => ({ entity: entityClaim(user), email: user.email }),
+  customAccessTokenClaims: ({ user }) => {
+    // Fail closed for client-credentials tokens, which carry no user.
+    if (!user) throw new Error("MCP access requires an authenticated user");
+    return { entity: entityClaim(user), email: user.email };
+  },
 }),
 ```
 
@@ -123,9 +127,12 @@ and removing it is unrelated churn. Nothing new depends on it.
 
 ### Schema
 
-`npx @better-auth/cli@1.4.21 generate --config src/lib/auth.ts` in `web/` with the
-service env loaded, reviewed as SQL, then applied. The CLI is versioned
-separately from `better-auth`. Eight tables: `jwks`, `oauthClient`, `oauthResource`,
+`npx -y auth@1.7.30 generate --config ./src/lib/auth.ts --output /tmp/kosha-oauth.sql`
+in `web/` with the service env loaded, reviewed as SQL, then applied with
+`npx -y auth@1.7.30 migrate --config ./src/lib/auth.ts -y`. `auth@<better-auth
+version>` is the CLI that already created the phase-1 tables; `@better-auth/cli@1.4.x`
+is a different, older line and its migrations have not been run against 1.7.30
+plugin schemas. Eight tables: `jwks`, `oauthClient`, `oauthResource`,
 `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`,
 `oauthClientAssertion`.
 
@@ -306,7 +313,9 @@ Unit (vitest, no database):
 Manual on devserver:
 
 - Unauthenticated `POST /api/mcp` returns `401` with `WWW-Authenticate`, no data.
-- Token from a deleted user is rejected.
+- A deleted user's session stops refreshing; a token already issued keeps
+  working until it expires (stateless JWT, `accessTokenExpiresIn` 3600s). One
+  hour is the revocation latency this design has, and it is deliberate.
 - `/mcp logout kosha` removes credentials, next call asks to sign in again.
 - Recall still answers within its timeout when llama-swap on cachyos is down.
 

@@ -10,7 +10,7 @@
 
 **Roadmap:** None. Spec: `docs/superpowers/specs/2026-12-13-kosha-mcp-server-design.md`.
 
-**Phase:** Single-plan implementation (the spec's rollout steps 1–5).
+**Phase:** Single-plan implementation (the spec's rollout steps 1–4).
 
 ---
 
@@ -25,8 +25,8 @@ Facts that will otherwise cost an hour:
 - **The service is a systemd *user* service.** Restart with `systemctl --user restart kosha-web`, never `sudo systemctl`.
 - **Env is the only source in production.** `npm run start` ignores `.env.local`. Build with the env file exported; a `NEXT_PUBLIC_*` change needs a rebuild, not a restart.
 - **`SCHEMA_MISMATCH`.** Add a plugin without running the CLI migrate and every auth request 500s. A running service caches the failed check, so restart after migrating.
-- **zod is already 4.** `better-auth@1.7.30` depends on `zod ^4.6.6`; the MCP SDK wants `^4.2`. One zod, no duplicate-types problem. (`@better-auth/cli` is versioned separately: `1.4.21`.)
-- **Branch.** Work on `phase-2/extension-api-mode`. Nothing merges to `main` until the manual checklist in Task 12 passes.
+- **zod is already 4.** `better-auth@1.7.30` depends on `zod ^4.6.6`; the MCP SDK wants `^4.2`. One zod, no duplicate-types problem. (`@better-auth/cli@1.4.x` is a separate, older CLI line — Task 11 uses `npx -y auth@1.7.30`.)
+- **Branch.** Work on `phase-2/extension-api-mode`. It exists only on this laptop: run `git push -u origin phase-2/extension-api-mode` before Task 11, or devserver's `git checkout` fails. Nothing merges to `main` until the manual checklist in Task 12 passes.
 
 Every task ends green: `npm run typecheck && npm test` at the repo root, plus `npx tsc --noEmit` inside `web/`.
 
@@ -105,7 +105,7 @@ git commit -m "web: add MCP server and OAuth provider packages"
 
 ```ts
 import { describe, expect, it } from "vitest";
-import { ClaimsError, callerFromClaims, entityClaim } from "./mcp-claims";
+import { ClaimsError, callerFromClaims, entityClaim, rememberTarget } from "./mcp-claims";
 
 describe("entityClaim", () => {
   it("returns the entity", () => {
@@ -136,6 +136,22 @@ describe("callerFromClaims", () => {
 
   it("throws when the entity is missing", () => {
     expect(() => callerFromClaims({ sub: "u1" })).toThrow(ClaimsError);
+  });
+});
+
+describe("rememberTarget", () => {
+  it("defaults the subject to the caller", () => {
+    expect(rememberTarget({ userId: "u1", entity: "arjun" }, undefined)).toEqual({
+      entity: "arjun",
+      provenanceBy: "arjun",
+    });
+  });
+
+  it("keeps a subject distinct from the writer", () => {
+    expect(rememberTarget({ userId: "u1", entity: "arjun" }, "pm-agent")).toEqual({
+      entity: "pm-agent",
+      provenanceBy: "arjun",
+    });
   });
 });
 ```
@@ -173,6 +189,16 @@ export function callerFromClaims(extra: unknown): Caller {
   if (typeof claims.sub !== "string" || claims.sub === "") throw new ClaimsError("token has no subject");
   return { userId: claims.sub, entity: entityClaim(claims as { entity?: unknown }) };
 }
+
+export interface RememberTarget {
+  entity: string;
+  provenanceBy: string;
+}
+
+/** `entity` is whose memory it is; `by` is always the caller. The whole attribution rule. */
+export function rememberTarget(caller: Caller, entity: string | undefined): RememberTarget {
+  return { entity: entity ?? caller.entity, provenanceBy: caller.entity };
+}
 ```
 
 - [ ] **Step 4: Run it to verify it passes**
@@ -181,7 +207,7 @@ export function callerFromClaims(extra: unknown): Caller {
 cd web && npx vitest run src/lib/mcp-claims.test.ts
 ```
 
-Expected: PASS, 7 tests.
+Expected: PASS, 9 tests.
 
 - [ ] **Step 5: Commit**
 
@@ -206,6 +232,7 @@ The formatting is lifted from `extensions/kosha.ts` so the model sees the same s
 import { describe, expect, it } from "vitest";
 import type { MemoryHit } from "@kosha/types";
 import { failure, formatProfile, formatRecall, formatRemember, safeRecall } from "./mcp-format";
+import { BadInput } from "./validate";
 
 const hit = (over: Partial<MemoryHit> = {}): MemoryHit => ({
   id: "m1",
@@ -279,7 +306,7 @@ describe("formatProfile", () => {
 
 describe("failure", () => {
   it("echoes our own input errors", () => {
-    expect(failure("remember", new Error("content is empty"))).toBe("kosha remember: content is empty");
+    expect(failure("remember", new BadInput("content is empty"))).toBe("kosha remember: content is empty");
   });
 
   it("hides internal errors", () => {
@@ -379,7 +406,7 @@ export async function safeRecall(run: () => Promise<MemoryHit[]>): Promise<strin
 cd web && npx vitest run src/lib/mcp-format.test.ts
 ```
 
-Expected: PASS, 10 tests. The `failure` internal-error case prints the error to stderr — that output is expected.
+Expected: PASS, 12 tests. The `failure` internal-error case prints the error to stderr — that output is expected.
 
 - [ ] **Step 5: Commit**
 
@@ -409,11 +436,15 @@ const domains = (process.env.KOSHA_ALLOWED_DOMAINS ?? "")
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean);
 
+// `mcp()` refuses a relative resource at import time, and web/src/lib/session.test.ts
+// reaches this module through ./session with no env loaded.
+const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+
 /** The MCP endpoint's audience. Tokens minted for anything else are rejected. */
-const mcpResource = process.env.MCP_RESOURCE_URL ?? `${process.env.BETTER_AUTH_URL ?? ""}/api/mcp`;
+const mcpResource = process.env.MCP_RESOURCE_URL ?? `${baseURL}/api/mcp`;
 
 export const auth = betterAuth({
-  baseURL: process.env.BETTER_AUTH_URL,
+  baseURL,
   secret: process.env.BETTER_AUTH_SECRET,
   database: getPool(),
   socialProviders: {
@@ -443,7 +474,11 @@ export const auth = betterAuth({
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
       // The whole identity story: the token carries the entity, so no tool needs a lookup.
-      customAccessTokenClaims: ({ user }) => ({ entity: entityClaim(user), email: user.email }),
+      customAccessTokenClaims: ({ user }) => {
+        // Null for client-credentials tokens: fail closed rather than mint a subject-less token.
+        if (!user) throw new Error("MCP access requires an authenticated user");
+        return { entity: entityClaim(user), email: user.email };
+      },
     }),
   ],
   onAPIError: { errorURL: "/" },
@@ -460,7 +495,7 @@ export { mcpResource };
 cd web && npx tsc --noEmit
 ```
 
-Expected: clean. If `entityClaim(user)` complains, the argument type is narrower than `{ entity?: unknown }` — that would mean `additionalFields` stopped typing `user.entity`, in which case cast at the call site (`entityClaim(user as { entity?: unknown })`) and note it in the commit message.
+Expected: clean. `user` is `(User & Record<string, unknown>) | null | undefined`, which is why the callback opens with `if (!user) throw` — without it, `entityClaim(user)` and `user.email` both fail under `strict`, and a token gets minted with no subject.
 
 - [ ] **Step 3: Build to prove the plugins resolve**
 
@@ -494,7 +529,7 @@ import { remember } from "@kosha/remember";
 import { CATEGORIES, type Category } from "@kosha/types";
 import { z } from "zod";
 import { koshaDeps } from "./kosha";
-import { callerFromClaims } from "./mcp-claims";
+import { callerFromClaims, rememberTarget } from "./mcp-claims";
 import { failure, formatProfile, formatRemember, safeRecall } from "./mcp-format";
 import { parseRemember } from "./validate";
 
@@ -554,8 +589,13 @@ function registerTools(server: McpServer): void {
     async (args, ctx) => {
       try {
         callerOf(ctx);
-        const { db, embed } = koshaDeps();
-        return text(await safeRecall(() => recall({ db, embed }, args)));
+        // Config and DB failures are recall failures too: degrade, never fail the task.
+        return text(
+          await safeRecall(() => {
+            const { db, embed } = koshaDeps();
+            return recall({ db, embed }, args);
+          }),
+        );
       } catch (error) {
         return failed(failure("recall", error));
       }
@@ -606,16 +646,13 @@ function registerTools(server: McpServer): void {
           content: args.content,
           entity: args.entity,
           kind: args.kind,
-          provenance: args.provenance,
+          // parseRemember defaults `machine` to "web"; these calls come from an agent.
+          provenance: { ...args.provenance, machine: args.provenance?.machine ?? "mcp" },
         });
+        const target = rememberTarget(caller, input.entity);
         const result = await remember(
-          { ...koshaDeps(), provenance: { ...input.provenance, by: caller.entity } },
-          {
-            category: input.category,
-            content: input.content,
-            entity: input.entity ?? caller.entity,
-            kind: input.kind,
-          },
+          { ...koshaDeps(), provenance: { ...input.provenance, by: target.provenanceBy } },
+          { category: input.category, content: input.content, entity: target.entity, kind: input.kind },
         );
         return text(formatRemember(result));
       } catch (error) {
@@ -654,7 +691,7 @@ export function buildServer(): McpServer {
 }
 ```
 
-Three things this deliberately does **not** do: no `entity` argument sets the caller (only `provenance.by`, which is always overwritten); `parseRemember` is reused rather than revalidated, so the MCP and HTTP paths cannot drift; `recall` degrades through `safeRecall`, while a missing token claim is a real error.
+Three things this deliberately does **not** do: no `entity` argument sets the caller — `rememberTarget` keeps `by` equal to the caller and is unit-tested in Task 2; `parseRemember` is reused rather than revalidated, so the MCP and HTTP paths cannot drift; `recall` degrades through `safeRecall` for config, database and model failures alike, while a missing token claim is a real error.
 
 - [ ] **Step 2: Typecheck**
 
@@ -1028,7 +1065,7 @@ git commit -m "web: default remember entity to the signed-in user"
 
 ## Task 11: Generate and apply the OAuth schema on devserver
 
-This is the only task that can damage existing data, so it starts with a backup and ends with row counts that match.
+This is the only task that can damage existing data, so it starts with a backup and a schema snapshot, and ends with a diff that is additive and row counts that match.
 
 **Files:**
 - Modify: database `brain` on devserver (`public` schema)
@@ -1038,22 +1075,34 @@ This is the only task that can damage existing data, so it starts with a backup 
 
 ```bash
 mkdir -p ~/backups
-ssh zosma@devserver 'docker exec company-brain-db pg_dump -U brain brain | gzip -9' \
+ssh zosma@devserver 'bash -c "set -o pipefail; docker exec company-brain-db pg_dump -U brain brain | gzip -9"' \
   > ~/backups/kosha-pre-mcp-$(date +%F).sql.gz
 ls -lh ~/backups/kosha-pre-mcp-*.sql.gz | tail -1
-gzip -t ~/backups/kosha-pre-mcp-$(date +%F).sql.gz && echo backup-ok
+gzip -t ~/backups/kosha-pre-mcp-$(date +%F).sql.gz && echo gzip-ok
+zcat ~/backups/kosha-pre-mcp-$(date +%F).sql.gz | tail -3 | grep -q 'dump complete' && echo dump-ok
+zcat ~/backups/kosha-pre-mcp-$(date +%F).sql.gz | grep -c '^COPY public.memories'
 ```
 
-Expected: `backup-ok`, file larger than 100 KB.
+Expected: `gzip-ok`, `dump-ok`, and a `COPY` count of at least 1. `pipefail` is what makes a failed `pg_dump` fail this command instead of shipping a valid gzip of an error message; `dump complete` is `pg_dump`'s own last line, so `dump-ok` means the stream is whole.
 
-- [ ] **Step 2: Record the row counts to compare against later**
+Restore, if it is ever needed:
 
 ```bash
+zcat ~/backups/kosha-pre-mcp-<date>.sql.gz \
+  | ssh zosma@devserver 'docker exec -i company-brain-db psql -U brain -d brain'
+```
+
+psql keeps going after an error and exits 0, so read its output rather than trusting the exit code.
+
+- [ ] **Step 2: Record the schema and the row counts to compare against later**
+
+```bash
+ssh zosma@devserver 'docker exec company-brain-db pg_dump -U brain -s brain' > ~/backups/kosha-schema-before.sql
 ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -At -c \
   "select (select count(*) from memories), (select count(*) from entities), (select count(*) from \"user\")"'
 ```
 
-Expected: three numbers, e.g. `1234|8|5`. Write them down; Step 7 must match.
+Expected: a schema-only dump of a few hundred lines, then three numbers, e.g. `1234|8|5`. Write them down; Steps 7 and 8 compare against them.
 
 - [ ] **Step 3: Sync the branch and install**
 
@@ -1068,35 +1117,30 @@ Expected: install completes. `npm ci` is not used — the committed lockfile is 
 
 ```bash
 ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha/web && \
-  npx @better-auth/cli@1.4.21 generate -y --config src/lib/auth.ts && ls -l auth-schema.ts'
+  npx -y auth@1.7.30 generate --config ./src/lib/auth.ts --output /tmp/kosha-oauth.sql'
+ssh zosma@devserver 'cat /tmp/kosha-oauth.sql'
 ```
 
-Expected: `auth-schema.ts` written. Read it:
+Expected: the SQL itself. `generate` prints nothing of its own — the file is the output, and it lives in `/tmp`, so nothing lands in the checkout to delete afterwards.
 
-```bash
-ssh zosma@devserver 'sed -n "1,120p" ~/code/kosha/web/auth-schema.ts'
-```
+`auth@1.7.30` is the CLI that already created the phase-1 tables (Task 6 of `docs/superpowers/plans/2026-12-13-kosha-web-phase-1-web-auth-api.md`). Do not substitute `@better-auth/cli@1.4.x`: that is a separate, older line, and its `getMigrations` has not been run against 1.7.30 plugin schemas.
 
 Confirm, in this order:
 
-1. It contains `jwks`, `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion`, each with camelCase column names in double quotes;
-2. it still lists `user`, `session`, `account`, `verification`, `deviceCode` — the plugin is additive, not a replacement;
-3. `user` still has `entity` (required).
+1. all eight new tables are there — `jwks`, `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion` — with camelCase column names in double quotes;
+2. the existing tables still appear: `user`, `session`, `account`, `verification`, `deviceCode`;
+3. `user` still has `entity`, required.
 
-If any table is missing from that list, the plugin is not registered — re-check Task 4 and stop before applying anything. Delete `auth-schema.ts` afterwards so it is not committed:
-
-```bash
-ssh zosma@devserver 'rm ~/code/kosha/web/auth-schema.ts'
-```
+If a table is missing, the plugin is not registered — re-check Task 4 and stop before applying anything. If the statements for tables that already exist are plain `CREATE TABLE` with no `IF NOT EXISTS`, note that before Step 5: applying the whole file will stop on the first existing table.
 
 - [ ] **Step 5: Apply**
 
 ```bash
 ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha/web && \
-  npx @better-auth/cli@1.4.21 migrate -y --config src/lib/auth.ts'
+  npx -y auth@1.7.30 migrate --config ./src/lib/auth.ts -y'
 ```
 
-Expected: output naming the created tables. A `relation already exists` error means it tried to recreate an existing table — stop, restore from Step 1 only if rows were changed, and re-read Step 4.
+Expected: output naming the created tables. `relation "user" already exists` means the CLI does not diff against the live database: copy `/tmp/kosha-oauth.sql` to devserver, delete the statements for tables that already exist, apply the rest with `psql "$KOSHA_DSN" -f`, and let Step 6 decide whether the set was right.
 
 - [ ] **Step 6: Verify the tables exist**
 
@@ -1105,7 +1149,7 @@ ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN
   "select table_name from information_schema.tables where table_schema = '"'"'public'"'"' order by 1"'
 ```
 
-Expected: the 8 new names plus `account`, `deviceCode`, `entities`, `entity_supersessions`, `memories`, `session`, `user`, `verification`, `jwks`.
+Expected: the eight new names — `jwks`, `oauthAccessToken`, `oauthClient`, `oauthClientAssertion`, `oauthClientResource`, `oauthConsent`, `oauthRefreshToken`, `oauthResource` — plus the eight that were already there: `account`, `deviceCode`, `entities`, `entity_supersessions`, `memories`, `session`, `user`, `verification`.
 
 - [ ] **Step 7: Prove existing data is untouched**
 
@@ -1115,6 +1159,15 @@ ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN
 ```
 
 Expected: the exact numbers from Step 2.
+
+- [ ] **Step 8: Prove the schema diff is additive**
+
+```bash
+ssh zosma@devserver 'docker exec company-brain-db pg_dump -U brain -s brain' > ~/backups/kosha-schema-after.sql
+diff ~/backups/kosha-schema-before.sql ~/backups/kosha-schema-after.sql | grep '^[<>]' | grep -v 'restrict' | head -40
+```
+
+Expected: only `>` lines, all of them additions. A `<` line means the migration dropped or rewrote something that was already there — restore from Step 1 before going further. The `restrict` filter exists because Postgres 18's `pg_dump` writes `\restrict`/`\unrestrict` with a random token on every run.
 
 No commit — this task changes devserver, not the repo. If `npm install` rewrote the lockfile there, leave it; lockfile refresh is a separate decision.
 
@@ -1194,14 +1247,13 @@ ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN
 
 Expected: `entity = pm-agent`, `by = <your entity>` — the subject is the agent, the writer is the person. Then in the dashboard open `/memories`, write a memory through the form, and confirm it saves (Task 10) instead of returning 500.
 
-- [ ] **Step 8: Prove a revoked user cannot read**
+- [ ] **Step 8: Prove logout removes the credentials, and record the revocation window**
 
-```bash
-ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -c \
-  "delete from session where \"userId\" = (select id from \"user\" where entity = '"'"'<a test user>'"'"')"'
-```
+In pi, run `mcp__kosha__whoami`, then `pi mcp logout kosha`, then `mcp__kosha__whoami` again.
 
-Then in pi, `pi mcp logout kosha` and `pi mcp login kosha` as that user — the tool call after a session delete returns 401 and pi asks to sign in again. Skip this step if there is no second user; Task 12 Step 3 already proved the unauthenticated path.
+Expected: the first call answers, the second fails with `401` and pi offers to sign in. The credential is gone from the client, which is the only revocation this design has.
+
+Instant revocation is not part of it. Access tokens are stateless JWTs verified against the published JWKS, and `accessTokenExpiresIn` defaults to 3600 seconds, so deleting a session stops the *refresh* while a token already in a client's hands keeps reading and writing for up to an hour. The spec records that window instead of claiming a deleted user is rejected instantly. If an hour is too long, lower `accessTokenExpiresIn` in `auth.ts`: pi refreshes silently, so a shorter access token costs one round trip.
 
 Nothing is committed in this task.
 
@@ -1213,7 +1265,7 @@ Only after Task 12 passes. The server is live, so no machine is left without kos
 
 **Files:**
 - Delete: `extensions/kosha.ts`, `tests/extension.test.ts`
-- Modify: `package.json` (root), `docs/setup.md`, `web/README.deploy.md`
+- Modify: `package.json` (root), `docs/setup.md`, `web/README.deploy.md`, `AGENTS.md`, `README.md`
 
 - [ ] **Step 1: Prove nothing else needs the extension's dependencies**
 
@@ -1253,13 +1305,13 @@ Delete these from `devDependencies` and `peerDependencies` (only if Step 1 was e
   },
 ```
 
-The whole `peerDependencies` block goes; the trailing comma after the `devDependencies` closing brace stays valid because `peerDependencies` was last — check `node -e 'require("./package.json")'` after editing.
+The whole `peerDependencies` block goes — and with it the comma that followed the `devDependencies` closing brace, or the file stops being valid JSON. Check with `node -e 'require("./package.json")'` after editing.
 
 - [ ] **Step 4: Rewrite the client setup in `docs/setup.md`**
 
-Replace sections 2, 4 and 5 with:
+Replace everything from `## 2. Settings on every machine` to the end of the file with this — the old sections 3 (Migrate) and 5 (Seed) fold into Admin, so no second `## 3.` is left behind:
 
-```markdown
+````markdown
 ## 2. Connect pi to the server
 
 Authentication is OAuth: pi discovers the server, registers itself, and stores
@@ -1283,13 +1335,13 @@ the credentials; the next call asks you to sign in again.
 Schema and backfill still run where the database is reachable, with the service
 env: `npm run migrate`, `npm run backfill -- --sessions … --entity …`. These are
 not agent paths and are not available on client machines.
-```
+````
 
 - [ ] **Step 5: Add the MCP section to `web/README.deploy.md`**
 
-Insert before `## 5. Phase-1 manual checklist`:
+Insert before `## 5. Phase-1 manual checklist`, then renumber that heading to `## 6.` — otherwise one file carries two `## 5.` sections:
 
-```markdown
+````markdown
 ## 5. MCP server
 
 Agents reach kosha at `/api/mcp`, authenticated by Better Auth as an OAuth 2.1
@@ -1297,7 +1349,7 @@ authorization server. `MCP_RESOURCE_URL` is optional and defaults to
 `${BETTER_AUTH_URL}/api/mcp`; set it only if the public URL differs.
 
 Adding the `jwt` and `mcp` plugins required a schema migration
-(`npx @better-auth/cli@1.4.21 migrate -y --config src/lib/auth.ts` in `web/`
+(`npx -y auth@1.7.30 migrate --config ./src/lib/auth.ts -y` in `web/`
 with the env loaded). Without it every auth request 500s with `SCHEMA_MISMATCH`,
 and a running service caches that failure — restart after migrating.
 
@@ -1311,18 +1363,35 @@ curl -si -X POST https://<host>/api/mcp -H 'content-type: application/json' \
 Expected `401` with a `www-authenticate` header pointing at
 `/.well-known/oauth-protected-resource/api/mcp`. A `200` here is a security
 regression.
-```
+````
 
-- [ ] **Step 6: Everything green without the extension**
+- [ ] **Step 6: Fix the files that still point at the extension**
+
+`AGENTS.md` lists it under Layout; `README.md` names it in the architecture list and again in the Web paragraph. Replace:
+
+- `AGENTS.md`: replace
+  ``- extensions/kosha.ts — the pi extension (tool registration).``
+  with
+  ``- web/src/lib/mcp-tools.ts — the four MCP tools served at /api/mcp.``
+- `README.md` architecture item 2: replace
+  ``2. **pi extension** (`extensions/kosha.ts`) — registers the three tools.``
+  with
+  ``2. **MCP server** (`web/src/lib/mcp-tools.ts`) — the four tools, behind OAuth.``
+- `README.md` Web paragraph: replace
+  ``It shares the same Postgres as the pi extension; the extension still talks to Postgres directly until phase 2, when it moves to the web API.``
+  with
+  ``It shares the same Postgres as the server library; agents reach kosha through the MCP server at `/api/mcp`, authenticated with OAuth, never with the DSN.``
+
+- [ ] **Step 7: Everything green without the extension**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha-phase2
 npm run typecheck && npm test
 ```
 
-Expected: typecheck clean; 13 root test files plus web tests pass; no `extension.test.ts` in the output.
+Expected: typecheck clean; 12 root test files plus web tests pass; no `extension.test.ts` in the output.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
 git add -A
@@ -1331,7 +1400,7 @@ git commit -m "kosha: agents use MCP; delete the direct-database extension"
 
 ---
 
-## Task 14: Roll out to the team, then lock the database
+## Task 14: Roll out to the team
 
 **Files:** none. This is the operational close-out.
 
@@ -1362,32 +1431,16 @@ ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN
   "select count(*) from memories where created_at > now() - interval '"'"'1 day'"'"' and provenance->>'"'"'by'"'"' is null"'
 ```
 
-Expected: `0`. Any row without `by` came from the extension. Talk to that machine before locking anything.
+Expected: `0`. Any row without `by` came from the extension. Talk to that machine before closing the database.
 
-- [ ] **Step 4: Phase 3 — close the database to the tailnet**
-
-```bash
-ssh zosma@devserver 'docker stop company-brain-db'
-ssh zosma@devserver 'docker update --restart=no company-brain-db'   # if it auto-restarts
-ssh zosma@devserver 'docker run -d --name company-brain-db \
-  -e POSTGRES_PASSWORD=… -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
-  -p 127.0.0.1:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
-```
-
-Recreating the container is destructive if the data volume is not named — **check `docker inspect company-brain-db` for a named volume first**. If the data lives in the container's writable layer, do not recreate it; instead either `iptables` the published port off the tailnet interface or accept the port until the volume is migrated. Then verify from this laptop:
-
-```bash
-psql "postgres://brain:brain@100.98.23.124:5435/brain" -c '\dt'   # must fail
-curl -s -o /dev/null -w '%{http_code}\n' https://devserver.tail3ff43a.ts.net:8791/  # 200
-```
-
-Expected: the psql call is refused or times out; the dashboard is still `200`.
+Lockdown itself (closing port 5435 on the tailnet) is the spec's rollout step 5 and stays out of this plan: `docker inspect company-brain-db` has to show a named data volume before the container can be recreated with `-p 127.0.0.1:5435:5432`, and that check belongs in its own change rather than at the tail end of a migration plan.
 
 ---
 
 ## Self-review notes
 
-- **Spec coverage.** Every spec section maps to a task: packages → 1, identity/claims → 2, formatting + recall-never-fails → 3, auth plugins → 4, tools → 5, endpoint → 6, discovery → 7, `loginPage` → 8, `consentPage` → 9, the remember bug → 10, schema → 11, rollout/verification → 12, extension deletion + docs → 13, phase-3 lockdown → 14.
-- **Not covered, deliberately:** CIMD (spec says skip), a CLI (spec says out of scope), removing `deviceAuthorization()`/`bearer()` (cleanup phase), npm publishing (optional).
+- **Spec coverage.** Every spec section maps to a task: packages → 1, identity/claims → 2, formatting + recall-never-fails → 3, auth plugins → 4, tools → 5, endpoint → 6, discovery → 7, `loginPage` → 8, `consentPage` → 9, the remember bug → 10, schema → 11, rollout/verification → 12, extension deletion + docs → 13, rollout to team machines → 14.
+- **Not covered, deliberately:** CIMD (spec says skip), a CLI (spec says out of scope), removing `deviceAuthorization()`/`bearer()` (cleanup phase), npm publishing (optional), and the spec's rollout step 5 — the phase-3 port lockdown — which needs the data volume verified before a container is recreated.
+- **Spec's unit-test list, mapped.** Claims mapping and "`entity` never defaults from the caller's argument" → Task 2 (`rememberTarget` holds both rules and is pure); tool input validation → `parseRemember`/`validate.test.ts`, reused by Task 5 rather than re-implemented; `recall` degrading to text → Task 3; `.well-known` 404 outside `api/mcp` → Task 7. `mcp-tools.ts` itself is deliberately untested: it imports `./kosha`, which imports `server-only`, so a unit test there would re-assert the SDK.
 - **Signature risk:** `hostHeaderValidationResponse`, `originValidationResponse`, `localhostAllowedHostnames`, `createMcpHandler` and `requireMcpAuth` are used exactly as moneta uses them at 1.7.30 / 2.5.0. If the SDK renamed one, `npx tsc --noEmit` catches it in Task 6 — do not guess a replacement, read the installed `d.ts`.
 - **Recorded fact correction:** `better-auth@1.7.30` depends on `zod ^4.6.6`, so the plan's single-zod assumption holds and the spec's “Better Auth carries zod 3” line was wrong.
