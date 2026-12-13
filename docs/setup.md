@@ -25,10 +25,18 @@ In `~/.pi/agent/settings.json`:
     "embeddingModel": "embeddinggemma-2",
     "embeddingDim": 768,
     "self": "arjun",
-    "agentNames": ["pm-agent", "research-agent"]
+    "agentNames": ["pm-agent", "research-agent"],
+    "decisionEndpoint": "http://100.73.184.79:5040/v1",
+    "decisionTimeoutMs": 3000
   }
 }
 ```
+
+`decisionEndpoint` is opt-in: unset (or `""`) disables the decision layer
+(validate / judge / rerank) and everything behaves as before. `decisionTimeoutMs`
+defaults to 3000 and must be a positive number. Memory content (the new item
+and the nearby memories it is compared with) and, on recall, the query plus
+the matching memory text are sent to the decision endpoint over plain HTTP.
 
 List real model ids: `curl -s http://100.73.184.79:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
@@ -40,7 +48,8 @@ curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/js
 
 Env overrides, same names: `KOSHA_DSN`, `KOSHA_ENDPOINT`, `KOSHA_LLM_MODEL`,
 `KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`, `KOSHA_SELF`,
-`KOSHA_AGENT_NAMES` (comma separated), `KOSHA_GLOBAL_SETTINGS`.
+`KOSHA_AGENT_NAMES` (comma separated), `KOSHA_GLOBAL_SETTINGS`,
+`KOSHA_DECISION_ENDPOINT`, `KOSHA_DECISION_TIMEOUT_MS`.
 
 ## 3. Migrate
 

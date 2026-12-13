@@ -62,4 +62,60 @@ describe("recall", () => {
     const db = dbWith([], []);
     expect(await recall({ db, embed }, { query: "nothing" })).toEqual([]);
   });
+
+  it("reranks the top-20 pool and appends overflow in RRF order", async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => hit(`h${String(i + 1).padStart(2, "0")}`, `c${i}`));
+    const db = dbWith([], rows);
+    const seen: string[] = [];
+    const rerank = async (input: { query: string; hits: { id: string; text: string }[] }) => {
+      seen.push(...input.hits.map((h) => h.id));
+      return input.hits.map((h, i) => ({ id: h.id, score: i }));
+    };
+    const results = await recall(
+      { db, embed: async () => Promise.reject(new Error("down")), rerank },
+      { query: "q", limit: 25 },
+    );
+    expect(seen).toHaveLength(20);
+    expect(seen[0]).toBe("h01");
+    const ids = results.map((r) => r.id);
+    expect(ids).toHaveLength(25);
+    expect(ids.slice(0, 20)).toEqual(Array.from({ length: 20 }, (_, i) => `h${String(20 - i).padStart(2, "0")}`));
+    expect(ids.slice(20)).toEqual(["h21", "h22", "h23", "h24", "h25"]);
+  });
+
+  it("keeps RRF order on tied rerank scores", async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => hit(`h${String(i + 1).padStart(2, "0")}`, `c${i}`));
+    const db = dbWith([], rows);
+    const rerank = async (input: { hits: { id: string }[] }) => input.hits.map((h) => ({ id: h.id, score: 1 }));
+    const results = await recall(
+      { db, embed: async () => Promise.reject(new Error("down")), rerank },
+      { query: "q", limit: 25 },
+    );
+    expect(results.map((r) => r.id)).toEqual(Array.from({ length: 25 }, (_, i) => `h${String(i + 1).padStart(2, "0")}`));
+  });
+
+  it("never drops a pool hit the reranker missed", async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => hit(`h${String(i + 1).padStart(2, "0")}`, `c${i}`));
+    const db = dbWith([], rows);
+    const rerank = async () => [
+      { id: "h03", score: 2 },
+      { id: "h01", score: 1 },
+    ];
+    const results = await recall(
+      { db, embed: async () => Promise.reject(new Error("down")), rerank },
+      { query: "q", limit: 25 },
+    );
+    const ids = results.map((r) => r.id);
+    expect(ids.slice(0, 2)).toEqual(["h03", "h01"]);
+    expect(ids.slice(2, 20)).toEqual(["h02", "h04", "h05", "h06", "h07", "h08", "h09", "h10", "h11", "h12", "h13", "h14", "h15", "h16", "h17", "h18", "h19", "h20"]);
+    expect(ids.slice(20)).toEqual(["h21", "h22", "h23", "h24", "h25"]);
+  });
+
+  it("keeps RRF order when reranking fails", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => hit(`h${i + 1}`, `c${i}`));
+    const db = dbWith([], rows);
+    const rerank = async (): Promise<{ id: string; score: number }[]> => Promise.reject(new Error("down"));
+    const results = await recall({ db, embed: async () => Promise.reject(new Error("down")), rerank }, { query: "q", limit: 5 });
+    expect(results.map((r) => r.id)).toEqual(["h1", "h2", "h3", "h4", "h5"]);
+  });
 });

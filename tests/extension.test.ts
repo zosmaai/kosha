@@ -93,4 +93,48 @@ describe("registerKosha", () => {
     };
     expect(result.content[0].text).toMatch(/ECONNREFUSED/);
   });
+
+  it("kosha_recall forwards the rerank dep", async () => {
+    const { pi, tools } = fakePi();
+    const rows = [
+      { id: "m1", content: "first", category: "fact", entity: "arjun", created_at: "2026-12-12T00:00:00Z", provenance: {} },
+      { id: "m2", content: "second", category: "fact", entity: "arjun", created_at: "2026-12-12T00:00:00Z", provenance: {} },
+    ];
+    const db = new FakeDb(() => rows);
+    registerKosha(pi, () => ({
+      db,
+      cfg,
+      embed: async () => [0, 0, 0],
+      judge: async () => ({ action: "insert" }),
+      rerank: async ({ hits }) => hits.map((h) => ({ id: h.id, score: h.id === "m2" ? 1 : 0 })),
+    }));
+    const tool = tools.find((t) => t.name === "kosha_recall")!;
+    const result = (await tool.execute("call-4", { query: "x" }, undefined, undefined, ctx)) as {
+      content: { text: string }[];
+    };
+    const text = result.content[0].text;
+    expect(text).toContain("2 memories");
+    // RRF order is m1 first; the rerank dep demotes m1, so the output flips.
+    expect(text.indexOf("second")).toBeLessThan(text.indexOf("first"));
+  });
+
+  it("kosha_remember reports a rejected memory and stores nothing", async () => {
+    const { pi, tools } = fakePi();
+    const db = new FakeDb(() => []);
+    registerKosha(pi, () => ({
+      db,
+      cfg,
+      embed: async () => [0, 0, 0],
+      judge: async () => ({ action: "insert" }),
+      validate: async () => [{ keep: false, category: "fact" as const, probability: 0.2 }],
+    }));
+    const tool = tools.find((t) => t.name === "kosha_remember")!;
+    const result = (await tool.execute("call-5", { category: "fact", content: "hello there" }, undefined, undefined, ctx)) as {
+      content: { text: string }[];
+    };
+    expect(result.content[0].text).toMatch(/Not stored/);
+    expect(result.content[0].text).toContain("0.20");
+    // Rejection happens before the entity is resolved: no rows at all.
+    expect(db.calls).toHaveLength(0);
+  });
 });

@@ -30,8 +30,17 @@ This is machine/deployment detail, not design — design lives in
   `KOSHA_*` env overrides (`KOSHA_GLOBAL_SETTINGS` relocates the settings file).
 - Env: `KOSHA_DSN`, `KOSHA_ENDPOINT`, `KOSHA_LLM_MODEL`,
   `KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`, `KOSHA_SELF`,
-  `KOSHA_AGENT_NAMES`, `KOSHA_VIEWER_PORT`.
+  `KOSHA_AGENT_NAMES`, `KOSHA_VIEWER_PORT`, `KOSHA_DECISION_ENDPOINT`,
+  `KOSHA_DECISION_TIMEOUT_MS`.
 - `KOSHA_SELF` identifies the calling entity (agent name / person).
+
+## Decision layer
+
+- Model: `drex-max-v1` on cachyos (`100.73.184.79:5040`), `POST /v1/systemone`.
+- Opt-in via `decisionEndpoint`; unset or `""` disables validate/judge/rerank
+  entirely. `decisionTimeoutMs` defaults to 3000, positive number enforced.
+- `decide()` calls are guarded by a 60 s in-process circuit breaker after any
+  failure. See `docs/superpowers/specs/2026-12-13-kosha-decision-layer-design.md`.
 
 ## Backfill
 

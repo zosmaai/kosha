@@ -140,6 +140,129 @@ describe("remember", () => {
     expect(upsert?.params).toEqual(["agent", "pm-agent"]);
   });
 
+  it("rejects without an entity row when the validator says not durable", async () => {
+    const db = dbWith({});
+    const result = await remember(
+      {
+        db,
+        cfg,
+        embed,
+        judge: async () => ({ action: "insert" }),
+        provenance,
+        validate: async () => [{ keep: false, category: "fact", probability: 0.3 }],
+      },
+      { category: "fact", content: "x" },
+    );
+    expect(result).toEqual({ action: "rejected", probability: 0.3 });
+    expect(db.calls.some((c) => c.sql.includes("INSERT INTO entities"))).toBe(false);
+    expect(db.calls.some((c) => c.sql.includes("INSERT INTO memories"))).toBe(false);
+  });
+
+  it("validates before resolving the entity and before embedding", async () => {
+    const order: string[] = [];
+    await remember(
+      {
+        db: dbWith({}),
+        cfg,
+        embed: async () => {
+          order.push("embed");
+          return [0.1, 0.2, 0.3];
+        },
+        judge: async () => ({ action: "insert" }),
+        provenance,
+        validate: async () => {
+          order.push("validate");
+          return [{ keep: true, category: "fact", probability: 0.9 }];
+        },
+      },
+      { category: "fact", content: "x" },
+    );
+    expect(order).toEqual(["validate", "embed"]);
+  });
+
+  it("applies the validated category to the insert and the judge input", async () => {
+    const db = dbWith({ candidates: [{ id: "m1", content: "old", category: "fact" }] });
+    let judgedCategory: string | undefined;
+    await remember(
+      {
+        db,
+        cfg,
+        embed,
+        provenance,
+        judge: async (input) => {
+          judgedCategory = input.category;
+          return { action: "insert" };
+        },
+        validate: async () => [{ keep: true, category: "lesson", probability: 0.9 }],
+      },
+      { category: "fact", content: "x" },
+    );
+    const insert = db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(insert?.params?.[1]).toBe("lesson");
+    expect(judgedCategory).toBe("lesson");
+  });
+
+  it("keeps the memory with validation skipped when the validator throws", async () => {
+    const db = dbWith({});
+    const result = await remember(
+      {
+        db,
+        cfg,
+        embed,
+        judge: async () => ({ action: "insert" }),
+        provenance,
+        validate: async () => {
+          throw new Error("decision down");
+        },
+      },
+      { category: "fact", content: "x" },
+    );
+    expect(result.action).toBe("inserted");
+    const insert = db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(JSON.parse(String(insert?.params?.[4])).validation).toBe("skipped");
+  });
+
+  it("records validation run on the kept path and skipped without a validator", async () => {
+    const runDb = dbWith({});
+    await remember(
+      {
+        db: runDb,
+        cfg,
+        embed,
+        judge: async () => ({ action: "insert" }),
+        provenance,
+        validate: async () => [{ keep: true, category: "fact", probability: 0.9 }],
+      },
+      { category: "fact", content: "x" },
+    );
+    const runInsert = runDb.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(JSON.parse(String(runInsert?.params?.[4])).validation).toBe("run");
+
+    const plainDb = dbWith({});
+    await remember({ db: plainDb, cfg, embed, judge: async () => ({ action: "insert" }), provenance }, {
+      category: "fact",
+      content: "x",
+    });
+    const plainInsert = plainDb.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(JSON.parse(String(plainInsert?.params?.[4])).validation).toBe("skipped");
+  });
+
+  it("keeps a caller-supplied validation stamp", async () => {
+    const db = dbWith({});
+    await remember(
+      {
+        db,
+        cfg,
+        embed,
+        judge: async () => ({ action: "insert" }),
+        provenance: { ...provenance, validation: "run" },
+      },
+      { category: "fact", content: "x" },
+    );
+    const insert = db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(JSON.parse(String(insert?.params?.[4])).validation).toBe("run");
+  });
+
   it("throws when neither input.entity nor cfg.self is set", async () => {
     const noSelf = { ...cfg, self: undefined } as KoshaConfig;
     await expect(

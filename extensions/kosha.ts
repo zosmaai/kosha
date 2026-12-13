@@ -3,18 +3,23 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { loadConfig, type KoshaConfig } from "../src/config";
 import { createDb, type Db } from "../src/db";
+import { createDecisionDeps } from "../src/decision-deps";
 import { createEmbedder, type Embedder } from "../src/embed";
 import { createJudge, type Judge } from "../src/llm";
 import { profile } from "../src/profile";
 import { recall } from "../src/recall";
 import { remember } from "../src/remember";
-import { CATEGORIES, type Category } from "../src/types";
+import type { Reranker } from "../src/reranker";
+import { DURABILITY_MIN, type Validator } from "../src/validator";
+import { CATEGORIES, CATEGORY_DESCRIPTION, type Category } from "../src/types";
 
 export interface KoshaDeps {
   db: Db;
   cfg: KoshaConfig;
   embed: Embedder;
   judge: Judge;
+  validate?: Validator;
+  rerank?: Reranker;
 }
 
 function text(body: string) {
@@ -33,11 +38,6 @@ interface ToolContext {
   sessionManager?: { getSessionId?: () => string };
 }
 
-const CATEGORY_DESCRIPTION =
-  "fact = durable fact, preference, or how things are done here; " +
-  "lesson = a mistake made and what not to do; " +
-  "howto = a procedure that was done and corrected, so the next agent does not redo the correction.";
-
 export function registerKosha(
   pi: ExtensionAPI,
   makeDeps?: (cwd: string) => KoshaDeps,
@@ -53,6 +53,7 @@ export function registerKosha(
       cfg,
       embed: createEmbedder(cfg),
       judge: createJudge(cfg),
+      ...createDecisionDeps(cfg),
     };
     cached = { cwd, deps };
     return deps;
@@ -110,6 +111,12 @@ export function registerKosha(
           { ...deps, provenance: provenanceFor(ctx) },
           params as { category: Category; content: string; entity?: string; kind?: "human" | "agent" },
         );
+        if (result.action === "rejected") {
+          return text(
+            `Not stored: durability ${result.probability.toFixed(2)} is below the ${DURABILITY_MIN} threshold. ` +
+              `Phrase it as durable knowledge if it really is — e.g. "we decided X because Y" — and try again.`,
+          );
+        }
         if (result.action === "duplicate") {
           return text(`Already known (memory ${result.id}); nothing stored.`);
         }
@@ -150,7 +157,7 @@ export function registerKosha(
       try {
         const deps = resolveDeps(ctx.cwd ?? process.cwd());
         const input = params as { query: string; entity?: string; category?: Category; limit?: number };
-        const results = await recall({ db: deps.db, embed: deps.embed }, input);
+        const results = await recall({ db: deps.db, embed: deps.embed, rerank: deps.rerank }, input);
         if (results.length === 0) return text("No company memory matched.");
         const lines = results.map((hit) => {
           const source = (hit.provenance as { session_id?: string }).session_id;
