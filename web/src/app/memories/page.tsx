@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { PageHeader } from "@/components/page-header";
 import { Shell } from "@/components/shell";
 import { MemoryForm } from "@/components/memory-form";
 import { getUser } from "@/lib/session";
@@ -11,6 +12,10 @@ export default async function Memories({ searchParams }: { searchParams: Promise
 
   return (
     <Shell user={user}>
+      <PageHeader
+        title="Memories"
+        description="Search what the company has stored, and add the next durable fact, lesson or how-to."
+      />
       <MemoryForm q={q ?? ""} />
     </Shell>
   );
