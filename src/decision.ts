@@ -37,11 +37,19 @@ export async function decide(
     throw new Error("decision endpoint circuit breaker open");
   }
   const url = `${endpoint.replace(/\/+$/, "")}/systemone`;
+  // The live server rejects array-shaped questions (400); it wants an id-keyed map.
+  const keyedQuestions: Record<string, Record<string, unknown>> = {};
+  for (const question of questions) {
+    keyedQuestions[question.id] =
+      question.type === "noul"
+        ? { type: question.type, instructions: question.instructions }
+        : { type: question.type, instructions: question.instructions, criteria: question.criteria };
+  }
   try {
     const response = await fetchImpl(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ state, questions }),
+      body: JSON.stringify({ state, questions: keyedQuestions }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) throw new Error(`decision request failed: ${response.status}`);

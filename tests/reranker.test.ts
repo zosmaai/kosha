@@ -31,20 +31,21 @@ describe("createReranker", () => {
       { id: "b", score: 2 },
     ]);
     const body = requests[0].body as {
-      questions: { id: string; type: string; instructions: string; criteria: string[] }[];
+      questions: Record<string, { type: string; instructions: string; criteria: string[] }>;
       state: string;
     };
-    expect(body.questions.map((q) => q.id)).toEqual(["r_0", "r_1"]);
-    expect(body.questions.every((q) => q.type === "score")).toBe(true);
-    expect(body.questions[0].criteria).toEqual([
+    const qs = Object.values(body.questions);
+    expect(Object.keys(body.questions)).toEqual(["r_0", "r_1"]);
+    expect(qs.every((q) => q.type === "score")).toBe(true);
+    expect(qs[0].criteria).toEqual([
       "no lexical overlap",
       "topic overlap but different knowledge",
       "same topic, useful context",
       "directly answers the query",
       "this is the thing being asked for",
     ]);
-    expect(body.questions[0].instructions).toContain("deploy steps");
-    expect(body.questions[0].instructions).toContain("use niri");
+    expect(qs[0].instructions).toContain("deploy steps");
+    expect(qs[0].instructions).toContain("use niri");
     expect(body.state).toBe("r_0: use niri\nr_1: use ghostty");
   });
 
@@ -52,9 +53,10 @@ describe("createReranker", () => {
     const long = `${"x".repeat(500)}TAIL`;
     const { impl, requests } = echoingFetch(score(0));
     await createReranker(cfg, impl)({ query: "q", hits: [{ id: "a", text: long }] });
-    const body = requests[0].body as { questions: { instructions: string }[]; state: string };
-    expect(body.questions[0].instructions).toContain("x".repeat(490));
-    expect(body.questions[0].instructions).not.toContain("TAIL");
+    const body = requests[0].body as { questions: Record<string, { instructions: string }>; state: string };
+    const q0 = Object.values(body.questions)[0];
+    expect(q0.instructions).toContain("x".repeat(490));
+    expect(q0.instructions).not.toContain("TAIL");
     expect(body.state).toBe(`r_0: ${"x".repeat(500)}`);
   });
 

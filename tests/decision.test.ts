@@ -28,6 +28,8 @@ describe("decide", () => {
     const body = requests[0].body as Record<string, unknown>;
     expect(Object.keys(body).sort()).toEqual(["questions", "state"]);
     expect(body.state).toBe("state here");
+    // Wire format the live server accepts: id-keyed map, not an array.
+    expect(Object.keys(body.questions as object)).toEqual(["q1"]);
   });
 
   it("returns answers keyed by question id, one per question type", async () => {

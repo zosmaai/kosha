@@ -53,14 +53,15 @@ describe("createDecisionJudge", () => {
     const judge = await loadJudge(impl);
     expect(await judge(input)).toEqual({ action: "insert" });
     const body = requests[0].body as {
-      questions: { id: string; type: string; instructions: string; criteria?: string[] | Record<string, null> }[];
+      questions: Record<string, { type: string; instructions: string; criteria?: string[] | Record<string, null> }>;
       state: string;
     };
-    expect(body.questions.map((q) => q.id)).toEqual(["decision", "s_0", "durable_0"]);
-    expect(body.questions.map((q) => q.type)).toEqual(["choice", "score", "noul"]);
-    expect(body.questions[0].criteria).toEqual({ none: null, dup: null, sup: null });
-    expect(body.questions[1].criteria).toEqual(["still fresh", "partially outdated", "fully outdated"]);
-    expect(body.questions[2].instructions).toContain(DURABILITY_CRITERIA);
+    const qs = Object.values(body.questions);
+    expect(Object.keys(body.questions)).toEqual(["decision", "s_0", "durable_0"]);
+    expect(qs.map((q) => q.type)).toEqual(["choice", "score", "noul"]);
+    expect(qs[0].criteria).toEqual({ none: null, dup: null, sup: null });
+    expect(qs[1].criteria).toEqual(["still fresh", "partially outdated", "fully outdated"]);
+    expect(qs[2].instructions).toContain(DURABILITY_CRITERIA);
     expect(body.state).toBe("new: new memory\ncandidates:\n- [fact] old memory (m1)");
   });
 

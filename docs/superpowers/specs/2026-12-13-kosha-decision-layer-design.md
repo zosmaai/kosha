@@ -137,8 +137,10 @@ async function decide(endpoint: string, timeoutMs: number, state: string,
 Wire contract (verified against `system-one-core` `validation.js`/`http.js` and
 a live probe of `drex-max-v1`):
 
-- Request: `{state, questions}` (no `model` — default). Response envelope:
-  `{model, answers: {[id]: {type, …}}, usage, latency_ms}`.
+- Request: `{state, questions}` where `questions` is an **id-keyed map** —
+  `{"q1": {"type": "noul", "instructions": "…"}}` — not an array (the live
+  server rejects arrays with 400; verified 2026-12-13). No `model` — default.
+  Response envelope: `{model, answers: {[id]: {type, …}}, usage, latency_ms}`.
 - Answers keyed by question id; each carries a `type` discriminator that must
   match the question type: noul → `{noul}` in [0,1]; choice → `{choice,
   probabilities, confidence}`; score → `{score, probabilities, confidence,

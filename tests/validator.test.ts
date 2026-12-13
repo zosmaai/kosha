@@ -29,9 +29,9 @@ describe("createValidator", () => {
       { category: "howto", content: "b" },
     ]);
     expect(requests).toHaveLength(1);
-    const body = requests[0].body as { questions: { id: string; type: string }[]; state: string };
-    expect(body.questions.map((q) => q.id)).toEqual(["durable_0", "category_0", "durable_1", "category_1"]);
-    expect(body.questions.map((q) => q.type)).toEqual(["noul", "choice", "noul", "choice"]);
+    const body = requests[0].body as { questions: Record<string, { type: string }>; state: string };
+    expect(Object.keys(body.questions)).toEqual(["durable_0", "category_0", "durable_1", "category_1"]);
+    expect(Object.values(body.questions).map((q) => q.type)).toEqual(["noul", "choice", "noul", "choice"]);
     expect(body.state).toContain("item_0 [fact]: a");
     expect(results).toEqual([
       { keep: true, category: "fact", probability: 0.9 },
@@ -58,10 +58,11 @@ describe("createValidator", () => {
   it("reuses the distill criteria wording and the category description", async () => {
     const { impl, requests } = echoingFetch(durable(0.9));
     await createValidator(cfg, impl)([{ category: "fact", content: "x" }]);
-    const body = requests[0].body as { questions: { id: string; instructions: string; criteria?: Record<string, null> }[] };
-    expect(body.questions[0].instructions).toContain(DURABILITY_CRITERIA);
-    expect(body.questions[1].instructions).toContain(CATEGORY_DESCRIPTION);
-    expect(Object.keys(body.questions[1].criteria ?? {})).toEqual([...CATEGORIES]);
+    const body = requests[0].body as { questions: Record<string, { instructions: string; criteria?: Record<string, null> }> };
+    const qs = Object.values(body.questions);
+    expect(qs[0].instructions).toContain(DURABILITY_CRITERIA);
+    expect(qs[1].instructions).toContain(CATEGORY_DESCRIPTION);
+    expect(Object.keys(qs[1].criteria ?? {})).toEqual([...CATEGORIES]);
   });
 
   it("returns no results without a call for an empty batch", async () => {

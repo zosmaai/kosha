@@ -42,12 +42,14 @@ export function fakeFetch(body: unknown, status = 200) {
 export function echoingFetch(handler: (question: { id: string; type: string }) => Record<string, unknown>) {
   const requests: { url: string; body: unknown }[] = [];
   const impl = (async (url: string | URL | Request, init?: RequestInit) => {
-    const body = (init?.body ? JSON.parse(String(init.body)) : { questions: [] }) as {
-      questions?: { id: string; type: string }[];
+    const body = (init?.body ? JSON.parse(String(init.body)) : { questions: {} }) as {
+      questions?: Record<string, { type: string }>;
     };
     requests.push({ url: String(url), body });
     const answers: Record<string, unknown> = {};
-    for (const question of body.questions ?? []) answers[question.id] = handler(question);
+    for (const [id, question] of Object.entries(body.questions ?? {})) {
+      answers[id] = handler({ id, ...question });
+    }
     return new Response(JSON.stringify({ model: "test-model", answers, usage: {}, latency_ms: 1 }), {
       status: 200,
       headers: { "content-type": "application/json" },
