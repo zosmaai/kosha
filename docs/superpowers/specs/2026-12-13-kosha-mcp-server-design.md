@@ -223,9 +223,9 @@ stay short; pi renders them as `mcp__kosha__<tool>`.
   DSN, SQL string or LLM endpoint. Anything not raised as `BadInput` or
   `ClaimsError` is logged and replaced by `internal error`, because only those
   two are known to be caller-facing text.
-- `recall` catches everything and degrades to `kosha: recall unavailable
-  (<reason>)`. Recall never fails a task; that is an AGENTS.md invariant and it
-  survives the transport change.
+- `recall` never fails a task: the embedding endpoint failing degrades it to
+  Postgres full-text search, and anything else (config, database) is caught and
+  returned as `kosha: recall unavailable (<reason>)` for the model to read.
 
 ## Client
 

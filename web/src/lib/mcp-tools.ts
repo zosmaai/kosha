@@ -64,7 +64,7 @@ function registerTools(server: McpServer): void {
     },
     async (args, ctx) => {
       try {
-        callerOf(ctx);
+        callerOf(ctx); // auth only: recall spans the whole kosha, the caller is not a filter.
         // Config and DB failures are recall failures too: degrade, never fail the task.
         return text(
           await safeRecall(() => {

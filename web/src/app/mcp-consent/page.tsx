@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@ui-sdk/react/button";
 
-type ConsentResponse = { url?: string; redirectUri?: string };
+type ConsentResponse = { url?: string };
 
 function ConsentForm() {
   const params = useSearchParams();
@@ -21,10 +21,11 @@ function ConsentForm() {
       const response = await fetch("/api/auth/oauth2/consent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ accept, scope, oauth_query: oauthQuery }),
+        // Omitting `scope` keeps it absent: the endpoint rejects a scope string it never issued.
+        body: JSON.stringify({ accept, ...(scope.length > 0 ? { scope } : {}), oauth_query: oauthQuery }),
       });
       const result = (await response.json()) as ConsentResponse;
-      const redirectTo = result.url ?? result.redirectUri;
+      const redirectTo = result.url;
       if (redirectTo) window.location.href = redirectTo;
       else throw new Error(`consent failed: ${response.status}`);
     } catch (cause) {

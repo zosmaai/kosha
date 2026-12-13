@@ -102,6 +102,15 @@ and a running service caches that failure — restart after migrating.
 Point agents at it with `pi mcp add kosha --url https://<host>/api/mcp`, then
 `pi mcp login kosha`.
 
+Client registration is open (`allowUnauthenticatedClientRegistration`): any host
+on the tailnet can register a client, so the consent screen is the gate. Treat an
+unexpected consent prompt as phishing.
+
+`/.well-known/oauth-authorization-server/api/auth` and
+`/.well-known/openid-configuration/api/auth` are rewritten to the documents Better
+Auth serves under its own basePath, so a client that does RFC 8414 path insertion
+finds them. Both rewrite entries live in `web/next.config.ts`.
+
 Verify after deploy:
 
 ```bash

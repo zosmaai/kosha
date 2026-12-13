@@ -26,7 +26,7 @@ const protectedHandler = requireMcpAuth(
     return mcpHandler.fetch(request, {
       authInfo: {
         token,
-        clientId: typeof claims.aud === "string" ? claims.aud : "",
+        clientId: typeof claims.azp === "string" ? claims.azp : "",
         scopes: scope.length > 0 ? scope.split(" ") : [],
         expiresAt: claims.exp,
         extra: claims,

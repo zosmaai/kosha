@@ -33,7 +33,11 @@ export function parseRemember(body: Record<string, unknown>): RememberBody {
     model: provenance.model === null || provenance.model === undefined ? null : str(provenance.model, "provenance.model"),
   };
   const out: RememberBody = { category: category as Category, content, provenance: clean };
-  if (body.entity !== undefined) out.entity = str(body.entity, "entity", 200);
+  if (body.entity !== undefined) {
+    const entity = str(body.entity, "entity", 200).trim();
+    if (!entity) throw new BadInput("entity is empty");
+    out.entity = entity;
+  }
   if (body.kind === "human" || body.kind === "agent") out.kind = body.kind;
   return out;
 }
@@ -43,7 +47,7 @@ export function parseRecall(url: URL): { query: string; entity?: string; categor
   if (!query) throw new BadInput("q is required");
   const rawLimit = Number(url.searchParams.get("limit") ?? 10);
   const limit = Math.min(50, Math.max(1, Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 10));
-  const entity = url.searchParams.get("entity") ?? undefined;
+  const entity = url.searchParams.get("entity")?.trim() || undefined;
   const rawCategory = url.searchParams.get("category");
   const category = rawCategory && CATEGORIES.includes(rawCategory as Category) ? (rawCategory as Category) : undefined;
   return { query, entity, category, limit };

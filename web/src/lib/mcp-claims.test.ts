@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ClaimsError, callerFromClaims, entityClaim, rememberTarget } from "./mcp-claims";
+import { accessTokenClaims, ClaimsError, callerFromClaims, entityClaim, rememberTarget } from "./mcp-claims";
 
 describe("entityClaim", () => {
   it("returns the entity", () => {
@@ -12,6 +12,23 @@ describe("entityClaim", () => {
 
   it("throws on a blank entity", () => {
     expect(() => entityClaim({ entity: "   " })).toThrow(ClaimsError);
+  });
+});
+
+describe("accessTokenClaims", () => {
+  it("stamps the entity and the email", () => {
+    expect(accessTokenClaims({ entity: "arjun", email: "arjun@zosma.ai" })).toEqual({
+      entity: "arjun",
+      email: "arjun@zosma.ai",
+    });
+  });
+
+  it("omits the email when the user has none", () => {
+    expect(accessTokenClaims({ entity: "pm-agent" })).toEqual({ entity: "pm-agent" });
+  });
+
+  it("fails closed without an entity", () => {
+    expect(() => accessTokenClaims({ email: "x@zosma.ai" })).toThrow(ClaimsError);
   });
 });
 

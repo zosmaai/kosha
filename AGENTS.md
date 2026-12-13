@@ -16,6 +16,9 @@ served over MCP. Harness-neutral — pi is the reference client, not the only on
 - **Three categories only:** `fact`, `lesson`, `howto`.
 - **Supersession, not deletion.** A correction marks the old memory
   `superseded_at` + `superseded_by`; recall returns only current entries.
+- **`entity` is whose memory it is; `by` is the caller.** Any authenticated
+  agent may write to any entity's memory — that breadth is deliberate, and
+  `by` on the provenance is the audit trail.
 - **Recall never fails a task.** The tools are best-effort; a DB/LLM error must
   not block the agent's main work.
 - **Model ids are never assumed.** The endpoint serves a moving set of models;

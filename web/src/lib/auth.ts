@@ -1,7 +1,7 @@
 import { mcp } from "@better-auth/mcp";
 import { betterAuth } from "better-auth";
 import { bearer, deviceAuthorization, jwt } from "better-auth/plugins";
-import { entityClaim } from "./mcp-claims";
+import { accessTokenClaims } from "./mcp-claims";
 import { getPool } from "./pool";
 
 const domains = (process.env.KOSHA_ALLOWED_DOMAINS ?? "")
@@ -50,7 +50,7 @@ export const auth = betterAuth({
       customAccessTokenClaims: ({ user }) => {
         // Null for client-credentials tokens: fail closed rather than mint a subject-less token.
         if (!user) throw new Error("MCP access requires an authenticated user");
-        return { entity: entityClaim({ entity: user.entity }), email: user.email };
+        return accessTokenClaims(user);
       },
     }),
   ],

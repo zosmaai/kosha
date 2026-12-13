@@ -15,6 +15,12 @@ export function entityClaim(user: { entity?: unknown }): string {
   return user.entity;
 }
 
+// The claim set Better Auth stamps on an MCP access token. Tested, because a silent failure here mints a token with no subject.
+export function accessTokenClaims(user: { entity?: unknown; email?: unknown }): { entity: string; email?: string } {
+  const entity = entityClaim(user);
+  return typeof user.email === "string" ? { entity, email: user.email } : { entity };
+}
+
 /** Reads the verified claims `requireMcpAuth` hands the MCP route. */
 export function callerFromClaims(extra: unknown): Caller {
   if (extra === null || typeof extra !== "object") throw new ClaimsError("missing MCP token claims");
