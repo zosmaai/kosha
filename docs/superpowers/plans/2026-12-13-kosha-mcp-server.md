@@ -26,7 +26,7 @@ Facts that will otherwise cost an hour:
 - **Env is the only source in production.** `npm run start` ignores `.env.local`. Build with the env file exported; a `NEXT_PUBLIC_*` change needs a rebuild, not a restart.
 - **`SCHEMA_MISMATCH`.** Add a plugin without running the CLI migrate and every auth request 500s. A running service caches the failed check, so restart after migrating.
 - **zod is already 4.** `better-auth@1.7.30` depends on `zod ^4.6.6`; the MCP SDK wants `^4.2`. One zod, no duplicate-types problem. (`@better-auth/cli@1.4.x` is a separate, older CLI line — Task 11 uses `npx -y auth@1.7.30`.)
-- **Branch.** Work on `phase-2/extension-api-mode`. It exists only on this laptop: run `git push -u origin phase-2/extension-api-mode` before Task 11, or devserver's `git checkout` fails. Nothing merges to `main` until the manual checklist in Task 12 passes.
+- **Branch.** Work on `phase-2/extension-api-mode`. It exists only on this laptop, so it is pushed *after* Tasks 1–10 are committed and *before* Task 11 — pushing when you first read this gives devserver nothing to pull, and Task 11 Step 4 then generates the old schema. Task 11 Step 3 does the push and compares hashes. Nothing merges to `main` until the manual checklist in Task 12 passes.
 
 Every task ends green: `npm run typecheck && npm test` at the repo root, plus `npx tsc --noEmit` inside `web/`.
 
@@ -137,6 +137,10 @@ describe("callerFromClaims", () => {
   it("throws when the entity is missing", () => {
     expect(() => callerFromClaims({ sub: "u1" })).toThrow(ClaimsError);
   });
+
+  it("carries the email claim", () => {
+    expect(callerFromClaims({ sub: "u1", entity: "arjun", email: "arjun@zosma.ai" }).email).toBe("arjun@zosma.ai");
+  });
 });
 
 describe("rememberTarget", () => {
@@ -172,6 +176,8 @@ export class ClaimsError extends Error {}
 export interface Caller {
   userId: string;
   entity: string;
+  /** From the token; absent on a token minted before the claim existed. */
+  email?: string;
 }
 
 /** The access-token claim that carries whose memory this is. Fails closed. */
@@ -187,7 +193,12 @@ export function callerFromClaims(extra: unknown): Caller {
   if (extra === null || typeof extra !== "object") throw new ClaimsError("missing MCP token claims");
   const claims = extra as { sub?: unknown };
   if (typeof claims.sub !== "string" || claims.sub === "") throw new ClaimsError("token has no subject");
-  return { userId: claims.sub, entity: entityClaim(claims as { entity?: unknown }) };
+  const email = (claims as { email?: unknown }).email;
+  return {
+    userId: claims.sub,
+    entity: entityClaim(claims as { entity?: unknown }),
+    ...(typeof email === "string" ? { email } : {}),
+  };
 }
 
 export interface RememberTarget {
@@ -207,7 +218,7 @@ export function rememberTarget(caller: Caller, entity: string | undefined): Reme
 cd web && npx vitest run src/lib/mcp-claims.test.ts
 ```
 
-Expected: PASS, 9 tests.
+Expected: PASS, 10 tests.
 
 - [ ] **Step 5: Commit**
 
@@ -559,13 +570,13 @@ function registerTools(server: McpServer): void {
     {
       title: "Who am I",
       description: "Which kosha entity this connection writes as. Use it to check the connection.",
-      inputSchema: {},
+      inputSchema: z.object({}),
     },
     async (_args, ctx) => {
       try {
         const caller = callerOf(ctx);
         return text(
-          `entity: ${caller.entity}\nuser: ${caller.userId}\ntools: whoami, recall, remember, profile`,
+          `entity: ${caller.entity}\nemail: ${caller.email ?? "(none)"}\nuser: ${caller.userId}\ntools: whoami, recall, remember, profile`,
         );
       } catch (error) {
         return failed(failure("whoami", error));
@@ -579,12 +590,12 @@ function registerTools(server: McpServer): void {
       title: "Recall",
       description:
         "Search company memory for knowledge learned anywhere: durable facts, mistakes not to repeat, and procedures that already work. Use it before asking a person and before solving something that may already be solved.",
-      inputSchema: {
+      inputSchema: z.object({
         query: z.string().min(1).describe("What you want to know. Natural language; specific terms help."),
         entity: z.string().max(200).optional().describe("Only memories belonging to this person or agent."),
         category: CATEGORY.optional().describe(CATEGORY_DESCRIPTION),
         limit: z.number().int().min(1).max(50).optional().describe("Maximum entries. Default 10."),
-      },
+      }),
     },
     async (args, ctx) => {
       try {
@@ -608,7 +619,7 @@ function registerTools(server: McpServer): void {
       title: "Remember",
       description:
         "Store one durable piece of knowledge, visible to every agent and person. Remember only what a colleague or future agent would need: durable facts, settled decisions, corrections, mistakes not to repeat, fixed procedures. Do NOT store routine progress, greetings, or transient debugging. Dedupe and supersession are automatic.",
-      inputSchema: {
+      inputSchema: z.object({
         category: CATEGORY.describe(CATEGORY_DESCRIPTION),
         content: z
           .string()
@@ -636,7 +647,7 @@ function registerTools(server: McpServer): void {
           })
           .optional()
           .describe("Where the memory came from. Optional; `by` is always set from your identity."),
-      },
+      }),
     },
     async (args, ctx) => {
       try {
@@ -667,10 +678,10 @@ function registerTools(server: McpServer): void {
       title: "Profile",
       description:
         "Everything memory holds about one person or agent, grouped by category, newest first. Use it when taking over someone's work or to see what an agent has accumulated.",
-      inputSchema: {
+      inputSchema: z.object({
         entity: z.string().max(200).describe("Person or agent name."),
         category: CATEGORY.optional().describe(CATEGORY_DESCRIPTION),
-      },
+      }),
     },
     async (args, ctx) => {
       try {
@@ -1107,11 +1118,14 @@ Expected: a schema-only dump of a few hundred lines, then three numbers, e.g. `1
 - [ ] **Step 3: Sync the branch and install**
 
 ```bash
+git push -u origin phase-2/extension-api-mode
+git rev-parse --short HEAD
 ssh zosma@devserver 'cd ~/code/kosha && git fetch origin && git checkout phase-2/extension-api-mode && git pull --ff-only'
+ssh zosma@devserver 'cd ~/code/kosha && git rev-parse --short HEAD'
 ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha && npm install'
 ```
 
-Expected: install completes. `npm ci` is not used — the committed lockfile is stale by design.
+Expected: `npm install` completes, and both `rev-parse` lines print the same short hash — the one whose `web/src/lib/auth.ts` carries `jwt()` and `mcp()`. Different hashes mean the push came too early: stop, push, pull, compare again. `npm ci` is not used — the committed lockfile is stale by design.
 
 - [ ] **Step 4: Generate the schema without touching the database, and read it**
 
@@ -1206,7 +1220,7 @@ curl -si -X POST https://devserver.tail3ff43a.ts.net:8791/api/mcp \
   | head -12
 ```
 
-Expected: `HTTP/2 401` and a `www-authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/api/mcp"` header. Any `200` here is a release blocker: it means `requireMcpAuth` is not wrapping the handler.
+Expected: `HTTP/2 401` and a `www-authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/api/mcp"` header. Any `200` here is a release blocker: it means `requireMcpAuth` is not wrapping the handler. A `403` is a different failure: host validation rejected the request, so check that `tailscale serve` still forwards the `Host` header rather than chasing auth.
 
 - [ ] **Step 4: Prove discovery answers only for `/api/mcp`**
 
@@ -1255,6 +1269,28 @@ Expected: the first call answers, the second fails with `401` and pi offers to s
 
 Instant revocation is not part of it. Access tokens are stateless JWTs verified against the published JWKS, and `accessTokenExpiresIn` defaults to 3600 seconds, so deleting a session stops the *refresh* while a token already in a client's hands keeps reading and writing for up to an hour. The spec records that window instead of claiming a deleted user is rejected instantly. If an hour is too long, lower `accessTokenExpiresIn` in `auth.ts`: pi refreshes silently, so a shorter access token costs one round trip.
 
+- [ ] **Step 9: Prove recall degrades instead of failing when the model endpoint is down**
+
+```bash
+ssh zosma@devserver 'cp ~/.config/kosha-web.env ~/kosha-web.env.bak'
+ssh zosma@devserver "sed -i '/^KOSHA_ENDPOINT=/d' ~/.config/kosha-web.env && echo 'KOSHA_ENDPOINT=http://127.0.0.1:9/v1' >> ~/.config/kosha-web.env && grep -c '^KOSHA_ENDPOINT=' ~/.config/kosha-web.env"
+ssh zosma@devserver 'systemctl --user restart kosha-web && sleep 4 && systemctl --user is-active kosha-web'
+```
+
+Expected: `1`, then `active`. Port 9 is closed, so the embedder call fails fast and llama-swap is never touched.
+
+In pi run `mcp__kosha__recall` for `kosha mcp`.
+
+Expected: `kosha: recall unavailable (TypeError)` — text the model can read. `kosha recall: internal error` instead means `koshaDeps()` is outside the thunk in Task 3, which is the whole point of that task.
+
+Restore:
+
+```bash
+ssh zosma@devserver 'mv ~/kosha-web.env.bak ~/.config/kosha-web.env && systemctl --user restart kosha-web && sleep 4 && systemctl --user is-active kosha-web'
+```
+
+Expected: `active`, and the same `mcp__kosha__recall` returns memories again.
+
 Nothing is committed in this task.
 
 ---
@@ -1265,7 +1301,7 @@ Only after Task 12 passes. The server is live, so no machine is left without kos
 
 **Files:**
 - Delete: `extensions/kosha.ts`, `tests/extension.test.ts`
-- Modify: `package.json` (root), `docs/setup.md`, `web/README.deploy.md`, `AGENTS.md`, `README.md`
+- Modify: `package.json` (root), `docs/setup.md`, `web/README.deploy.md`, `AGENTS.md`, `README.md`, `CONTEXT.md`
 
 - [ ] **Step 1: Prove nothing else needs the extension's dependencies**
 
@@ -1353,6 +1389,9 @@ Adding the `jwt` and `mcp` plugins required a schema migration
 with the env loaded). Without it every auth request 500s with `SCHEMA_MISMATCH`,
 and a running service caches that failure — restart after migrating.
 
+Point agents at it with `pi mcp add kosha --url https://<host>/api/mcp`, then
+`pi mcp login kosha`.
+
 Verify after deploy:
 
 ```bash
@@ -1367,12 +1406,18 @@ regression.
 
 - [ ] **Step 6: Fix the files that still point at the extension**
 
-`AGENTS.md` lists it under Layout; `README.md` names it in the architecture list and again in the Web paragraph. Replace:
+`AGENTS.md` lists it under Layout; `README.md` names it in the architecture list, again in the Web paragraph, and in the tools table; `CONTEXT.md` cites the tool in its backfill line. Replace:
 
 - `AGENTS.md`: replace
   ``- extensions/kosha.ts — the pi extension (tool registration).``
   with
   ``- web/src/lib/mcp-tools.ts — the four MCP tools served at /api/mcp.``
+  and the `three tools` line under What this is: replace
+  ``one Postgres store, three tools (`kosha_remember`, `kosha_recall`,
+  `kosha_profile`). Harness-neutral — pi is the reference client, not the only one.``
+  with
+  ``one Postgres store, four tools (`whoami`, `recall`, `remember`, `profile`)
+  served over MCP. Harness-neutral — pi is the reference client, not the only one.``
 - `README.md` architecture item 2: replace
   ``2. **pi extension** (`extensions/kosha.ts`) — registers the three tools.``
   with
@@ -1381,6 +1426,15 @@ regression.
   ``It shares the same Postgres as the pi extension; the extension still talks to Postgres directly until phase 2, when it moves to the web API.``
   with
   ``It shares the same Postgres as the server library; agents reach kosha through the MCP server at `/api/mcp`, authenticated with OAuth, never with the DSN.``
+- `README.md` tools table: replace the `## Tools (pi client)` heading with `## Tools (MCP server)` and the three rows with
+  ``| `whoami` | Which entity this connection writes as |``,
+  ``| `remember` | Store one memory (deduped and supersession-checked) |``,
+  ``| `recall` | Hybrid vector + full-text search over the whole kosha |``,
+  ``| `profile` | Everything known about one person or agent |``
+- `CONTEXT.md` backfill line: replace
+  ``Distils each session through the same write path as `kosha_remember`.``
+  with
+  ``Distils each session through the same write path as the MCP `remember` tool.``
 
 - [ ] **Step 7: Everything green without the extension**
 
