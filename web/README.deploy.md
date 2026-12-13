@@ -106,10 +106,11 @@ Client registration is open (`allowUnauthenticatedClientRegistration`): any host
 on the tailnet can register a client, so the consent screen is the gate. Treat an
 unexpected consent prompt as phishing.
 
-`/.well-known/oauth-authorization-server/api/auth` and
-`/.well-known/openid-configuration/api/auth` are rewritten to the documents Better
+`/.well-known/oauth-authorization-server/api/auth` is rewritten to the AS metadata Better
 Auth serves under its own basePath, so a client that does RFC 8414 path insertion
-finds them. Both rewrite entries live in `web/next.config.ts`.
+finds it. The rewrite lives in `web/next.config.ts`. OIDC discovery
+(`/.well-known/openid-configuration/api/auth`) is not proxied: MCP clients use RFC
+8414, and Better Auth's own path still answers for anything that needs it.
 
 Verify after deploy:
 
