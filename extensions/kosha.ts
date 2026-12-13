@@ -8,7 +8,8 @@ import { createJudge, type Judge } from "../src/llm";
 import { profile } from "../src/profile";
 import { recall } from "../src/recall";
 import { remember } from "../src/remember";
-import { CATEGORIES, type Category } from "../src/types";
+import { DURABILITY_MIN } from "../src/validator";
+import { CATEGORIES, CATEGORY_DESCRIPTION, type Category } from "../src/types";
 
 export interface KoshaDeps {
   db: Db;
@@ -32,11 +33,6 @@ interface ToolContext {
   model?: { id?: string };
   sessionManager?: { getSessionId?: () => string };
 }
-
-const CATEGORY_DESCRIPTION =
-  "fact = durable fact, preference, or how things are done here; " +
-  "lesson = a mistake made and what not to do; " +
-  "howto = a procedure that was done and corrected, so the next agent does not redo the correction.";
 
 export function registerKosha(
   pi: ExtensionAPI,
@@ -110,6 +106,12 @@ export function registerKosha(
           { ...deps, provenance: provenanceFor(ctx) },
           params as { category: Category; content: string; entity?: string; kind?: "human" | "agent" },
         );
+        if (result.action === "rejected") {
+          return text(
+            `Not stored: durability ${result.probability.toFixed(2)} is below the ${DURABILITY_MIN} threshold. ` +
+              `Phrase it as durable knowledge if it really is — e.g. "we decided X because Y" — and try again.`,
+          );
+        }
         if (result.action === "duplicate") {
           return text(`Already known (memory ${result.id}); nothing stored.`);
         }

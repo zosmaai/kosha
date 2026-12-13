@@ -3,6 +3,8 @@
  * new dependencies, strict wire validation: every answer must be present,
  * type-matched, and in range — a NaN score would silently corrupt sorts.
  */
+import { DEFAULT_DECISION_TIMEOUT_MS } from "./config";
+
 export type DecisionQuestion =
   | { id: string; type: "noul"; instructions: string }
   | { id: string; type: "choice"; instructions: string; criteria: Record<string, null> }
@@ -11,6 +13,18 @@ export type DecisionQuestion =
 /** After any failure, skip calls for this long so a dead endpoint costs one timeout per minute. */
 const BREAKER_MS = 60_000;
 let breakerOpenUntil = 0;
+
+/** Resolve the decision target from config; throws when the layer is disabled. */
+export function decisionTarget(cfg: {
+  decisionEndpoint?: string;
+  decisionTimeoutMs?: number;
+}): { endpoint: string; timeoutMs: number } {
+  if (!cfg.decisionEndpoint) throw new Error("decision endpoint not configured");
+  return {
+    endpoint: cfg.decisionEndpoint,
+    timeoutMs: cfg.decisionTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS,
+  };
+}
 
 export async function decide(
   endpoint: string,
