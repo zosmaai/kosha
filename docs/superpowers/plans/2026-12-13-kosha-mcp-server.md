@@ -1500,7 +1500,11 @@ git tag v0.2.0 && git push origin phase-2/extension-api-mode --tags
 
 Publishing to npm is optional: the dashboard imports `src/` through the workspace, and no client needs the package any more. Publish only if some machine still installs it for `scripts/`.
 
-- [ ] **Step 2: Migrate every team machine**
+- [ ] **Step 2: Create each teammate's user in the dashboard first**
+
+Google sign-in only links to a pre-created user (`emailVerified = true`); an unknown account is rejected. An admin (any signed-in user) adds each teammate on the dashboard's `/users` page — email, name, entity. The very first user comes from `npm run add-user -w web -- --email … --name … --entity …` on devserver.
+
+- [ ] **Step 3: Migrate every team machine**
 
 On each machine that ran the extension:
 
@@ -1511,7 +1515,7 @@ pi mcp login kosha
 
 Then remove the now-dead client config from `~/.pi/agent/settings.json` (the `kosha` key with `dsn`, `endpoint`, `llmModel`, `embeddingModel`, `self`, `agentNames`). Nothing reads it.
 
-- [ ] **Step 3: Confirm nobody writes through the old path**
+- [ ] **Step 4: Confirm nobody writes through the old path**
 
 ```bash
 ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN" -At -c \
@@ -1519,6 +1523,22 @@ ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; psql "$KOSHA_DSN
 ```
 
 Expected: `0`. Any row without `by` came from the extension. Talk to that machine before closing the database.
+
+- [ ] **Step 5: Backfill each teammate's session history (agent-run)**
+
+Per migrated machine, with the human's explicit consent (sessions are their full work history). The teammate signs in, opens `/setup`, generates an upload token, and their pi agent runs the bootstrap after `pi mcp login kosha` succeeds (spec: `docs/superpowers/specs/2026-12-14-kosha-session-upload.md`). The entity comes from the upload token, never the client. Raw logs are never stored — staging is deleted after the backfill run.
+
+```bash
+# from the teammate's machine — the agent runs these after login
+KOSHA_UPLOAD_TOKEN=<token from /setup> bash <(curl -fsSL https://devserver.tail3ff43a.ts.net:8791/bootstrap.sh)
+# admin, on devserver — backfill, then clean staging
+ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha && npm run backfill -- --sessions "$HOME/kosha-staging/<entity>/**/*.jsonl" --entity <entity>'
+ssh zosma@devserver 'rm -rf ~/kosha-staging/<entity>'
+```
+
+No SSH keys needed on teammate machines — the upload is HTTPS with a per-user token. (Machines that do have SSH access can still use the older `rsync -a ~/.pi/agent/sessions/ zosma@devserver:kosha-staging/<entity>/` path.) The backfill runs from the existing devserver checkout at `~/code/kosha`.
+
+Run only after step 4 passes: backfill writes no `by` provenance, so it would trip the old-path check.
 
 Lockdown itself (closing port 5435 on the tailnet) is the spec's rollout step 5 and stays out of this plan: `docker inspect company-brain-db` has to show a named data volume before the container can be recreated with `-p 127.0.0.1:5435:5432`, and that check belongs in its own change rather than at the tail end of a migration plan.
 
