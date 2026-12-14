@@ -25,6 +25,18 @@ CREATE INDEX IF NOT EXISTS memories_hnsw  ON memories USING hnsw (embedding vect
 CREATE INDEX IF NOT EXISTS memories_fts   ON memories USING gin (tsv);
 CREATE INDEX IF NOT EXISTS memories_scope ON memories (entity_id, category, status);
 
+-- Dashboard upload tokens (session upload spec 2026-12-14). Hashed at rest.
+CREATE TABLE IF NOT EXISTS upload_tokens (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id      text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  token_hash   text NOT NULL UNIQUE,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  revoked_at   timestamptz,
+  last_used_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS upload_tokens_user ON upload_tokens (user_id);
+
 -- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
 -- Applies to new connections; the kosha user is the database owner and superuser.
 DO $$ BEGIN
