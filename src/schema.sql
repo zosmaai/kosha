@@ -37,6 +37,24 @@ CREATE TABLE IF NOT EXISTS upload_tokens (
 
 CREATE INDEX IF NOT EXISTS upload_tokens_user ON upload_tokens (user_id);
 
+-- Per-file backfill state: which session files an entity has already processed.
+-- Keyed by content hash so renames/moves don't double-process; failed files stay
+-- reprocessable. Counts are per-processing-run evidence of what a file yielded.
+CREATE TABLE IF NOT EXISTS backfilled_files (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entity_id    uuid NOT NULL REFERENCES entities(id),
+  sha256       text NOT NULL,
+  path         text NOT NULL,
+  session_id   text,
+  inserted     integer NOT NULL DEFAULT 0,
+  superseded   integer NOT NULL DEFAULT 0,
+  duplicate    integer NOT NULL DEFAULT 0,
+  rejected     integer NOT NULL DEFAULT 0,
+  failed       boolean NOT NULL DEFAULT false,
+  processed_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (entity_id, sha256)
+);
+
 -- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
 -- Applies to new connections; the kosha user is the database owner and superuser.
 DO $$ BEGIN

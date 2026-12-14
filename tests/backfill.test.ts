@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runBackfill } from "../scripts/backfill";
@@ -55,7 +56,7 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 1, superseded: 0, duplicates: 0, rejected: 0, failed: 0 });
+    expect(summary).toEqual({ inserted: 1, superseded: 0, duplicates: 0, rejected: 0, failed: 0, skipped: 0 });
     const insert = d.db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
     const provenance = JSON.parse(String(insert?.params?.[4]));
     expect(provenance.session_id).toBe("sess-1");
@@ -112,7 +113,7 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 0, superseded: 1, duplicates: 1, rejected: 0, failed: 0 });
+    expect(summary).toEqual({ inserted: 0, superseded: 1, duplicates: 1, rejected: 0, failed: 0, skipped: 0 });
   });
 
   it("skips a failed session and rethrows nothing", async () => {
@@ -140,7 +141,7 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 0 });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 0, skipped: 0 });
   });
 
   it("chunk-validates candidates in batches of ten", async () => {
@@ -176,7 +177,7 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 1, failed: 0 });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 1, failed: 0, skipped: 0 });
     expect(lines.some((l) => l.includes("rejected") && l.includes("0.20"))).toBe(true);
   });
 
@@ -193,7 +194,7 @@ describe("runBackfill", () => {
       dryRun: false,
       machine: "omarchy",
     });
-    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 1 });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 1, skipped: 0 });
     // A file whose chunk failed must not also print "ok <file>" (review 9).
     expect(lines.some((l) => l.startsWith("ok"))).toBe(false);
   });
@@ -219,5 +220,90 @@ describe("runBackfill", () => {
     expect(lines.some((l) => l.includes("[dry-run] howto: keep me"))).toBe(true);
     expect(lines.some((l) => l.includes("rejected") && l.includes("drop me"))).toBe(true);
     expect(d.db.calls.some((c) => c.sql.includes("INSERT INTO memories"))).toBe(false);
+  });
+
+  it("skips files whose hash is already recorded", async () => {
+    const lines: string[] = [];
+    let distilled = 0;
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("FROM backfilled_files")) return [{ "?column?": 1 }];
+      return [];
+    });
+    const d = {
+      ...deps([], { db }),
+      distill: async () => {
+        distilled += 1;
+        return [];
+      },
+      log: (line: string) => lines.push(line),
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary.skipped).toBe(1);
+    expect(distilled).toBe(0);
+    expect(lines.some((l) => l.includes("already processed"))).toBe(true);
+  });
+
+  it("records what each file yielded", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
+      return [];
+    });
+    const d = deps([{ category: "fact", content: "a" }], { db });
+    await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    const rec = db.calls.find((c) => c.sql.includes("INSERT INTO backfilled_files"));
+    expect(rec).toBeDefined();
+    const sha = createHash("sha256").update(goodSession).digest("hex");
+    expect(rec!.params![1]).toBe(sha);
+    expect(rec!.params![3]).toBe("sess-1");
+    expect(rec!.params![4]).toBe(1); // inserted
+    expect(rec!.params![8]).toBe(false); // failed
+  });
+
+  it("records failed files as failed so they stay reprocessable", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("FROM backfilled_files")) expect(sql).toContain("NOT failed");
+      return [];
+    });
+    const d = {
+      ...deps([], { db }),
+      distill: async () => {
+        throw new Error("llm down");
+      },
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("bad.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary.failed).toBe(1);
+    const rec = db.calls.find((c) => c.sql.includes("INSERT INTO backfilled_files"));
+    expect(rec!.params![8]).toBe(true);
+  });
+
+  it("dry run records nothing", async () => {
+    const db = new FakeDb(() => []);
+    const d = deps([{ category: "fact", content: "a" }], { db });
+    await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: true,
+      machine: "omarchy",
+    });
+    expect(db.calls.some((c) => c.sql.includes("INSERT INTO backfilled_files"))).toBe(false);
   });
 });

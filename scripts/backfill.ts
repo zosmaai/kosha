@@ -1,4 +1,5 @@
 import { globSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { basename } from "node:path";
 import { loadConfig, type KoshaConfig } from "../src/config";
@@ -37,6 +38,7 @@ export interface BackfillSummary {
   duplicates: number;
   rejected: number;
   failed: number;
+  skipped: number;
 }
 
 export async function runBackfill(
@@ -44,14 +46,74 @@ export async function runBackfill(
   options: BackfillOptions,
 ): Promise<BackfillSummary> {
   const log = deps.log ?? ((line: string) => console.log(line));
-  const summary: BackfillSummary = { inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 0 };
+  const summary: BackfillSummary = { inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 0, skipped: 0 };
+
+  const resolveEntityId = async (): Promise<string | null> => {
+    const rows = await deps.db.query<{ id: string }>("SELECT id FROM entities WHERE name = $1", [options.entity]);
+    return rows[0]?.id ?? null;
+  };
+  let entityId = await resolveEntityId();
+
+  // Record what a file yielded; tracking is best-effort and never fails the run.
+  const record = async (
+    file: string,
+    sha: string,
+    sessionId: string | null,
+    before: BackfillSummary,
+    failed: boolean,
+  ): Promise<void> => {
+    if (options.dryRun) return;
+    if (!entityId) entityId = await resolveEntityId();
+    if (!entityId) return;
+    try {
+      await deps.db.query(
+        `INSERT INTO backfilled_files (entity_id, sha256, path, session_id, inserted, superseded, duplicate, rejected, failed)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (entity_id, sha256) DO UPDATE SET
+           path = EXCLUDED.path, session_id = EXCLUDED.session_id,
+           inserted = EXCLUDED.inserted, superseded = EXCLUDED.superseded,
+           duplicate = EXCLUDED.duplicate, rejected = EXCLUDED.rejected,
+           failed = EXCLUDED.failed, processed_at = now()`,
+        [
+          entityId,
+          sha,
+          basename(file),
+          sessionId,
+          summary.inserted - before.inserted,
+          summary.superseded - before.superseded,
+          summary.duplicates - before.duplicates,
+          summary.rejected - before.rejected,
+          failed,
+        ],
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log(`tracking failed for ${file}: ${message}`);
+    }
+  };
 
   for (const file of options.files) {
+    const before = { ...summary };
+    let sha = "";
     try {
-      const doc = parseSessionText(readFileSync(file, "utf8"), basename(file, ".jsonl"));
+      const content = readFileSync(file, "utf8");
+      sha = createHash("sha256").update(content).digest("hex");
+      if (entityId && !options.dryRun) {
+        const seen = await deps.db.query(
+          "SELECT 1 FROM backfilled_files WHERE entity_id = $1 AND sha256 = $2 AND NOT failed",
+          [entityId, sha],
+        );
+        if (seen.length > 0) {
+          summary.skipped += 1;
+          log(`skip ${file}: already processed`);
+          continue;
+        }
+      }
+      const doc = parseSessionText(content, basename(file, ".jsonl"));
       const chunks = chunkText(doc.text);
       if (chunks.length === 0) {
         log(`skip ${file}: no transcript text`);
+        await record(file, sha, doc.sessionId, before, false);
         continue;
       }
 
@@ -114,10 +176,12 @@ export async function runBackfill(
         }
       }
       if (!chunkFailed) log(`ok ${file}: ${doc.sessionId}`);
+      await record(file, sha, doc.sessionId, before, chunkFailed);
     } catch (error) {
       summary.failed += 1;
       const message = error instanceof Error ? error.message : String(error);
       log(`failed ${file}: ${message}`);
+      if (sha) await record(file, sha, null, before, true);
     }
   }
 
@@ -160,7 +224,8 @@ async function main(): Promise<void> {
     );
     console.log(
       `done: ${summary.inserted} inserted, ${summary.superseded} superseded, ` +
-        `${summary.duplicates} duplicate, ${summary.rejected} rejected, ${summary.failed} failed`,
+        `${summary.duplicates} duplicate, ${summary.rejected} rejected, ${summary.failed} failed, ` +
+        `${summary.skipped} skipped`,
     );
   } finally {
     await db.close();
