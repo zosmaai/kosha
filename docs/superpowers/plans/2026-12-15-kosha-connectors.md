@@ -445,14 +445,19 @@ import { fileURLToPath } from "node:url";
 const ENGINE = join(fileURLToPath(new URL(".", import.meta.url)), "..", "connectors", "sync.mjs");
 
 function sandbox(): string {
-  return mkdtempSync(join(tmpdir(), "kosha-sync-"));
+  const root = mkdtempSync(join(tmpdir(), "kosha-sync-"));
+  // The engine exits at the config gate without sync.json — write a dummy config.
+  mkdirSync(join(root, ".config", "kosha"), { recursive: true });
+  writeFileSync(join(root, ".config", "kosha", "sync.json"), JSON.stringify({ koshaUrl: "http://x.invalid", token: "t" }));
+  return root;
 }
 
-function run(root: string, args: string[], uploads: { status: number }[] = []): string {
+function run(root: string, args: string[]): string {
   // The engine resolves its home from KOSHA_SYNC_HOME so tests never touch ~/.config.
+  // DRY_RUN keeps the config-gated upload path from making real network calls.
   return execFileSync(process.execPath, [ENGINE, ...args], {
     encoding: "utf8",
-    env: { ...process.env, KOSHA_SYNC_HOME: root },
+    env: { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DRY_RUN: "1" },
   });
 }
 
@@ -462,14 +467,10 @@ describe("sync engine", () => {
     mkdirSync(join(root, "sess"), { recursive: true });
     const file = join(root, "sess", "s1.jsonl");
     writeFileSync(file, '{"type":"message"}\n');
-    mkdirSync(join(root, "uploads"), { recursive: true });
-    const out = join(root, "uploads", "last.tar");
-    // KOSHA_SYNC_TAR_DUMP lets tests capture the archive instead of posting it.
-    run(root, ["ship", "--harness", "claude", "--file", file], );
+    run(root, ["ship", "--harness", "claude", "--file", file]);
     expect(existsSync(join(root, ".config", "kosha", "sync-state.json"))).toBe(true);
     const state = JSON.parse(readFileSync(join(root, ".config", "kosha", "sync-state.json"), "utf8"));
     expect(state.files["claude/s1.jsonl"]).toMatch(/^[0-9a-f]{64}$/);
-    void out;
   });
 
   it("ship is idempotent: unchanged file is not re-uploaded", () => {
@@ -495,7 +496,8 @@ describe("sync engine", () => {
       env: { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DUMP: dump },
     });
     const listing = execFileSync("tar", ["-tzf", dump], { encoding: "utf8" });
-    expect(listing.trim()).toBe("pi/s1.jsonl");
+    // tar lists the directory entry too — assert on the member, not exact equality.
+    expect(listing).toContain("pi/s1.jsonl");
   });
 
   it("sweep is throttled to once per day", () => {
@@ -740,7 +742,7 @@ and delete the now-unused `makeArchive` function. (`makeArchive` and `shipEntrie
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run tests/connectors.test.ts`
-Expected: PASS (4 tests). If the "sweep is throttled" test fails because `scanStore` finds real sessions in the test sandbox root, that is fine — the sandbox is empty, so `nothing new` prints and the throttle logic still runs first.
+Expected: PASS (4 tests). Tests 2–4 set `KOSHA_SYNC_DRY_RUN` inline; test 1 inherits it from `run()`.
 
 - [ ] **Step 5: Commit**
 
@@ -1040,6 +1042,8 @@ git commit -m "feat(connectors): opencode adapter — materialize sessions to JS
 **Files:**
 - Create: `scripts/nightly-sweep.sh`, `docs/connectors-runbook.md`
 
+**Depends on:** Task 3 (`--format` flag) and Task 4 (`--cleanup` flag).
+
 - [ ] **Step 1: Write the sweep script**
 
 `scripts/nightly-sweep.sh` (chmod +x):
@@ -1079,7 +1083,7 @@ echo '{"type":"session","id":"x","cwd":"/"}' > "$STAGING/arjun/pi/s.jsonl"
 KOSHA_STAGING_DIR="$STAGING" npm run backfill -- --entity arjun --format pi --sessions "$STAGING/arjun/pi/*.jsonl" --dry-run
 ```
 
-Expected: backfill runs and reports on the file (dry-run, so nothing is deleted).
+Expected: backfill runs and reports on the file (dry-run, so nothing is deleted). Note: `--dry-run` still resolves the entity against the DB, so export `KOSHA_DSN` first (docs/setup.md §3).
 
 - [ ] **Step 3: Write the runbook**
 
