@@ -14,6 +14,33 @@ Recorded from the live app (fictional entities; the graph is real data from a th
 
 ![kosha memory graph demo](web/public/demo.gif)
 
+## Install
+
+Kosha serves your tailnet only. Get on it first:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh && tailscale up
+```
+
+Then add the memory tools (`whoami`, `remember`, `recall`, `profile`) to your
+harness — one browser sign-in with your company Google account:
+
+```bash
+# pi
+pi mcp add kosha --url https://<server>:8791/api/mcp && pi mcp login kosha
+
+# claude code
+claude mcp add --transport http kosha https://<server>:8791/api/mcp   # then /mcp → Authenticate
+
+# opencode
+opencode mcp add kosha --url https://<server>:8791/api/mcp            # then /mcps → sign in
+```
+
+`<server>` is the MagicDNS name or tailnet IP of the machine running kosha web.
+Not on your tailnet? Run your own instance — see
+[docs/install.md](docs/install.md) for tailscale, headless sign-in and the
+session-connector install.
+
 ## What it stores
 
 Only durable, reusable knowledge — never a transcript firehose. Every memory is
@@ -108,7 +135,7 @@ npm run add-user -w web -- --email someone@zosma.ai --name "Someone" --entity so
 
 ## Setup
 
-See [docs/setup.md](docs/setup.md).
+Client install: [docs/install.md](docs/install.md). Server setup: [docs/setup.md](docs/setup.md).
 
 ## Development
 
