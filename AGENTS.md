@@ -27,6 +27,7 @@ served over MCP. Harness-neutral — pi is the reference client, not the only on
 ## Layout
 
 - `src/` — config, db schema, embedder, llm judge, remember/recall/profile.
+- `connectors/` — session sync engine (`sync.mjs`), installer, per-harness adapters; runbook `docs/connectors-runbook.md`.
 - `web/src/lib/mcp-tools.ts` — the four MCP tools served at /api/mcp.
 - `scripts/` — `migrate.ts` (DDL), `backfill.ts` (mine session JSONL).
 - `tests/` — unit tests, no database required.
