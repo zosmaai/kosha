@@ -1,47 +1,121 @@
 "use client";
 
-import { useState } from "react";
-import { GraphCanvas } from "@/components/graph-canvas";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useEffect, useMemo, useState } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
+import { EntityFilter, type EntityStat } from "@/components/entity-filter";
+import { GraphCanvas, type CanvasPick } from "@/components/graph-canvas";
+import { MemoryDetail } from "@/components/memory-detail";
+import { Card } from "@/components/ui/card";
+import { buildGraphData, CATEGORY_COLORS, entityColors, type GraphMemory } from "@/lib/graph";
 
-export type MapRow = {
-  id: string;
-  category: string;
-  content: string;
-  date: string;
-  model: string | null;
-  session: string | null;
-};
+const CATEGORIES = [
+  { key: "fact", label: "Facts" },
+  { key: "lesson", label: "Lessons" },
+  { key: "howto", label: "How-to" },
+] as const;
+const MAP_PER_COLUMN = 80;
+const NO_MEMORIES: GraphMemory[] = [];
 
-export type MapTotals = Record<string, number>;
+const chip = (on: boolean) =>
+  `flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] transition-colors ${
+    on ? "border-primary/40 bg-primary/10 text-foreground" : "border-border text-muted-foreground/70 hover:text-foreground"
+  }`;
 
-const COLUMNS = ["fact", "lesson", "howto"] as const;
-
-export function GraphCard({
-  mix,
-  rows,
-  totals,
-}: {
-  mix: { key: string; label: string; color: string }[];
-  rows: MapRow[];
-  totals: MapTotals;
-}) {
+export function GraphCard({ entities }: { entities: EntityStat[] }) {
+  const colors = useMemo(() => entityColors(entities), [entities]);
+  const [selected, setSelected] = useState(() => entities.map((e) => e.id));
+  const [categories, setCategories] = useState<string[]>(CATEGORIES.map((c) => c.key));
+  const [activeOnly, setActiveOnly] = useState(true);
   const [view, setView] = useState<"orbit" | "map">("orbit");
-  const [picked, setPicked] = useState<string | null>(null);
+  const [full, setFull] = useState(false);
+  const [pick, setPick] = useState<CanvasPick>(null);
+  const [loaded, setLoaded] = useState<{ key: string; memories: GraphMemory[]; failed: boolean } | null>(null);
 
-  const selected = rows.find((row) => row.id === picked) ?? null;
+  // Fetch whenever the entity set or the active filter changes; superseded rows are only loaded on demand.
+  const none = selected.length === 0;
+  const selectedKey = selected.length === entities.length ? "" : [...selected].sort().join(",");
+  const key = `${selectedKey}|${activeOnly}`;
+  const state = none ? "ready" : loaded?.key !== key ? "loading" : loaded.failed ? "error" : "ready";
+  useEffect(() => {
+    if (none) return;
+    const abort = new AbortController();
+    const params = new URLSearchParams({ active: activeOnly ? "1" : "0" });
+    if (selectedKey) params.set("entities", selectedKey);
+    fetch(`/api/graph?${params}`, { signal: abort.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(`graph request failed: ${response.status}`);
+        return response.json();
+      })
+      .then((body) => setLoaded({ key, memories: body.memories ?? [], failed: false }))
+      .catch((cause) => {
+        if (!abort.signal.aborted) {
+          console.error(cause);
+          setLoaded({ key, memories: [], failed: true });
+        }
+      });
+    return () => abort.abort();
+  }, [key, selectedKey, activeOnly, none]);
+
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setFull(false);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = overflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [full]);
+
+  const shownEntities = useMemo(() => entities.filter((e) => selected.includes(e.id)), [entities, selected]);
+  // Rows from a previous selection stay until the new fetch lands, but never for a deselected entity (dangling links).
+  const shown = useMemo(() => {
+    const ids = new Set(selected);
+    return (loaded?.memories ?? NO_MEMORIES).filter((m) => ids.has(m.entity_id));
+  }, [loaded, selected]);
+  const graph = useMemo(
+    () => buildGraphData({ entities: shownEntities, memories: shown, entityColors: colors }, { entity: "", categories, activeOnly }),
+    [shownEntities, shown, colors, categories, activeOnly],
+  );
+  const plotted = graph.nodes.filter((n) => n.kind === "memory").length;
+  const available = shownEntities.reduce((sum, e) => sum + e.active + (activeOnly ? 0 : e.superseded), 0);
+
+  const byId = useMemo(() => new Map(shown.map((m) => [m.id, m])), [shown]);
+  const pickedMemory = pick?.kind === "memory" ? (byId.get(pick.id) ?? null) : null;
+  const pickedEntity =
+    pick?.kind === "entity"
+      ? (entities.find((e) => e.id === pick.id) ?? null)
+      : pickedMemory
+        ? (entities.find((e) => e.id === pickedMemory.entity_id) ?? null)
+        : null;
+  const showDetail = pickedMemory !== null || (pick?.kind === "entity" && pickedEntity !== null);
+
+  const toggleCategory = (key: string) =>
+    setCategories((current) => (current.includes(key) ? current.filter((c) => c !== key) : [...current, key]));
 
   return (
-    <Card className="gap-0 overflow-hidden py-0">
-      <CardHeader className="flex items-center justify-between border-b border-border px-4 py-2.5">
-        <CardTitle className="text-[9px] font-medium tracking-[0.2em] text-muted-foreground/80 uppercase">
-          Memory graph
-        </CardTitle>
+    <Card
+      className={`gap-0 overflow-hidden py-0 ${full ? "fixed inset-0 z-50 flex flex-col rounded-none border-0" : ""}`}
+    >
+      <div className="relative z-20 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <span className="hidden text-[10px] text-muted-foreground/60 sm:inline">
-            {view === "orbit" ? "drag to orbit · scroll to zoom" : "click a card to read it"}
+          <span className="text-[9px] font-medium tracking-[0.2em] text-muted-foreground/80 uppercase">Memory graph</span>
+          <span className="font-mono text-[10px] text-muted-foreground/60">
+            {state === "loading" ? "loading…" : `${plotted.toLocaleString("en")} of ${available.toLocaleString("en")}`}
           </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <EntityFilter entities={entities} colors={colors} selected={selected} onChange={setSelected} />
+          {CATEGORIES.map((c) => (
+            <button key={c.key} type="button" aria-pressed={categories.includes(c.key)} onClick={() => toggleCategory(c.key)} className={chip(categories.includes(c.key))}>
+              <span className="size-1.5 rounded-full" style={{ background: CATEGORY_COLORS[c.key] }} />
+              {c.label}
+            </button>
+          ))}
+          <button type="button" aria-pressed={!activeOnly} onClick={() => setActiveOnly((v) => !v)} className={chip(!activeOnly)}>
+            + superseded
+          </button>
           <div className="flex rounded-full border border-border p-0.5">
             {(["orbit", "map"] as const).map((mode) => (
               <button
@@ -53,100 +127,128 @@ export function GraphCard({
                   view === mode ? "bg-primary/15 text-primary" : "text-muted-foreground/70 hover:text-foreground"
                 }`}
               >
-                {mode === "orbit" ? "Orbit" : "Map"}
+                {mode}
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={() => setFull((v) => !v)}
+            aria-label={full ? "Exit full screen" : "Full screen"}
+            title={full ? "Exit full screen (Esc)" : "Full screen"}
+            className="flex size-7 items-center justify-center rounded-full border border-border text-muted-foreground hover:border-primary/40 hover:text-primary"
+          >
+            {full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+          </button>
         </div>
-      </CardHeader>
+      </div>
 
-      {view === "orbit" ? (
-        <CardContent className="relative h-[min(58vh,560px)] bg-[#0b0b0a] px-0">
-          <GraphCanvas />
-          <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-1.5">
-            {mix.map((item) => (
-              <span
-                key={item.key}
-                className="flex items-center gap-1.5 rounded-full border border-white/10 bg-black/40 px-2 py-0.5 text-[10px] text-white/70 backdrop-blur"
-              >
-                <span className={`size-1.5 rounded-full ${item.color}`} />
-                {item.label}
-              </span>
-            ))}
-          </div>
-        </CardContent>
-      ) : (
-        <CardContent className="px-0">
-          <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0">
-            {COLUMNS.map((category) => {
-              const column = rows.filter((row) => row.category === category);
-              const label = mix.find((m) => m.key === category);
-              return (
-                <div key={category} className="flex flex-col">
-                  <div className="flex items-baseline justify-between px-4 py-2.5">
-                    <span className="flex items-center gap-1.5 text-[10px] tracking-[0.16em] text-muted-foreground/80 uppercase">
-                      <span className={`size-1.5 rounded-full ${label?.color ?? ""}`} />
-                      {label?.label ?? category}
-                    </span>
-                    <span className="font-mono text-[10px] tabular-nums text-muted-foreground/60">
-                      {(totals[category] ?? 0).toLocaleString("en")}
-                    </span>
-                  </div>
-                  <div className="flex max-h-[42vh] flex-col gap-1.5 overflow-y-auto px-3 pb-3">
-                    {column.length === 0 ? (
-                      <p className="px-1 py-6 text-center text-[11px] text-muted-foreground/60">nothing here yet</p>
-                    ) : (
-                      column.map((row) => (
-                        <button
-                          key={row.id}
-                          type="button"
-                          onClick={() => setPicked(row.id)}
-                          aria-pressed={picked === row.id}
-                          className={`rounded-md border px-2.5 py-2 text-left transition-colors ${
-                            picked === row.id
-                              ? "border-primary/40 bg-primary/10"
-                              : "border-border/70 bg-card hover:border-border hover:bg-muted/40"
-                          }`}
-                        >
-                          <p className="line-clamp-2 text-[11.5px] leading-snug text-foreground/90">{row.content}</p>
-                          <p className="mt-1 truncate font-mono text-[9.5px] text-muted-foreground/50">{row.date}</p>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                  {column.length > 0 && (totals[category] ?? 0) > column.length ? (
-                    <p className="border-t border-border px-4 py-1.5 text-[9.5px] text-muted-foreground/50">
-                      newest {column.length.toLocaleString("en")} of {(totals[category] ?? 0).toLocaleString("en")}
-                    </p>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="border-t border-border px-4 py-3" aria-live="polite">
-            {selected ? (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="h-5 rounded-full px-2 text-[9.5px]">
-                    {selected.category}
-                  </Badge>
-                  <span className="truncate font-mono text-[10px] text-muted-foreground/60">
-                    {selected.date}
-                    {selected.model ? ` · ${selected.model}` : ""}
-                    {selected.session ? ` · ${selected.session}` : ""}
+      <div className={`flex min-h-0 ${full ? "flex-1" : "h-[min(66vh,660px)]"}`}>
+        <div className="relative min-w-0 flex-1 bg-black">
+          {view === "orbit" ? (
+            <>
+              <GraphCanvas data={graph} pickedId={pick?.id ?? null} onPick={setPick} />
+              <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-1.5">
+                {CATEGORIES.map((c) => (
+                  <span key={c.key} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 text-[10px] text-white/70 backdrop-blur">
+                    <span className="size-1.5 rounded-full" style={{ background: CATEGORY_COLORS[c.key], boxShadow: `0 0 8px ${CATEGORY_COLORS[c.key]}` }} />
+                    {c.label}
                   </span>
-                </div>
-                <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-foreground/90">
-                  {selected.content}
-                </p>
+                ))}
+                <span className="flex items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 text-[10px] text-white/70 backdrop-blur">
+                  <span className="h-px w-3 bg-[#ffc46b]" />
+                  supersedes
+                </span>
               </div>
-            ) : (
-              <p className="text-[11px] text-muted-foreground/60">Pick a card to read the whole memory.</p>
-            )}
-          </div>
-        </CardContent>
-      )}
+              <span className="pointer-events-none absolute right-3 bottom-3 hidden rounded-full border border-white/10 bg-black/45 px-2.5 py-0.5 text-[10px] text-white/55 backdrop-blur sm:block">
+                drag to orbit · scroll to zoom · click a node
+              </span>
+            </>
+          ) : (
+            <MapView memories={shown} categories={categories} pickedId={pick?.id ?? null} onPick={(id) => setPick({ kind: "memory", id })} />
+          )}
+          {none ? (
+            <p className="absolute inset-0 flex items-center justify-center text-[12px] text-white/50">
+              Select an entity to plot its memories.
+            </p>
+          ) : state === "error" ? (
+            <p className="absolute inset-0 flex items-center justify-center text-[12px] text-destructive">
+              Could not load the graph. Try again.
+            </p>
+          ) : state === "loading" ? (
+            <span className="absolute top-3 left-3 animate-pulse rounded-full border border-white/10 bg-black/45 px-2.5 py-0.5 text-[10px] text-white/60 backdrop-blur">
+              loading…
+            </span>
+          ) : null}
+        </div>
+
+        {showDetail ? (
+          <aside className={`${full ? "w-[420px]" : "w-[320px]"} shrink-0 overflow-y-auto border-l border-border bg-card`}>
+            <MemoryDetail
+              memory={pickedMemory}
+              entity={pickedEntity}
+              color={pickedEntity ? (colors[pickedEntity.id] ?? "#8b949e") : "#8b949e"}
+              successor={pickedMemory?.superseded_by ? (byId.get(pickedMemory.superseded_by) ?? null) : null}
+              onPick={(id) => setPick({ kind: "memory", id })}
+              onClose={() => setPick(null)}
+            />
+          </aside>
+        ) : null}
+      </div>
     </Card>
+  );
+}
+
+function MapView({
+  memories,
+  categories,
+  pickedId,
+  onPick,
+}: {
+  memories: GraphMemory[];
+  categories: string[];
+  pickedId: string | null;
+  onPick: (id: string) => void;
+}) {
+  const columns = CATEGORIES.filter((c) => categories.includes(c.key));
+  return (
+    <div className="absolute inset-0 grid divide-x divide-white/10 overflow-hidden" style={{ gridTemplateColumns: `repeat(${Math.max(columns.length, 1)}, minmax(0, 1fr))` }}>
+      {columns.map((column) => {
+        const rows = memories.filter((m) => m.category === column.key).reverse();
+        return (
+          <div key={column.key} className="flex min-h-0 flex-col">
+            <div className="flex items-baseline justify-between px-4 py-2.5">
+              <span className="flex items-center gap-1.5 text-[10px] tracking-[0.16em] text-white/70 uppercase">
+                <span className="size-1.5 rounded-full" style={{ background: CATEGORY_COLORS[column.key] }} />
+                {column.label}
+              </span>
+              <span className="font-mono text-[10px] text-white/40">{rows.length.toLocaleString("en")}</span>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-3">
+              {rows.slice(0, MAP_PER_COLUMN).map((row) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={() => onPick(row.id)}
+                  aria-pressed={pickedId === row.id}
+                  className={`rounded-md border px-2.5 py-2 text-left transition-colors ${
+                    pickedId === row.id ? "border-primary/50 bg-primary/10" : "border-white/10 bg-white/[0.03] hover:border-white/25"
+                  }`}
+                >
+                  <p className="line-clamp-3 text-[11.5px] leading-snug text-white/85">{row.content}</p>
+                  <p className="mt-1 font-mono text-[9.5px] text-white/35">
+                    {row.created_at ? new Date(row.created_at).toLocaleDateString("en", { day: "numeric", month: "short", year: "2-digit" }) : ""}
+                    {row.status === "superseded" ? " · superseded" : ""}
+                  </p>
+                </button>
+              ))}
+              {rows.length > MAP_PER_COLUMN ? (
+                <p className="px-1 py-2 text-center text-[10px] text-white/35">newest {MAP_PER_COLUMN} of {rows.length.toLocaleString("en")} loaded</p>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

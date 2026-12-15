@@ -1,0 +1,311 @@
+{
+  "id": "ec859766-695e-4ac9-af3c-aa9be587a8fe",
+  "title": "How kosha remembers",
+  "subtitle": "One curated Postgres store, four MCP tools, shared by people and agents",
+  "tag": "kosha",
+  "steps": [
+    [
+      1,
+      "Agents and people connect over OAuth"
+    ],
+    [
+      2,
+      "Writes pass a quality gate"
+    ],
+    [
+      3,
+      "Recall fuses vector and full-text search"
+    ]
+  ],
+  "steps_label": "Flow",
+  "columns": [
+    [
+      {
+        "id": "harness",
+        "title": "Agent harnesses",
+        "sub": "Equal citizens with people",
+        "step": 1,
+        "tiles": [
+          "pi",
+          "Claude Code",
+          "OpenCode"
+        ],
+        "footer": "Auth: OAuth, the token carries the entity"
+      },
+      {
+        "id": "connectors",
+        "title": "Session connectors",
+        "sub": "Ship finished sessions",
+        "tiles": [
+          {
+            "label": "sync.mjs",
+            "sub": "per-user cron"
+          },
+          {
+            "label": "Claude hook"
+          },
+          {
+            "label": "OpenCode plugin"
+          }
+        ],
+        "footer": "Auth: dashboard-issued upload token"
+      },
+      {
+        "id": "browser",
+        "title": "Browser",
+        "sub": "Company-domain sign-in",
+        "tiles": [
+          "Orbit graph",
+          "Memories",
+          "Profiles"
+        ]
+      }
+    ],
+    [
+      {
+        "id": "mcp",
+        "title": "MCP server",
+        "sub": "/api/mcp",
+        "tiles": [
+          "whoami",
+          "remember",
+          "recall",
+          "profile"
+        ],
+        "cols": 2,
+        "footer": "Any authenticated agent may write to any entity.\nBy: on the provenance is the audit trail."
+      },
+      {
+        "id": "upload",
+        "title": "Session upload",
+        "sub": "/api/upload-sessions",
+        "tiles": [
+          {
+            "label": "tar.gz of JSONL"
+          },
+          {
+            "label": "Staging dir"
+          }
+        ]
+      },
+      {
+        "id": "dash",
+        "title": "Dashboard",
+        "sub": "Next.js web app",
+        "tiles": [
+          "Graph API",
+          "People admin",
+          "Device approval"
+        ],
+        "footer": "Reads Postgres directly"
+      }
+    ],
+    [
+      {
+        "id": "backfill",
+        "title": "Backfill",
+        "sub": "scripts/backfill.ts",
+        "tiles": [
+          "Parse pi / claude / opencode",
+          "Distill candidates"
+        ],
+        "footer": "Re-runnable: skips files by sha256"
+      },
+      {
+        "id": "write",
+        "title": "Write path",
+        "sub": "remember()",
+        "step": 2,
+        "tiles": [
+          {
+            "label": "1 Validate",
+            "sub": "durable? right category?"
+          },
+          {
+            "label": "2 Embed"
+          },
+          {
+            "label": "3 Judge",
+            "sub": "duplicate or supersede?"
+          },
+          {
+            "label": "4 Insert",
+            "sub": "with provenance"
+          }
+        ],
+        "cols": 2
+      },
+      {
+        "id": "read",
+        "title": "Read path",
+        "sub": "recall()",
+        "step": 3,
+        "tiles": [
+          {
+            "label": "Vector",
+            "sub": "pgvector cosine"
+          },
+          {
+            "label": "Full text",
+            "sub": "tsvector"
+          },
+          {
+            "label": "RRF fusion"
+          },
+          {
+            "label": "Rerank top 20",
+            "sub": "optional",
+            "status": "trial"
+          }
+        ],
+        "cols": 2,
+        "footer": "Falls back to full-text if embeddings are down"
+      }
+    ],
+    [
+      {
+        "id": "pg",
+        "title": "Postgres + pgvector",
+        "sub": "The single store",
+        "tone": "accent",
+        "tiles": [
+          "entities",
+          "memories",
+          "upload_tokens",
+          "backfilled_files"
+        ],
+        "cols": 2,
+        "sections": [
+          {
+            "card": {
+              "title": "Every memory",
+              "rows": [
+                [
+                  "category",
+                  "fact | lesson | howto"
+                ],
+                [
+                  "status",
+                  "active | superseded"
+                ],
+                [
+                  "superseded_by",
+                  "link to the replacement"
+                ],
+                [
+                  "provenance",
+                  "session, model, machine, by"
+                ]
+              ]
+            }
+          }
+        ],
+        "footer": "Invariant: supersede, never delete"
+      },
+      {
+        "id": "models",
+        "title": "Model endpoints",
+        "sub": "OpenAI-compatible, configured explicitly",
+        "tiles": [
+          {
+            "label": "Embeddings"
+          },
+          {
+            "label": "Chat judge + distiller"
+          },
+          {
+            "label": "Decision model",
+            "sub": "opt-in, calibrated",
+            "status": "trial"
+          }
+        ]
+      }
+    ]
+  ],
+  "groups": [
+    {
+      "id": "web",
+      "label": "kosha web",
+      "members": [
+        "mcp",
+        "upload",
+        "dash"
+      ],
+      "sub": "Next.js, over the tailnet"
+    },
+    {
+      "id": "core",
+      "label": "kosha core (src/)",
+      "members": [
+        "backfill",
+        "write",
+        "read"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "id": "l-harness-mcp",
+      "from": "harness",
+      "to": "mcp",
+      "label": "MCP"
+    },
+    {
+      "id": "l-conn-upload",
+      "from": "connectors",
+      "to": "upload",
+      "label": "archive"
+    },
+    {
+      "id": "l-browser-dash",
+      "from": "browser",
+      "to": "dash",
+      "label": "HTTPS"
+    },
+    {
+      "id": "l-mcp-write",
+      "from": "mcp",
+      "to": "write",
+      "label": "remember"
+    },
+    {
+      "id": "l-mcp-read",
+      "from": "mcp",
+      "to": "read",
+      "label": "recall"
+    },
+    {
+      "id": "l-upload-backfill",
+      "from": "upload",
+      "to": "backfill",
+      "label": "staged"
+    },
+    {
+      "id": "l-backfill-write",
+      "from": "backfill",
+      "to": "write",
+      "label": "same gate",
+      "start": "bottom",
+      "end": "top"
+    },
+    {
+      "id": "l-write-pg",
+      "from": "write",
+      "to": "pg",
+      "label": "insert / supersede"
+    },
+    {
+      "id": "l-read-pg",
+      "from": "read",
+      "to": "pg",
+      "label": "hybrid search"
+    },
+    {
+      "id": "l-write-models",
+      "from": "write",
+      "to": "models",
+      "label": "embed, judge",
+      "lane": "bottom"
+    }
+  ]
+}
