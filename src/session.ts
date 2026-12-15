@@ -49,6 +49,28 @@ export function parseSessionText(raw: string, fallbackId: string): SessionDoc {
   return { sessionId, cwd, model, text: parts.join("\n\n") };
 }
 
+/** claude code session JSONL → SessionDoc. Text blocks only; tool_use,
+ *  tool_result, isMeta and summary entries are skipped. Invalid lines are skipped. */
+export function parseClaudeText(raw: string, fallbackId: string): SessionDoc {
+  const parts: string[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: Record<string, unknown>;
+    try {
+      entry = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (entry.type !== "user" && entry.type !== "assistant") continue;
+    const message = entry.message as { role?: string; content?: unknown } | undefined;
+    const role = message?.role;
+    if (role !== "user" && role !== "assistant") continue;
+    const content = textOf(message?.content).trim();
+    if (content) parts.push(`${role}: ${content}`);
+  }
+  return { sessionId: fallbackId, cwd: "", model: null, text: parts.join("\n\n") };
+}
+
 /** Split on paragraph boundaries, hard-splitting any paragraph over the cap. */
 export function chunkText(text: string, maxChars = 60_000): string[] {
   const chunks: string[] = [];
