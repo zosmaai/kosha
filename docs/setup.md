@@ -61,3 +61,39 @@ curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/js
 `embeddingDim` is baked into the schema: changing the embedding model to one
 with a different dimension needs a fresh table (or an `ALTER TABLE` rewrite) —
 decide the model before the first write.
+
+## 4. Session connectors (teammates)
+
+The connectors back up and sync your agent session transcripts (pi, claude code,
+opencode) to the server. Engine: `connectors/sync.mjs`; installer:
+`connectors/install.sh`. Ops detail lives in `docs/connectors-runbook.md`.
+
+1. Get an upload token on the dashboard `/setup` page (Connect).
+2. From a clone of the repo, run:
+
+   ```bash
+   bash connectors/install.sh
+   ```
+
+   It writes `~/.config/kosha/sync.json` (0600), copies the engine, and kicks a
+   detached full backup of everything already on disk.
+3. Install the per-harness adapters (the installer prints these lines too):
+   - **pi:** `pi install <repo>/connectors/pi`
+   - **claude code:** `claude plugin marketplace add zosmaai/kosha && claude plugin install kosha-sync`
+   - **opencode:** `cp connectors/opencode/kosha-sync.ts ~/.config/opencode/plugin/kosha-sync.ts`
+
+Env vars:
+
+| Var | Where | Meaning |
+|---|---|---|
+| `KOSHA_URL` | client | Server base URL. Installer default `https://devserver.tail3ff43a.ts.net:8791`; persisted as `koshaUrl` in `~/.config/kosha/sync.json`. |
+| `KOSHA_UPLOAD_TOKEN` | client | Upload token from `/setup`. The installer reads it from the env or prompts on a tty. |
+| `KOSHA_SYNC_HOME` | client | Engine state root (test hook); defaults to the home directory. |
+| `KOSHA_SYNC_DRY_RUN` | client | Print instead of upload (test hook). |
+| `KOSHA_SYNC_DUMP` | client | Write the tarball to this path (test hook). |
+| `KOSHA_STAGING_DIR` | server | Nightly-sweep staging root; defaults `~/kosha-staging`. |
+
+Backfill flags for connector staging: `--format pi|claude|opencode` (default
+`pi`; the nightly sweep routes each `<entity>/<harness>/` dir to the matching
+format) and `--cleanup` (unlink files recorded as processed; files whose
+distillation failed stay and retry on the next run).
