@@ -10,7 +10,11 @@ export default function (pi: ExtensionAPI) {
   // block the harness, and the 1.5s-class shutdown window is not ours to spend.
   pi.on("session_shutdown", () => {
     try {
-      spawn(process.execPath, [ENGINE, "sweep"], { detached: true, stdio: "ignore" }).unref();
+      const child = spawn(process.execPath, [ENGINE, "sweep"], { detached: true, stdio: "ignore" });
+      // Spawn failures (EAGAIN/EMFILE, missing binary) surface as an async
+      // error event, not a throw — handle it before unref or it goes unhandled.
+      child.on("error", () => {});
+      child.unref();
     } catch {
       // fail-open
     }
