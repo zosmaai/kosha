@@ -7,4 +7,4 @@ COPY . .
 RUN npm run build -w web
 EXPOSE 8791
 RUN npx -y auth@1.7.30 --version >/dev/null 2>&1 || true
-CMD sh -c "npx -y auth@1.7.30 migrate --config ./src/lib/auth.ts -y && npm run migrate && npm run start -w web -- -p 8791"
+CMD sh -c "cd web && npx -y auth@1.7.30 migrate --config ./src/lib/auth.ts -y && cd .. && npm run migrate && npm run start -w web -- -p 8791"
