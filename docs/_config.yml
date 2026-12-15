@@ -2,5 +2,7 @@ remote_theme: just-the-docs/just-the-docs
 color_scheme: dark
 plugins:
   - jekyll-relative-links
+exclude:
+  - superpowers
 aux_links:
   GitHub repository: https://github.com/zosmaai/kosha
