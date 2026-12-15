@@ -1,0 +1,6 @@
+remote_theme: just-the-docs/just-the-docs
+color_scheme: dark
+plugins:
+  - jekyll-relative-links
+aux_links:
+  GitHub repository: https://github.com/zosmaai/kosha

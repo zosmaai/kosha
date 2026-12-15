@@ -1,4 +1,7 @@
-# Install & connect
+---
+title: Install
+nav_order: 2
+---
 
 Everything a new machine needs: get on the network, add the memory tools to your
 harness, and (optionally) back up your session transcripts.

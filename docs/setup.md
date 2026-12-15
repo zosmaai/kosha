@@ -1,4 +1,7 @@
-# Setup
+---
+title: Setup reference
+nav_order: 6
+---
 
 ## 1. Database
 

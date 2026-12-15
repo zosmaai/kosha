@@ -135,7 +135,8 @@ npm run add-user -w web -- --email someone@zosma.ai --name "Someone" --entity so
 
 ## Setup
 
-Client install: [docs/install.md](docs/install.md). Server setup: [docs/setup.md](docs/setup.md).
+Full docs: <https://zosmaai.github.io/kosha/> — install, connect, users, server.
+In-repo: [docs/install.md](docs/install.md) · [docs/setup.md](docs/setup.md).
 
 ## Development
 

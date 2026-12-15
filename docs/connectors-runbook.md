@@ -1,4 +1,7 @@
-# Connectors runbook
+---
+title: Connectors runbook
+nav_order: 7
+---
 
 Install, coverage, and ops for the kosha session connectors (pi, claude code,
 opencode). Engine: `connectors/sync.mjs`; installer: `connectors/install.sh`.
