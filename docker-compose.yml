@@ -14,6 +14,8 @@ services:
       retries: 30
   app:
     build: .
+    volumes:
+      - secrets:/data
     depends_on:
       db:
         condition: service_healthy
@@ -28,3 +30,4 @@ services:
       - "${KOSHA_PORT:-8791}:8791"
 volumes:
   db:
+  secrets:
