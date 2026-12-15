@@ -59,8 +59,14 @@ describe("loadConfig", () => {
   it("throws naming every missing required key", () => {
     const cwd = project({ "kosha": { dsn: "postgres://x/db" } });
     expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) })).toThrow(
-      /endpoint.*llmModel.*embeddingModel.*embeddingDim/s,
+      /embeddingDim/s,
     );
+  });
+
+  it("boots without llm config — validated where used", () => {
+    const cwd = project({ "kosha": { dsn: "postgres://x/db", embeddingDim: 768 } });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
+    expect(cfg.endpoint).toBeUndefined();
   });
 
   it("does not require self", () => {
