@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -337,5 +337,31 @@ describe("runBackfill", () => {
       format: "opencode",
     });
     expect(summary.inserted).toBe(1);
+  });
+
+  it("cleanup unlinks processed files and keeps failed ones", async () => {
+    const okFile = sessionFile("ok.jsonl", goodSession);
+    const badFile = sessionFile("bad.jsonl", goodSession);
+    // The fake cannot see which file is being processed; instead drive failure
+    // through distill throwing on the second file:
+    let n = 0;
+    const d2 = {
+      ...deps([{ category: "fact" as const, content: "a" }]),
+      distill: async () => {
+        n += 1;
+        if (n === 2) throw new Error("llm down");
+        return [{ category: "fact" as const, content: "a" }];
+      },
+    };
+    const summary = await runBackfill(d2, {
+      files: [okFile, badFile],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+      cleanup: true,
+    });
+    expect(summary.failed).toBe(1);
+    expect(existsSync(okFile)).toBe(false); // processed → deleted
+    expect(existsSync(badFile)).toBe(true); // failed → kept for retry
   });
 });

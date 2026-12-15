@@ -1,4 +1,4 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { basename } from "node:path";
@@ -110,6 +110,7 @@ export async function runBackfill(
         if (seen.length > 0) {
           summary.skipped += 1;
           log(`skip ${file}: already processed`);
+          if (options.cleanup) rmSync(file, { force: true });
           continue;
         }
       }
@@ -121,6 +122,7 @@ export async function runBackfill(
       if (chunks.length === 0) {
         log(`skip ${file}: no transcript text`);
         await record(file, sha, doc.sessionId, before, false);
+        if (options.cleanup) rmSync(file, { force: true });
         continue;
       }
 
@@ -184,6 +186,7 @@ export async function runBackfill(
       }
       if (!chunkFailed) log(`ok ${file}: ${doc.sessionId}`);
       await record(file, sha, doc.sessionId, before, chunkFailed);
+      if (options.cleanup && !chunkFailed) rmSync(file, { force: true });
     } catch (error) {
       summary.failed += 1;
       const message = error instanceof Error ? error.message : String(error);
