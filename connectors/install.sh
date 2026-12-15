@@ -19,6 +19,9 @@ printf '{\n  "koshaUrl": "%s",\n  "token": "%s"\n}\n' "$(json_escape "$KOSHA_URL
 chmod 600 "$HOME/.config/kosha/sync.json"
 umask 022
 cp "$HERE/sync.mjs" "$HOME/.config/kosha/sync.mjs"
+# The opencode step printed below copies into this dir; create it so a fresh
+# machine's cp can't fail with "No such file or directory".
+mkdir -p "$HOME/.config/opencode/plugin"
 
 # Full backup, detached.
 ( node "$HOME/.config/kosha/sync.mjs" backup-all >/dev/null 2>&1 & ) &

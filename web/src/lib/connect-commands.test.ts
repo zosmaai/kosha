@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { harnessCommands, installCommand } from "./connect-commands";
 
@@ -22,5 +23,12 @@ describe("harnessCommands", () => {
         command: "cp connectors/opencode/kosha-sync.ts ~/.config/opencode/plugin/kosha-sync.ts",
       },
     ]);
+  });
+
+  it("each command appears verbatim in runbook §1", () => {
+    const runbook = readFileSync(new URL("../../../docs/connectors-runbook.md", import.meta.url), "utf8");
+    for (const h of harnessCommands()) {
+      expect(runbook).toContain(h.command);
+    }
   });
 });

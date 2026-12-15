@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Brand } from "@/components/brand";
@@ -70,6 +70,16 @@ function UserBlock({ user, initials }: { user: CurrentUser; initials: string }) 
 export function Shell({ user, children }: { user: CurrentUser; children: React.ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
+  // Close the mobile drawer when the viewport crosses to desktop — the drawer
+  // subtree is md:hidden, so state and render would otherwise disagree.
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = () => {
+      if (mq.matches) setNavOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const initials = (user.name || user.email || "?")
     .split(/[\s@.]+/)
     .filter(Boolean)
@@ -104,7 +114,7 @@ export function Shell({ user, children }: { user: CurrentUser; children: React.R
               <Menu className="size-4" aria-hidden="true" />
             </DrawerTrigger>
             <DrawerBackdrop className="bg-black/40" />
-            <DrawerContent className="flex h-dvh w-[232px] flex-col justify-between overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-5">
+            <DrawerContent className="flex h-dvh w-[232px] flex-col justify-between overflow-y-auto border-r border-sidebar-border border-y-0 border-l-0 bg-sidebar px-3 py-5 shadow-none">
               <DrawerTitle className="sr-only">Navigation</DrawerTitle>
               <div>
                 <Link href="/graph" className="block px-2 pt-1" onClick={() => setNavOpen(false)}>
