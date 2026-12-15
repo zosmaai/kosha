@@ -1,0 +1,6 @@
+{
+  "name": "kosha-sync",
+  "version": "0.1.0",
+  "description": "Ships Claude Code sessions to kosha company memory when a session ends.",
+  "license": "MIT"
+}
