@@ -72,36 +72,34 @@ export function SetupPanel({ mcpUrl }: { mcpUrl: string }) {
             Revoke all
           </Button>
         </div>
-        {freshToken ? (
-          <div className="flex flex-col gap-2">
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              Recommended — from a clone of the kosha repo, this installs the sync engine and kicks off a
-              full backup of everything already on disk:
-            </p>
-            <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed">
-              {installCommand(freshToken)}
-            </pre>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              Then install the adapter for each harness you use:
-            </p>
-            <Tabs defaultValue="pi">
-              <TabsList aria-label="Harness" className="flex gap-1">
-                {HARNESS_COMMANDS.map((h) => (
-                  <TabsTab key={h.id} value={h.id} className="rounded-md px-2.5 py-1 text-[12px]">
-                    {h.label}
-                  </TabsTab>
-                ))}
-              </TabsList>
+        <div className="flex flex-col gap-2">
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            Recommended — from a clone of the kosha repo, this installs the sync engine and kicks off a
+            full backup of everything already on disk:
+          </p>
+          <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed">
+            {installCommand(freshToken ?? "<your-upload-token>")}
+          </pre>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            Then install the adapter for each harness you use:
+          </p>
+          <Tabs defaultValue="pi">
+            <TabsList aria-label="Harness" className="flex gap-1">
               {HARNESS_COMMANDS.map((h) => (
-                <TabsPanel key={h.id} value={h.id}>
-                  <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed">
-                    {h.command}
-                  </pre>
-                </TabsPanel>
+                <TabsTab key={h.id} value={h.id} className="rounded-md px-2.5 py-1 text-[12px]">
+                  {h.label}
+                </TabsTab>
               ))}
-            </Tabs>
-          </div>
-        ) : null}
+            </TabsList>
+            {HARNESS_COMMANDS.map((h) => (
+              <TabsPanel key={h.id} value={h.id}>
+                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed">
+                  {h.command}
+                </pre>
+              </TabsPanel>
+            ))}
+          </Tabs>
+        </div>
         {tokens ? (
           <ul className="text-[12px] text-muted-foreground">
             {tokens.length === 0 ? (
