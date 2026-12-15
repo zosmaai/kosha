@@ -17,14 +17,14 @@ Builds on the shipped pi upload path (spec
 1. An install step writes `~/.config/kosha/sync.json` (`{ koshaUrl, token }`,
    mode 0600; token prompted once, from `/setup`, or read from
    `KOSHA_UPLOAD_TOKEN`). The same install step kicks off the **one-time full
-   backup**, detached with a timeout — never inside a harness hook.
+   backup**, detached — never inside a harness hook.
 2. **Full backup**: the sync engine scans every harness store it can reach
    from its install context and uploads all existing sessions. See
    "Reachability" below for what each context covers.
 3. Steady state: each connector's harness hook uploads that session when it
    ends; a throttled sweep (at most once per day, shared across harnesses via
    the single manifest) catches anything the hooks missed. Sweeps and full
-   backups always run detached with a timeout.
+   backups always run detached.
 4. Server extracts into `~/kosha-staging/<entity>/<harness>/`. Backfill
    distills on its own schedule (nightly sweep) and then cleans up processed
    files (see "Server side"). Upload never triggers distillation.
