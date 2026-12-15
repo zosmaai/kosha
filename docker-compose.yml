@@ -1,0 +1,30 @@
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    environment:
+      POSTGRES_USER: brain
+      POSTGRES_PASSWORD: ${KOSHA_DB_PASSWORD:-brain}
+      POSTGRES_DB: brain
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brain -d brain"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
+      KOSHA_ENDPOINT: ${KOSHA_ENDPOINT:-}
+      KOSHA_LLM_MODEL: ${KOSHA_LLM_MODEL:-}
+      KOSHA_EMBEDDING_MODEL: ${KOSHA_EMBEDDING_MODEL:-}
+      KOSHA_EMBEDDING_DIM: ${KOSHA_EMBEDDING_DIM:-768}
+      KOSHA_ALLOWED_DOMAINS: ${KOSHA_ALLOWED_DOMAINS:-}
+    ports:
+      - "${KOSHA_PORT:-8791}:8791"
+volumes:
+  db:
