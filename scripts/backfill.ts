@@ -8,7 +8,7 @@ import { createDecisionDeps } from "../src/decision-deps";
 import { createEmbedder, type Embedder } from "../src/embed";
 import { createDistiller, createJudge, type Distiller, type Judge } from "../src/llm";
 import { remember } from "../src/remember";
-import { chunkText, parseSessionText } from "../src/session";
+import { chunkText, parseClaudeText, parseOpencodeText, parseSessionText } from "../src/session";
 import type { Category } from "../src/types";
 import type { Validator } from "../src/validator";
 
@@ -30,6 +30,10 @@ export interface BackfillOptions {
   entity: string;
   dryRun: boolean;
   machine: string;
+  /** Transcript format; default "pi". Routed by the nightly sweep from the staging <harness>/ dir name. */
+  format?: "pi" | "claude" | "opencode";
+  /** Unlink files recorded as processed (or already-processed skips) after the run. Failed files stay for retry. */
+  cleanup?: boolean;
 }
 
 export interface BackfillSummary {
@@ -109,7 +113,10 @@ export async function runBackfill(
           continue;
         }
       }
-      const doc = parseSessionText(content, basename(file, ".jsonl"));
+      const format = options.format ?? "pi";
+      const parse =
+        format === "claude" ? parseClaudeText : format === "opencode" ? parseOpencodeText : parseSessionText;
+      const doc = parse(content, basename(file, ".jsonl"));
       const chunks = chunkText(doc.text);
       if (chunks.length === 0) {
         log(`skip ${file}: no transcript text`);
@@ -189,16 +196,18 @@ export async function runBackfill(
 }
 
 function parseArgs(argv: string[]) {
-  const args: { sessions?: string; entity?: string; dryRun: boolean } = { dryRun: false };
+  const args: { sessions?: string; entity?: string; dryRun: boolean; format?: string; cleanup?: boolean } = { dryRun: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--sessions") args.sessions = argv[++i];
     else if (arg === "--entity") args.entity = argv[++i];
     else if (arg === "--dry-run") args.dryRun = true;
+    else if (arg === "--format") args.format = argv[++i];
+    else if (arg === "--cleanup") args.cleanup = true;
   }
   if (!args.sessions) throw new Error("--sessions <glob> is required");
   if (!args.entity) throw new Error("--entity <name> is required");
-  return args as { sessions: string; entity: string; dryRun: boolean };
+  return args as { sessions: string; entity: string; dryRun: boolean; format?: string; cleanup?: boolean };
 }
 
 async function main(): Promise<void> {
@@ -220,7 +229,14 @@ async function main(): Promise<void> {
         distill: createDistiller(cfg),
         validate: decision.validate,
       },
-      { files, entity: args.entity, dryRun: args.dryRun, machine: hostname() },
+      {
+        files,
+        entity: args.entity,
+        dryRun: args.dryRun,
+        machine: hostname(),
+        format: args.format as BackfillOptions["format"] | undefined,
+        cleanup: args.cleanup,
+      },
     );
     console.log(
       `done: ${summary.inserted} inserted, ${summary.superseded} superseded, ` +

@@ -306,4 +306,36 @@ describe("runBackfill", () => {
     });
     expect(db.calls.some((c) => c.sql.includes("INSERT INTO backfilled_files"))).toBe(false);
   });
+
+  it("parses claude-format files when format=claude", async () => {
+    const claudeFile = sessionFile(
+      "s1.jsonl",
+      JSON.stringify({ type: "user", message: { role: "user", content: "how do we close books?" } }),
+    );
+    const d = deps([{ category: "howto", content: "Close books on the 5th." }]);
+    const summary = await runBackfill(d, {
+      files: [claudeFile],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+      format: "claude",
+    });
+    expect(summary.inserted).toBe(1);
+  });
+
+  it("parses opencode-format files when format=opencode", async () => {
+    const ocFile = sessionFile(
+      "s1.jsonl",
+      JSON.stringify({ role: "user", text: "how do we close books?", ts: 1 }),
+    );
+    const d = deps([{ category: "howto", content: "Close books on the 5th." }]);
+    const summary = await runBackfill(d, {
+      files: [ocFile],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+      format: "opencode",
+    });
+    expect(summary.inserted).toBe(1);
+  });
 });
