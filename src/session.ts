@@ -71,6 +71,25 @@ export function parseClaudeText(raw: string, fallbackId: string): SessionDoc {
   return { sessionId: fallbackId, cwd: "", model: null, text: parts.join("\n\n") };
 }
 
+/** opencode export JSONL ({role,text,ts} lines) → SessionDoc.
+ *  Written by the opencode connector; ts is not needed for distillation. */
+export function parseOpencodeText(raw: string, fallbackId: string): SessionDoc {
+  const parts: string[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: { role?: string; text?: string };
+    try {
+      entry = JSON.parse(line) as { role?: string; text?: string };
+    } catch {
+      continue;
+    }
+    if (entry.role !== "user" && entry.role !== "assistant") continue;
+    const text = (entry.text ?? "").trim();
+    if (text) parts.push(`${entry.role}: ${text}`);
+  }
+  return { sessionId: fallbackId, cwd: "", model: null, text: parts.join("\n\n") };
+}
+
 /** Split on paragraph boundaries, hard-splitting any paragraph over the cap. */
 export function chunkText(text: string, maxChars = 60_000): string[] {
   const chunks: string[] = [];
