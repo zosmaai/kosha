@@ -1,4 +1,4 @@
-import type { Plugin } from "@opencode-ai/plugin";
+import type { Plugin, PluginInput } from "@opencode-ai/plugin";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -7,15 +7,17 @@ import { join } from "node:path";
 const ENGINE = join(homedir(), ".config", "kosha", "sync.mjs");
 const EXPORT_DIR = join(homedir(), ".local", "state", "kosha", "opencode-export");
 
-type MessageLike = { info: { role?: string; time?: { created?: number } }; parts: { type?: string; text?: string }[] };
-
-async function materializeAndShip(client: { session: { messages: (a: { path: { id: string } }) => Promise<{ data: MessageLike[] }> } }, sessionID: string) {
+async function materializeAndShip(client: PluginInput["client"], sessionID: string) {
   const res = await client.session.messages({ path: { id: sessionID } });
-  const lines = (res.data ?? []).flatMap(({ info, parts }) =>
-    (parts ?? [])
-      .filter((p) => p.type === "text" && (p.text ?? "").trim())
-      .map((p) => JSON.stringify({ role: info.role, text: (p.text ?? "").trim(), ts: info.time?.created ?? 0 })),
-  );
+  const lines: string[] = [];
+  for (const { info, parts } of res.data ?? []) {
+    for (const p of parts) {
+      if (p.type !== "text") continue;
+      const text = p.text.trim();
+      if (!text) continue;
+      lines.push(JSON.stringify({ role: info.role, text, ts: info.time?.created ?? 0 }));
+    }
+  }
   if (lines.length === 0) return;
   mkdirSync(EXPORT_DIR, { recursive: true });
   // Stable name + stored ts → byte-identical re-exports → manifest idempotence.
@@ -35,11 +37,10 @@ export const KoshaSync: Plugin = async (ctx) => ({
   event: async ({ event }) => {
     try {
       const e = event as { type: string; properties?: { sessionID?: string; status?: { type?: string } } };
+      // session.status(idle) is the single ship trigger. The SDK event union
+      // also carries session.idle, but handling both ships twice per idle.
       if (e.type === "session.status" && e.properties?.status?.type === "idle" && e.properties.sessionID) {
-        await materializeAndShip(ctx.client as never, e.properties.sessionID);
-      }
-      if (e.type === "session.idle" && e.properties?.sessionID) {
-        await materializeAndShip(ctx.client as never, e.properties.sessionID);
+        await materializeAndShip(ctx.client, e.properties.sessionID);
       }
     } catch {
       // fail-open: sync errors never break opencode
