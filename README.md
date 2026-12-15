@@ -5,7 +5,7 @@
 <p align="center">
   <strong>कोश</strong> (Sanskrit): a treasury, a repository, a sheath of knowledge.<br/>
   The company's memory — one curated store that every agent and person draws from and writes back to.<br/>
-  Harness-neutral by design: <strong>pi is just one client.</strong> Postgres + pgvector, four MCP tools, any harness.
+  Available for the top agent harnesses — <strong>pi, Claude Code, opencode</strong> — and any MCP client. Postgres + pgvector, four MCP tools.
 </p>
 
 ## Demo
