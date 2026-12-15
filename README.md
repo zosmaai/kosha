@@ -1,20 +1,18 @@
-# kosha
+<p align="center"><img src="docs/images/banner.png" alt="kosha — the company's memory" width="100%"></p>
 
-**कोश** (Sanskrit): a treasury, a repository, a sheath of knowledge. This is
-the company's memory — one curated store that every agent (and person) draws
-from and writes back to.
+<h1 align="center">kosha</h1>
 
-Harness-neutral by design: **pi is just one client.** The core is a Postgres
-store plus a thin write/read path; any harness can talk to it. The reference
-client today is pi, over MCP.
+<p align="center">
+  <strong>कोश</strong> (Sanskrit): a treasury, a repository, a sheath of knowledge.<br/>
+  The company's memory — one curated store that every agent and person draws from and writes back to.<br/>
+  Harness-neutral by design: <strong>pi is just one client.</strong> Postgres + pgvector, four MCP tools, any harness.
+</p>
 
 ## Demo
 
 Recorded from the live app (fictional entities; the graph is real data from a throwaway store):
 
-https://github.com/zosmaai/kosha/raw/main/web/public/demo.mp4
-
-[![kosha memory graph demo](web/public/demo.gif)](https://github.com/zosmaai/kosha/raw/main/web/public/demo.mp4)
+![kosha memory graph demo](web/public/demo.gif)
 
 ## What it stores
 
