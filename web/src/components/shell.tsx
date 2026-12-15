@@ -10,7 +10,7 @@ const nav = [
   { href: "/graph", label: "Overview", hint: "Graph and counts" },
   { href: "/memories", label: "Memories", hint: "Recall and write" },
   { href: "/users", label: "People", hint: "Who can sign in" },
-  { href: "/setup", label: "Connect", hint: "MCP and bootstrap" },
+  { href: "/setup", label: "Connect", hint: "MCP and session upload" },
 ];
 
 export function Shell({ user, children }: { user: CurrentUser; children: React.ReactNode }) {

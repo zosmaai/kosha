@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { harnessCommands, installCommand } from "@/lib/connect-commands";
 
 interface TokenMeta {
   id: string;
@@ -10,7 +12,9 @@ interface TokenMeta {
   lastUsedAt: string | null;
 }
 
-export function SetupPanel({ mcpUrl, hostUrl }: { mcpUrl: string; hostUrl: string }) {
+const HARNESS_COMMANDS = harnessCommands();
+
+export function SetupPanel({ mcpUrl }: { mcpUrl: string }) {
   const [tokens, setTokens] = useState<TokenMeta[] | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,8 +45,6 @@ export function SetupPanel({ mcpUrl, hostUrl }: { mcpUrl: string; hostUrl: strin
     }
   }
 
-  const bootstrapCmd = `curl -fsSL ${hostUrl}/bootstrap.sh | bash`;
-
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-2">
@@ -58,9 +60,9 @@ export function SetupPanel({ mcpUrl, hostUrl }: { mcpUrl: string; hostUrl: strin
       <section className="flex flex-col gap-2">
         <h2 className="font-display text-[18px]">2 · Upload your session history (optional)</h2>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Generates an upload token, then packs <code className="font-mono">~/.pi/agent/sessions</code> and pushes
-          it to the server. Your agent can run this for you after the login above succeeds. The token is shown
-          once and can be revoked.
+          Generates an upload token. The kosha sync engine then backs up your pi, claude code and opencode
+          sessions and pushes them to the server. Your agent can run this for you after the login above
+          succeeds. The token is shown once and can be revoked.
         </p>
         <div className="flex gap-2">
           <Button disabled={busy} onClick={() => call("POST")}>
@@ -71,14 +73,35 @@ export function SetupPanel({ mcpUrl, hostUrl }: { mcpUrl: string; hostUrl: strin
           </Button>
         </div>
         {freshToken ? (
-          <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed">
-            {`KOSHA_UPLOAD_TOKEN=${freshToken} bash <(curl -fsSL ${hostUrl}/bootstrap.sh)`}
-          </pre>
+          <div className="flex flex-col gap-2">
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              Recommended — from a clone of the kosha repo, this installs the sync engine and kicks off a
+              full backup of everything already on disk:
+            </p>
+            <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed">
+              {installCommand(freshToken)}
+            </pre>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              Then install the adapter for each harness you use:
+            </p>
+            <Tabs defaultValue="pi">
+              <TabsList aria-label="Harness" className="flex gap-1">
+                {HARNESS_COMMANDS.map((h) => (
+                  <TabsTab key={h.id} value={h.id} className="rounded-md px-2.5 py-1 text-[12px]">
+                    {h.label}
+                  </TabsTab>
+                ))}
+              </TabsList>
+              {HARNESS_COMMANDS.map((h) => (
+                <TabsPanel key={h.id} value={h.id}>
+                  <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12px] leading-relaxed">
+                    {h.command}
+                  </pre>
+                </TabsPanel>
+              ))}
+            </Tabs>
+          </div>
         ) : null}
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Or without a token in the environment: <code className="font-mono">{bootstrapCmd}</code> — it will ask
-          for the token.
-        </p>
         {tokens ? (
           <ul className="text-[12px] text-muted-foreground">
             {tokens.length === 0 ? (
