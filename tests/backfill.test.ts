@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runBackfill } from "../scripts/backfill";
+import { runBackfill, type BackfillOptions } from "../scripts/backfill";
 import { FakeDb } from "./fakes";
 import type { KoshaConfig } from "../src/config";
 
@@ -34,6 +34,7 @@ function deps(distilled: { category: "fact" | "lesson" | "howto"; content: strin
   const db =
     overrides.db ??
     new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
       if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
       if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
       return [];
@@ -337,6 +338,59 @@ describe("runBackfill", () => {
       format: "opencode",
     });
     expect(summary.inserted).toBe(1);
+  });
+
+  it("cleanup never deletes staged files under dry-run", async () => {
+    const withText = sessionFile("s1.jsonl", goodSession);
+    const empty = sessionFile("empty.jsonl", "");
+    const d = deps([{ category: "fact", content: "a" }]);
+    const summary = await runBackfill(d, {
+      files: [withText, empty],
+      entity: "arjun",
+      dryRun: true,
+      machine: "omarchy",
+      cleanup: true,
+    });
+    expect(summary.inserted).toBe(1);
+    expect(existsSync(withText)).toBe(true);
+    expect(existsSync(empty)).toBe(true);
+  });
+
+  it("cleanup keeps files whose tracking insert failed", async () => {
+    const f = sessionFile("s1.jsonl", goodSession);
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
+      if (sql.includes("INSERT INTO backfilled_files")) throw new Error("db down");
+      return [];
+    });
+    const d = deps([{ category: "fact", content: "a" }], { db });
+    const summary = await runBackfill(d, {
+      files: [f],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+      cleanup: true,
+    });
+    expect(summary.inserted).toBe(1);
+    expect(existsSync(f)).toBe(true); // tracking failed → keep for retry
+  });
+
+  it("rejects an unknown --format and leaves the file untouched", async () => {
+    const f = sessionFile("s1.jsonl", goodSession);
+    const d = deps([{ category: "fact", content: "a" }]);
+    await expect(
+      runBackfill(d, {
+        files: [f],
+        entity: "arjun",
+        dryRun: false,
+        machine: "omarchy",
+        format: "bogus" as unknown as BackfillOptions["format"],
+        cleanup: true,
+      }),
+    ).rejects.toThrow(/unknown --format/);
+    expect(existsSync(f)).toBe(true);
   });
 
   it("cleanup unlinks processed files and keeps failed ones", async () => {

@@ -15,6 +15,9 @@ import type { Validator } from "../src/validator";
 /** One validate() call per this many candidates (spec §B batch cap). */
 const VALIDATE_BATCH = 10;
 
+/** Known transcript parsers; --format is validated against these. */
+const FORMATS = ["pi", "claude", "opencode"] as const;
+
 export interface BackfillDeps {
   db: Db;
   cfg: KoshaConfig;
@@ -50,6 +53,9 @@ export async function runBackfill(
   options: BackfillOptions,
 ): Promise<BackfillSummary> {
   const log = deps.log ?? ((line: string) => console.log(line));
+  if (options.format !== undefined && !FORMATS.includes(options.format)) {
+    throw new Error(`unknown --format "${options.format}" (expected ${FORMATS.join("|")})`);
+  }
   const summary: BackfillSummary = { inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 0, skipped: 0 };
 
   const resolveEntityId = async (): Promise<string | null> => {
@@ -59,16 +65,18 @@ export async function runBackfill(
   let entityId = await resolveEntityId();
 
   // Record what a file yielded; tracking is best-effort and never fails the run.
+  // Returns whether the tracking insert actually landed: cleanup only unlinks
+  // files whose tracking succeeded, so a failed insert keeps them for retry.
   const record = async (
     file: string,
     sha: string,
     sessionId: string | null,
     before: BackfillSummary,
     failed: boolean,
-  ): Promise<void> => {
-    if (options.dryRun) return;
+  ): Promise<boolean> => {
+    if (options.dryRun) return false;
     if (!entityId) entityId = await resolveEntityId();
-    if (!entityId) return;
+    if (!entityId) return false;
     try {
       await deps.db.query(
         `INSERT INTO backfilled_files (entity_id, sha256, path, session_id, inserted, superseded, duplicate, rejected, failed)
@@ -93,7 +101,9 @@ export async function runBackfill(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`tracking failed for ${file}: ${message}`);
+      return false;
     }
+    return true;
   };
 
   for (const file of options.files) {
@@ -110,7 +120,7 @@ export async function runBackfill(
         if (seen.length > 0) {
           summary.skipped += 1;
           log(`skip ${file}: already processed`);
-          if (options.cleanup) rmSync(file, { force: true });
+          if (options.cleanup && !options.dryRun) rmSync(file, { force: true });
           continue;
         }
       }
@@ -121,8 +131,8 @@ export async function runBackfill(
       const chunks = chunkText(doc.text);
       if (chunks.length === 0) {
         log(`skip ${file}: no transcript text`);
-        await record(file, sha, doc.sessionId, before, false);
-        if (options.cleanup) rmSync(file, { force: true });
+        const tracked = await record(file, sha, doc.sessionId, before, false);
+        if (options.cleanup && !options.dryRun && tracked) rmSync(file, { force: true });
         continue;
       }
 
@@ -185,8 +195,8 @@ export async function runBackfill(
         }
       }
       if (!chunkFailed) log(`ok ${file}: ${doc.sessionId}`);
-      await record(file, sha, doc.sessionId, before, chunkFailed);
-      if (options.cleanup && !chunkFailed) rmSync(file, { force: true });
+      const tracked = await record(file, sha, doc.sessionId, before, chunkFailed);
+      if (options.cleanup && !options.dryRun && tracked && !chunkFailed) rmSync(file, { force: true });
     } catch (error) {
       summary.failed += 1;
       const message = error instanceof Error ? error.message : String(error);
