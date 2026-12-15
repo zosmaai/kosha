@@ -351,9 +351,9 @@ git commit -m "feat: package scaffold and config loader"
 devserver already has the `pgvector/pgvector:0.8.7-pg18-trixie` image pulled. Run on devserver:
 
 ```bash
-ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
-  -e POSTGRES_PASSWORD=brain -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
-  -p 100.98.23.124:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
+ssh zosma@<devserver-tailnet-ip> 'docker run -d --name company-brain-db \
+  -e POSTGRES_PASSWORD=<password> -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
+  -p <devserver-tailnet-ip>:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```
 
 The port is bound to devserver's Tailscale address only, so every Tailscale machine can reach it and nothing else can.
@@ -361,22 +361,22 @@ The port is bound to devserver's Tailscale address only, so every Tailscale mach
 Expected: prints a container id. Verify:
 
 ```bash
-ssh zosma@100.98.23.124 'docker exec company-brain-db psql -U brain -d brain -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname = '\''vector'\'';"'
+ssh zosma@<devserver-tailnet-ip> 'docker exec company-brain-db psql -U brain -d brain -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname = '\''vector'\'';"'
 ```
 
 Expected: succeeds and prints `0.8.7`. DSN for every machine, over Tailscale:
-`postgres://brain:brain@100.98.23.124:5435/brain`
+`postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain`
 
 - [ ] **Step 1b: Read the real embedding dimension**
 
 The schema bakes the dimension into the `vector(N)` column, and re-running the migration does not change an existing column. Read it from the live model before migrating:
 
 ```bash
-curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/json' \
+curl -s http://<cachyos-tailnet-ip>:8001/v1/embeddings -H 'Content-Type: application/json' \
   -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
 ```
 
-Expected: `768` (today's `embeddinggemma-2`). Use this number as `BRAIN_EMBEDDING_DIM` / `embeddingDim` in every later step. If it prints something else, use that number everywhere instead of 768. If the model id is gone, list ids with `curl -s http://100.73.184.79:8001/v1/models` and pick the embedding model.
+Expected: `768` (today's `embeddinggemma-2`). Use this number as `BRAIN_EMBEDDING_DIM` / `embeddingDim` in every later step. If it prints something else, use that number everywhere instead of 768. If the model id is gone, list ids with `curl -s http://<cachyos-tailnet-ip>:8001/v1/models` and pick the embedding model.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -503,12 +503,12 @@ try {
 
 - [ ] **Step 7: Verify the migration against the real database**
 
-Run: `BRAIN_DSN='postgres://brain:brain@100.98.23.124:5435/brain' BRAIN_ENDPOINT=http://x BRAIN_LLM_MODEL=x BRAIN_EMBEDDING_MODEL=x BRAIN_EMBEDDING_DIM=768 BRAIN_SELF=arjun npx tsx scripts/migrate.ts`
+Run: `BRAIN_DSN='postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain' BRAIN_ENDPOINT=http://x BRAIN_LLM_MODEL=x BRAIN_EMBEDDING_MODEL=x BRAIN_EMBEDDING_DIM=768 BRAIN_SELF=arjun npx tsx scripts/migrate.ts`
 (768 is the number from Step 1b.)
 Expected: prints `schema applied (vector(768))`.
 
-Run: `psql 'postgres://brain:brain@100.98.23.124:5435/brain' -c '\d memories' -c 'SHOW hnsw.iterative_scan'`
-Expected: shows `embedding vector(768)`, the three indexes, and `relaxed_order`. (If Tailscale is not up on this box, run `ssh zosma@100.98.23.124 "docker exec company-brain-db psql -U brain -d brain -c '\d memories' -c 'SHOW hnsw.iterative_scan'"`.)
+Run: `psql 'postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain' -c '\d memories' -c 'SHOW hnsw.iterative_scan'`
+Expected: shows `embedding vector(768)`, the three indexes, and `relaxed_order`. (If Tailscale is not up on this box, run `ssh zosma@<devserver-tailnet-ip> "docker exec company-brain-db psql -U brain -d brain -c '\d memories' -c 'SHOW hnsw.iterative_scan'"`.)
 
 - [ ] **Step 8: Commit**
 
@@ -2587,9 +2587,9 @@ Expected: 5 tests PASS, typecheck clean.
 
 - [ ] **Step 9: Dry-run backfill against real sessions**
 
-Run: `BRAIN_DSN='postgres://brain:brain@100.98.23.124:5435/brain' BRAIN_ENDPOINT=http://100.73.184.79:8001/v1 BRAIN_LLM_MODEL=zorro-davidau-3.8-flash-next BRAIN_EMBEDDING_MODEL=embeddinggemma-2 BRAIN_EMBEDDING_DIM=768 BRAIN_SELF=arjun npx tsx scripts/backfill.ts --sessions "$HOME/.pi/agent/sessions/**/*.jsonl" --entity arjun --dry-run 2>&1 | head -40`
+Run: `BRAIN_DSN='postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain' BRAIN_ENDPOINT=http://<cachyos-tailnet-ip>:8001/v1 BRAIN_LLM_MODEL=zorro-davidau-3.8-flash-next BRAIN_EMBEDDING_MODEL=embeddinggemma-2 BRAIN_EMBEDDING_DIM=768 BRAIN_SELF=arjun npx tsx scripts/backfill.ts --sessions "$HOME/.pi/agent/sessions/**/*.jsonl" --entity arjun --dry-run 2>&1 | head -40`
 
-Expected: `backfilling N session file(s) for entity arjun` followed by `[dry-run] <category>: <content>` lines. Confirm the candidates are durable knowledge, not chatter. If either model id is gone, list real ids with `curl -s http://100.73.184.79:8001/v1/models`: the chat model is a `zorro-*` id, the embedding model is `embeddinggemma-*`, and the dimension must be the Task 2 Step 1b number.
+Expected: `backfilling N session file(s) for entity arjun` followed by `[dry-run] <category>: <content>` lines. Confirm the candidates are durable knowledge, not chatter. If either model id is gone, list real ids with `curl -s http://<cachyos-tailnet-ip>:8001/v1/models`: the chat model is a `zorro-*` id, the embedding model is `embeddinggemma-*`, and the dimension must be the Task 2 Step 1b number.
 
 - [ ] **Step 10: Commit**
 
@@ -2661,12 +2661,12 @@ npm run typecheck
 The brain lives in one Postgres with pgvector ≥ 0.8, on devserver:
 
 ```bash
-ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
-  -e POSTGRES_PASSWORD=brain -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
-  -p 100.98.23.124:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
+ssh zosma@<devserver-tailnet-ip> 'docker run -d --name company-brain-db \
+  -e POSTGRES_PASSWORD=<password> -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
+  -p <devserver-tailnet-ip>:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```
 
-DSN from any machine on Tailscale: `postgres://brain:brain@100.98.23.124:5435/brain`
+DSN from any machine on Tailscale: `postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain`
 
 ## 2. Settings on every machine
 
@@ -2675,8 +2675,8 @@ In `~/.pi/agent/settings.json`:
 ```json
 {
   "pi-company-brain": {
-    "dsn": "postgres://brain:brain@100.98.23.124:5435/brain",
-    "endpoint": "http://100.73.184.79:8001/v1",
+    "dsn": "postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain",
+    "endpoint": "http://<cachyos-tailnet-ip>:8001/v1",
     "llmModel": "zorro-davidau-3.8-flash-next",
     "embeddingModel": "embeddinggemma-2",
     "embeddingDim": 768,
@@ -2686,11 +2686,11 @@ In `~/.pi/agent/settings.json`:
 }
 ```
 
-List real model ids: `curl -s http://100.73.184.79:8001/v1/models`. Get the
+List real model ids: `curl -s http://<cachyos-tailnet-ip>:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
 
 ```bash
-curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/json' \
+curl -s http://<cachyos-tailnet-ip>:8001/v1/embeddings -H 'Content-Type: application/json' \
   -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
 ```
 
@@ -2734,7 +2734,7 @@ With the real config in place and the schema migrated, in a pi session:
 4. Recall again → only the 7th comes back.
 5. `brain_profile arjun` → entries grouped by category, the corrected one present, the superseded one absent.
 
-Run: `psql 'postgres://brain:brain@100.98.23.124:5435/brain' -c "SELECT category, status, left(content, 60) FROM memories ORDER BY created_at DESC LIMIT 10;"`
+Run: `psql 'postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain' -c "SELECT category, status, left(content, 60) FROM memories ORDER BY created_at DESC LIMIT 10;"`
 Expected: the superseded row shows `status = superseded` and `superseded_by` set.
 
 - [ ] **Step 4: Commit**

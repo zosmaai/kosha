@@ -722,8 +722,8 @@ export function SignInButton({ callbackURL }: { callbackURL: string }) {
 `web/.env.local.example`:
 
 ```
-KOSHA_DSN=postgres://brain:brain@127.0.0.1:5435/brain
-KOSHA_ENDPOINT=http://100.73.184.79:8001/v1
+KOSHA_DSN=postgres://brain:<password>@127.0.0.1:5435/brain
+KOSHA_ENDPOINT=http://<cachyos-tailnet-ip>:8001/v1
 KOSHA_LLM_MODEL=
 KOSHA_EMBEDDING_MODEL=
 KOSHA_EMBEDDING_DIM=
@@ -737,7 +737,7 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 ```
 
-`BETTER_AUTH_URL` is read on the server and must match the origin the browser sees; `NEXT_PUBLIC_BETTER_AUTH_URL` is the same value for the client bundle. On devserver both become `https://devserver.tail3ff43a.ts.net:8791` (Task 14 Step 4).
+`BETTER_AUTH_URL` is read on the server and must match the origin the browser sees; `NEXT_PUBLIC_BETTER_AUTH_URL` is the same value for the client bundle. On devserver both become `https://devserver:8791` (Task 14 Step 4).
 
 Add `web/.gitignore` entry for `.env.local` if the generator did not already ignore it: `grep -n env web/.gitignore`.
 
@@ -1692,7 +1692,7 @@ tailscale serve --bg --https=8791 http://127.0.0.1:8791
 tailscale serve status
 ```
 
-Add the Google redirect URI `https://devserver.tail3ff43a.ts.net:8791/api/auth/callback/google` in the Cloud console, then set **both** `BETTER_AUTH_URL` and `NEXT_PUBLIC_BETTER_AUTH_URL` to `https://devserver.tail3ff43a.ts.net:8791` in the env file — the server reads the first, the client bundle inlines the second at build time, so rebuild (`npm run build -w web`) after changing it, not just restart. Restart the service after any other env change.
+Add the Google redirect URI `https://devserver:8791/api/auth/callback/google` in the Cloud console, then set **both** `BETTER_AUTH_URL` and `NEXT_PUBLIC_BETTER_AUTH_URL` to `https://devserver:8791` in the env file — the server reads the first, the client bundle inlines the second at build time, so rebuild (`npm run build -w web`) after changing it, not just restart. Restart the service after any other env change.
 
 `npm run start` does not re-read `.env.local` in production; the systemd `EnvironmentFile` is the only source. A missing `NEXT_PUBLIC_BETTER_AUTH_URL` leaves the client posting to its own origin, which happens to be right here — but it breaks if the tailnet name changes.
 

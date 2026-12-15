@@ -6,21 +6,21 @@ This is machine/deployment detail, not design — design lives in
 
 ## Database
 
-- **Host:** devserver (`zosma@devserver`, Tailscale `100.98.23.124`).
+- **Host:** devserver (`zosma@devserver`, Tailscale `<devserver-tailnet-ip>`).
 - **Container:** Docker `company-brain-db`, `pgvector/pgvector:0.8.7-pg18-trixie`,
   port `5435`.
-- **Database / user:** `brain` / `brain`, password `brain`.
-- **DSN:** `postgres://brain:brain@100.98.23.124:5435/brain`, supplied via the
+- **Database / user:** `brain` / `brain`, password `<password>`.
+- **DSN:** `postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain`, supplied via the
   `KOSHA_DSN` env var (never committed). Reachable from omarchy over Tailscale.
 - **Schema:** applied by `npm run migrate` (`scripts/migrate.ts`). Tables:
   `entities`, `memories`, plus pgvector + FTS indexes.
 
 ## LLM + embeddings
 
-- **Endpoint:** llama-swap on cachyos (`100.73.184.79:8001`), OpenAI-compatible,
+- **Endpoint:** llama-swap on cachyos (`<cachyos-tailnet-ip>:8001`), OpenAI-compatible,
   no auth. Also `devserver:8001` with a different model set — do not mix.
 - **Model ids are not stable.** List them:
-  `curl -s http://100.73.184.79:8001/v1/models`. Configure
+  `curl -s http://<cachyos-tailnet-ip>:8001/v1/models`. Configure
   `KOSHA_LLM_MODEL` / `KOSHA_EMBEDDING_MODEL` explicitly.
 - **Embeddings:** `embeddinggemma-2`, dim `768` (`KOSHA_EMBEDDING_DIM`).
 
@@ -54,7 +54,7 @@ This is machine/deployment detail, not design — design lives in
 
 ## Decision layer
 
-- Model: `drex-max-v1` on cachyos (`100.73.184.79:5040`), `POST /v1/systemone`.
+- Model: `drex-max-v1` on cachyos (`<cachyos-tailnet-ip>:5040`), `POST /v1/systemone`.
 - Opt-in via `decisionEndpoint`; unset or `""` disables validate/judge/rerank
   entirely. `decisionTimeoutMs` defaults to 3000, positive number enforced.
 - `decide()` calls are guarded by a 60 s in-process circuit breaker after any

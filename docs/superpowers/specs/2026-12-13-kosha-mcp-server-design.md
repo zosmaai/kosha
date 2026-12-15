@@ -15,7 +15,7 @@ path and no client holds a DSN.
 Done means: a machine with no `dsn` in its settings runs
 
 ```bash
-pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp add kosha --url https://devserver:8791/api/mcp
 ```
 
 signs in once, and `remember`, `recall`, `profile` appear as `mcp__kosha__*`.
@@ -232,11 +232,11 @@ stay short; pi renders them as `mcp__kosha__<tool>`.
 One command per machine, then one sign-in:
 
 ```bash
-pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp add kosha --url https://devserver:8791/api/mcp
 ```
 
 ```json
-{ "mcpServers": { "kosha": { "url": "https://devserver.tail3ff43a.ts.net:8791/api/mcp",
+{ "mcpServers": { "kosha": { "url": "https://devserver:8791/api/mcp",
   "description": "Company memory: durable facts, lessons and procedures from every agent and person." } } }
 ```
 

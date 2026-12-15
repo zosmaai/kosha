@@ -155,7 +155,7 @@ The few changes to `src/`:
 
 ```
 KOSHA_DSN               # postgres on 127.0.0.1 after lockdown
-KOSHA_ENDPOINT          # http://100.73.184.79:8001/v1
+KOSHA_ENDPOINT          # http://<cachyos-tailnet-ip>:8001/v1
 KOSHA_LLM_MODEL
 KOSHA_EMBEDDING_MODEL
 KOSHA_EMBEDDING_DIM     # ≤ 2000 (src/migrate.ts rejects more)
@@ -163,7 +163,7 @@ KOSHA_AGENT_NAMES       # company-wide list, moves from per-machine config
 KOSHA_ALLOWED_DOMAINS   # e.g. zosma.ai; comma list; empty = any domain
 KOSHA_GLOBAL_SETTINGS=/dev/null   # ignore the service user's pi settings
 BETTER_AUTH_SECRET
-BETTER_AUTH_URL         # https://devserver.tail3ff43a.ts.net:8791
+BETTER_AUTH_URL         # https://devserver:8791
 GOOGLE_CLIENT_ID
 GOOGLE_CLIENT_SECRET
 ```
@@ -171,7 +171,7 @@ GOOGLE_CLIENT_SECRET
 **Client** (each team member's `~/.pi/agent/settings.json`):
 
 ```json
-{ "kosha": { "url": "https://devserver.tail3ff43a.ts.net:8791" } }
+{ "kosha": { "url": "https://devserver:8791" } }
 ```
 
 That is the whole client config. Model ids, DSN and agent names live only on
@@ -315,18 +315,18 @@ locally and in `tailscale serve`.
   systemd user service `kosha-web` running `next start -H 127.0.0.1 -p 8791`
   from `web/`.
 - `tailscale serve --bg --https=8791 http://127.0.0.1:8791` publishes it as
-  `https://devserver.tail3ff43a.ts.net:8791`, tailnet only (no Funnel). Google
+  `https://devserver:8791`, tailnet only (no Funnel). Google
   needs https and a real domain for the redirect URI; `ts.net` qualifies.
   Binding to localhost makes "Tailscale only" true.
 - Google redirect URI:
-  `https://devserver.tail3ff43a.ts.net:8791/api/auth/callback/google`.
+  `https://devserver:8791/api/auth/callback/google`.
 - Auth tables are created once with `npx auth@<better-auth version> migrate`
   (the old `@better-auth/cli` stops at 1.4); kosha tables keep `npm run migrate`.
 
 ## Database lockdown
 
 The live database, checked on devserver: container `company-brain-db`, image
-`pgvector/pgvector:0.8.7-pg18-trixie`, listening on `100.98.23.124:5435`, user
+`pgvector/pgvector:0.8.7-pg18-trixie`, listening on `<devserver-tailnet-ip>:5435`, user
 and database `brain`, data in the unnamed Docker volume `ad915865…` mounted at
 `/var/lib/postgresql`. `CONTEXT.md` is wrong about image, port, user, database,
 password and dimension; `docs/setup.md` only about the container name. Phase 1

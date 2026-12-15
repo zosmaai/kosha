@@ -767,7 +767,7 @@ git commit -m "feat(connectors): sync engine — manifest, scan, tar, upload (sh
 # the opencode plugin itself). Detached with a timeout — never blocks.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KOSHA_URL="${KOSHA_URL:-https://devserver.tail3ff43a.ts.net:8791}"
+KOSHA_URL="${KOSHA_URL:-https://devserver:8791}"
 TOKEN="${KOSHA_UPLOAD_TOKEN:-}"
 if [ -z "$TOKEN" ] && [ -t 0 ]; then read -rsp "kosha upload token: " TOKEN; echo; fi
 [ -n "$TOKEN" ] || { echo "set KOSHA_UPLOAD_TOKEN or run on a tty" >&2; exit 1; }

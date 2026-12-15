@@ -28,7 +28,7 @@ ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; \
 `/home/zosma/.config/kosha-web.env`, mode `0600`, holding every key from the
 spec's **Server** block. `KOSHA_GLOBAL_SETTINGS=/dev/null` matters: without it
 the service user's pi settings leak in. Write this **before** the build (step 1
-exports it). The DSN host is `100.98.23.124`, not `127.0.0.1`: the container's
+exports it). The DSN host is `<devserver-tailnet-ip>`, not `127.0.0.1`: the container's
 5435 is published on the tailnet IP only. Read the password from the running
 container (`docker inspect company-brain-db`) rather than typing it.
 
@@ -74,9 +74,9 @@ tailscale serve status
 ```
 
 Add the Google redirect URI
-`https://devserver.tail3ff43a.ts.net:8791/api/auth/callback/google` in the
+`https://devserver:8791/api/auth/callback/google` in the
 Cloud console, then set **both** `BETTER_AUTH_URL` and
-`NEXT_PUBLIC_BETTER_AUTH_URL` to `https://devserver.tail3ff43a.ts.net:8791` in
+`NEXT_PUBLIC_BETTER_AUTH_URL` to `https://devserver:8791` in
 the env file — the server reads the first, the client bundle inlines the second
 at build time. If the env file already holds the final URL before the build
 (step 1 does), no rebuild is needed; if you change `NEXT_PUBLIC_BETTER_AUTH_URL`

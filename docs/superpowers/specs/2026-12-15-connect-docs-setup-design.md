@@ -36,7 +36,7 @@ and make the mobile nav a collapsible side drawer.
 ## Facts to document (from code, not assumed)
 
 - Client (installer/engine): `KOSHA_URL` (installer default
-  `https://devserver.tail3ff43a.ts.net:8791`, persisted to `~/.config/kosha/sync.json`
+  `https://devserver:8791`, persisted to `~/.config/kosha/sync.json`
   as `koshaUrl`), `KOSHA_UPLOAD_TOKEN`, engine test hooks `KOSHA_SYNC_HOME` (state
   root, defaults to homedir), `KOSHA_SYNC_DRY_RUN`, `KOSHA_SYNC_DUMP`.
 - Server: `KOSHA_STAGING_DIR` (nightly-sweep root, defaults `~/kosha-staging`).

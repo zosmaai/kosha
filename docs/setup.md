@@ -5,12 +5,12 @@
 Kosha lives in one Postgres with pgvector ≥ 0.8, on devserver:
 
 ```bash
-ssh zosma@100.98.23.124 'docker run -d --name company-brain-db \
-  -e POSTGRES_PASSWORD=brain -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
-  -p 100.98.23.124:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
+ssh zosma@<devserver-tailnet-ip> 'docker run -d --name company-brain-db \
+  -e POSTGRES_PASSWORD=<password> -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
+  -p <devserver-tailnet-ip>:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```
 
-DSN from any machine on Tailscale: `postgres://brain:brain@100.98.23.124:5435/brain`
+DSN from any machine on Tailscale: `postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain`
 
 ## 2. Connect pi to the server
 
@@ -18,7 +18,7 @@ Authentication is OAuth: pi discovers the server, registers itself, and stores
 the token. There is no DSN and no model config on the client.
 
 ```bash
-pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp add kosha --url https://devserver:8791/api/mcp
 pi mcp login kosha
 ```
 
@@ -50,11 +50,11 @@ content (the new item and the nearby memories it is compared with) and, on
 recall, the query plus the matching memory text are sent to the decision
 endpoint over plain HTTP.
 
-List real model ids: `curl -s http://100.73.184.79:8001/v1/models`. Get the
+List real model ids: `curl -s http://<cachyos-tailnet-ip>:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
 
 ```bash
-curl -s http://100.73.184.79:8001/v1/embeddings -H 'Content-Type: application/json' \
+curl -s http://<cachyos-tailnet-ip>:8001/v1/embeddings -H 'Content-Type: application/json' \
   -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
 ```
 
@@ -86,7 +86,7 @@ Env vars:
 
 | Var | Where | Meaning |
 |---|---|---|
-| `KOSHA_URL` | client | Server base URL. Installer default `https://devserver.tail3ff43a.ts.net:8791`; persisted as `koshaUrl` in `~/.config/kosha/sync.json`. |
+| `KOSHA_URL` | client | Server base URL. Installer default `https://devserver:8791`; persisted as `koshaUrl` in `~/.config/kosha/sync.json`. |
 | `KOSHA_UPLOAD_TOKEN` | client | Upload token from `/setup`. The installer reads it from the env or prompts on a tty. |
 | `KOSHA_SYNC_HOME` | client | Engine state root (test hook); defaults to the home directory. |
 | `KOSHA_SYNC_DRY_RUN` | client | Print instead of upload (test hook). |

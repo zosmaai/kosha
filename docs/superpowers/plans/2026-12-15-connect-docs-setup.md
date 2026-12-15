@@ -404,7 +404,7 @@ Env vars:
 
 | Var | Where | Meaning |
 |---|---|---|
-| `KOSHA_URL` | client | Server base URL. Installer default `https://devserver.tail3ff43a.ts.net:8791`; persisted as `koshaUrl` in `~/.config/kosha/sync.json`. |
+| `KOSHA_URL` | client | Server base URL. Installer default `https://devserver:8791`; persisted as `koshaUrl` in `~/.config/kosha/sync.json`. |
 | `KOSHA_UPLOAD_TOKEN` | client | Upload token from `/setup`. The installer reads it from the env or prompts on a tty. |
 | `KOSHA_SYNC_HOME` | client | Engine state root (test hook); defaults to the home directory. |
 | `KOSHA_SYNC_DRY_RUN` | client | Print instead of upload (test hook). |

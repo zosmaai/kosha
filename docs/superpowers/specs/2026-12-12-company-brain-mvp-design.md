@@ -163,7 +163,7 @@ machine:
 ```json
 {
   "dsn": "postgres://...",
-  "endpoint": "http://100.73.184.79:8001/v1",
+  "endpoint": "http://<cachyos-tailnet-ip>:8001/v1",
   "llmModel": "<id from /v1/models>",
   "embeddingModel": "<id>",
   "embeddingDim": 1024,

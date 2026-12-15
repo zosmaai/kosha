@@ -1238,7 +1238,7 @@ Expected: build succeeds. `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined here — if t
 
 ```bash
 ssh zosma@devserver 'systemctl --user restart kosha-web && sleep 4 && systemctl --user is-active kosha-web'
-curl -s -o /dev/null -w '%{http_code}\n' https://devserver.tail3ff43a.ts.net:8791/
+curl -s -o /dev/null -w '%{http_code}\n' https://devserver:8791/
 ```
 
 Expected: `active`, then `200`. A 500 on `/` means `SCHEMA_MISMATCH` — Task 11 did not apply.
@@ -1246,7 +1246,7 @@ Expected: `active`, then `200`. A 500 on `/` means `SCHEMA_MISMATCH` — Task 11
 - [ ] **Step 3: Prove the endpoint refuses anonymous callers**
 
 ```bash
-curl -si -X POST https://devserver.tail3ff43a.ts.net:8791/api/mcp \
+curl -si -X POST https://devserver:8791/api/mcp \
   -H 'content-type: application/json' \
   -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}' \
@@ -1258,16 +1258,16 @@ Expected: `HTTP/2 401` and a `www-authenticate: Bearer resource_metadata="…/.w
 - [ ] **Step 4: Prove discovery answers only for `/api/mcp`**
 
 ```bash
-curl -s https://devserver.tail3ff43a.ts.net:8791/.well-known/oauth-protected-resource/api/mcp | head -c 400; echo
-curl -s -o /dev/null -w '%{http_code}\n' https://devserver.tail3ff43a.ts.net:8791/.well-known/oauth-protected-resource/api/recall
+curl -s https://devserver:8791/.well-known/oauth-protected-resource/api/mcp | head -c 400; echo
+curl -s -o /dev/null -w '%{http_code}\n' https://devserver:8791/.well-known/oauth-protected-resource/api/recall
 ```
 
-Expected: JSON naming the authorization server (`"resource":"https://devserver.tail3ff43a.ts.net:8791/api/mcp"`, `"authorization_servers":[...]`), then `404`.
+Expected: JSON naming the authorization server (`"resource":"https://devserver:8791/api/mcp"`, `"authorization_servers":[...]`), then `404`.
 
 - [ ] **Step 5: Connect pi from this laptop**
 
 ```bash
-pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp add kosha --url https://devserver:8791/api/mcp
 pi mcp login kosha
 ```
 
@@ -1387,7 +1387,7 @@ Authentication is OAuth: pi discovers the server, registers itself, and stores
 the token. There is no DSN and no model config on the client.
 
 ```bash
-pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp add kosha --url https://devserver:8791/api/mcp
 pi mcp login kosha
 ```
 
@@ -1509,7 +1509,7 @@ Google sign-in only links to a pre-created user (`emailVerified = true`); an unk
 On each machine that ran the extension:
 
 ```bash
-pi mcp add kosha --url https://devserver.tail3ff43a.ts.net:8791/api/mcp
+pi mcp add kosha --url https://devserver:8791/api/mcp
 pi mcp login kosha
 ```
 
@@ -1530,7 +1530,7 @@ Per migrated machine, with the human's explicit consent (sessions are their full
 
 ```bash
 # from the teammate's machine — the agent runs these after login
-KOSHA_UPLOAD_TOKEN=<token from /setup> bash <(curl -fsSL https://devserver.tail3ff43a.ts.net:8791/bootstrap.sh)
+KOSHA_UPLOAD_TOKEN=<token from /setup> bash <(curl -fsSL https://devserver:8791/bootstrap.sh)
 # admin, on devserver — backfill, then clean staging
 ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; cd ~/code/kosha && npm run backfill -- --sessions "$HOME/kosha-staging/<entity>/**/*.jsonl" --entity <entity>'
 ssh zosma@devserver 'rm -rf ~/kosha-staging/<entity>'
