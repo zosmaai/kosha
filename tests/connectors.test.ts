@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,6 +61,47 @@ describe("sync engine", () => {
     const listing = execFileSync("tar", ["-tzf", dump], { encoding: "utf8" });
     // tar lists the directory entry too — assert on the member, not exact equality.
     expect(listing).toContain("pi/s1.jsonl");
+  });
+
+  it("failed upload leaves the manifest untouched so the next sweep retries", () => {
+    const root = sandbox();
+    mkdirSync(join(root, ".pi", "agent", "sessions"), { recursive: true });
+    writeFileSync(join(root, ".pi", "agent", "sessions", "s1.jsonl"), '{"type":"message"}\n');
+    // No DRY_RUN: the real fetch to http://x.invalid fails and the engine must
+    // fail open without persisting lastSweep, so the sweep stays retryable.
+    const env = { ...process.env, KOSHA_SYNC_HOME: root };
+    const statePath = join(root, ".config", "kosha", "sync-state.json");
+    const first = spawnSync(process.execPath, [ENGINE, "sweep"], { encoding: "utf8", env });
+    expect(first.status).toBe(0); // fail-open: never non-zero to the harness
+    expect(first.stderr).toContain("kosha-sync:");
+    expect(existsSync(statePath)).toBe(false); // nothing persisted on failure
+    const second = spawnSync(process.execPath, [ENGINE, "sweep"], { encoding: "utf8", env });
+    expect(second.stdout).not.toContain("throttled"); // retryable, not blocked for a day
+    expect(existsSync(statePath)).toBe(false);
+  });
+
+  it("re-uploads a file whose content changed", () => {
+    const root = sandbox();
+    mkdirSync(join(root, "sess"), { recursive: true });
+    const file = join(root, "sess", "s1.jsonl");
+    writeFileSync(file, "v1\n");
+    const first = run(root, ["ship", "--harness", "claude", "--file", file]);
+    expect(first).toContain("upload");
+    writeFileSync(file, "v2\n");
+    const second = run(root, ["ship", "--harness", "claude", "--file", file]);
+    expect(second).toContain("upload"); // hash differs → not "skip: unchanged"
+    const state = JSON.parse(readFileSync(join(root, ".config", "kosha", "sync-state.json"), "utf8"));
+    expect(state.files["claude/s1.jsonl"]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("backup-all ships files found by scanStore", () => {
+    const root = sandbox();
+    mkdirSync(join(root, ".pi", "agent", "sessions"), { recursive: true });
+    writeFileSync(join(root, ".pi", "agent", "sessions", "s1.jsonl"), "x\n");
+    const out = run(root, ["backup-all"]);
+    expect(out).toContain("upload 1 file(s)");
+    const state = JSON.parse(readFileSync(join(root, ".config", "kosha", "sync-state.json"), "utf8"));
+    expect(state.files["pi/s1.jsonl"]).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("sweep is throttled to once per day", () => {

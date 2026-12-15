@@ -134,13 +134,9 @@ async function main() {
       await shipEntries(entries);
     } else if (command === "backup-all" || command === "sweep") {
       const state = loadState();
-      if (command === "sweep") {
-        if (state.lastSweep === today()) {
-          console.log("throttled: swept today");
-          return;
-        }
-        state.lastSweep = today();
-        saveState(state);
+      if (command === "sweep" && state.lastSweep === today()) {
+        console.log("throttled: swept today");
+        return;
       }
       const entries = [
         ...scanStore(join(ROOT, ".pi", "agent", "sessions"), "*.jsonl").map((file) => ({ harness: "pi", file })),
@@ -149,9 +145,21 @@ async function main() {
       const fresh = planUpload(state, entries);
       if (fresh.length === 0) {
         console.log("nothing new");
+        if (command === "sweep") {
+          state.lastSweep = today();
+          saveState(state);
+        }
         return;
       }
       await shipEntries(fresh);
+      // Mark the sweep done only after the upload succeeded: a failed upload
+      // must stay retryable, not blocked for a day. Reload so the in-memory
+      // planUpload mutations keep their existing (unpersisted) semantics.
+      if (command === "sweep") {
+        const s = loadState();
+        s.lastSweep = today();
+        saveState(s);
+      }
     } else {
       console.error("usage: sync.mjs <ship|backup-all|sweep>");
       process.exit(0);
