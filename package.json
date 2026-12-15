@@ -1,23 +1,15 @@
 {
   "name": "@zosmaai/kosha",
-  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
-  "description": "Kosha \u2014 curated, centralised company memory. Harness-neutral; pi is one client. One Postgres.",
-  "engines": {
-    "node": ">=24"
-  },
-  "workspaces": [
-    "web"
-  ],
+  "description": "Kosha — curated, centralised company memory. Harness-neutral; pi is one client. One Postgres.",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "workspaces": ["web"],
   "overrides": {
     "zod": "4.6.6"
   },
-  "files": [
-    "src",
-    "scripts",
-    "README.md"
-  ],
+  "files": ["src", "scripts", "README.md"],
   "scripts": {
     "typecheck": "tsc --noEmit && npm run typecheck -w web",
     "test": "vitest run && npm test -w web",
