@@ -42,6 +42,16 @@ This is machine/deployment detail, not design — design lives in
 - `KOSHA_SELF` names the entity a **backfill** writes as. Agent calls take it
   from the token.
 
+## Connectors
+
+- Engine `connectors/sync.mjs` + installer `connectors/install.sh`; config
+  `~/.config/kosha/sync.json` (0600: `koshaUrl` + `token`). Uploads to
+  `POST /api/upload-sessions`, which stages under `<entity>/<harness>/`.
+- Client env: `KOSHA_URL`, `KOSHA_UPLOAD_TOKEN`. Engine test hooks:
+  `KOSHA_SYNC_HOME`, `KOSHA_SYNC_DRY_RUN`, `KOSHA_SYNC_DUMP`.
+- Server env: `KOSHA_STAGING_DIR` (nightly-sweep root, default `~/kosha-staging`).
+- Runbook: `docs/connectors-runbook.md`. Install lines: runbook §1 / dashboard /setup.
+
 ## Decision layer
 
 - Model: `drex-max-v1` on cachyos (`100.73.184.79:5040`), `POST /v1/systemone`.
@@ -52,8 +62,12 @@ This is machine/deployment detail, not design — design lives in
 
 ## Backfill
 
-- Source: pi session logs at `~/.pi/agent/sessions/**/*.jsonl`.
-- Run: `npm run backfill -- --sessions '<glob>' --entity <name> [--dry-run]`.
-  Distils each session through the same write path as the MCP `remember` tool.
+- Source: agent session transcripts — pi `~/.pi/agent/sessions/**/*.jsonl`,
+  claude `~/.claude/projects`, opencode via its plugin / staging dirs.
+  `--format pi|claude|opencode` (default `pi`) picks the parser.
+- Run: `npm run backfill -- --sessions '<glob>' --entity <name> [--dry-run]
+  [--format pi|claude|opencode] [--cleanup]`. Distils each session through the
+  same write path as the MCP `remember` tool. `--cleanup` unlinks files recorded
+  as processed; failed distillations stay and retry.
 - State/logs are written under `~/.local/state/` (the in-flight run used
   `~/.local/state/pi-company-brain/` before the rename).

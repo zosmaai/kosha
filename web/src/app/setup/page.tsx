@@ -15,7 +15,7 @@ export default async function SetupPage() {
         title="Set up your machine"
         description="Connect the kosha MCP server and, if you want, upload your session history. One paste, no SSH."
       />
-      <SetupPanel mcpUrl={`${hostUrl}/api/mcp`} hostUrl={hostUrl} />
+      <SetupPanel mcpUrl={`${hostUrl}/api/mcp`} />
     </Shell>
   );
 }

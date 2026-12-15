@@ -19,7 +19,7 @@ opencode). Engine: `connectors/sync.mjs`; installer: `connectors/install.sh`.
 
    - **pi:** `pi install <repo>/connectors/pi`
    - **claude code:** `claude plugin marketplace add zosmaai/kosha && claude plugin install kosha-sync`
-   - **opencode:** `cp connectors/opencode/kosha-sync.ts ~/.config/opencode/plugin/`
+   - **opencode:** `cp connectors/opencode/kosha-sync.ts ~/.config/opencode/plugin/kosha-sync.ts`
 
 ## What the full backup covers
 
