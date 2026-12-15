@@ -1,0 +1,11 @@
+{
+  "name": "kosha",
+  "owner": { "name": "zosmaai" },
+  "plugins": [
+    {
+      "name": "kosha-sync",
+      "source": "./connectors/claude",
+      "description": "Ship Claude Code sessions to kosha company memory."
+    }
+  ]
+}

@@ -49,6 +49,48 @@ export function parseSessionText(raw: string, fallbackId: string): SessionDoc {
   return { sessionId, cwd, model, text: parts.join("\n\n") };
 }
 
+/** claude code session JSONL → SessionDoc. Text blocks only; tool_use,
+ *  tool_result, isMeta, sidechain and summary entries are skipped. Invalid lines are skipped. */
+export function parseClaudeText(raw: string, fallbackId: string): SessionDoc {
+  const parts: string[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: Record<string, unknown>;
+    try {
+      entry = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (entry.type !== "user" && entry.type !== "assistant") continue;
+    if (entry.isMeta === true || entry.isSidechain === true) continue;
+    const message = entry.message as { role?: string; content?: unknown } | undefined;
+    const role = message?.role;
+    if (role !== "user" && role !== "assistant") continue;
+    const content = textOf(message?.content).trim();
+    if (content) parts.push(`${role}: ${content}`);
+  }
+  return { sessionId: fallbackId, cwd: "", model: null, text: parts.join("\n\n") };
+}
+
+/** opencode export JSONL ({role,text,ts} lines) → SessionDoc.
+ *  Written by the opencode connector; ts is not needed for distillation. */
+export function parseOpencodeText(raw: string, fallbackId: string): SessionDoc {
+  const parts: string[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: { role?: string; text?: string };
+    try {
+      entry = JSON.parse(line) as { role?: string; text?: string };
+    } catch {
+      continue;
+    }
+    if (entry.role !== "user" && entry.role !== "assistant") continue;
+    const text = (entry.text ?? "").trim();
+    if (text) parts.push(`${entry.role}: ${text}`);
+  }
+  return { sessionId: fallbackId, cwd: "", model: null, text: parts.join("\n\n") };
+}
+
 /** Split on paragraph boundaries, hard-splitting any paragraph over the cap. */
 export function chunkText(text: string, maxChars = 60_000): string[] {
   const chunks: string[] = [];
