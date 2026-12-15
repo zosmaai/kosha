@@ -8,6 +8,14 @@ Harness-neutral by design: **pi is just one client.** The core is a Postgres
 store plus a thin write/read path; any harness can talk to it. The reference
 client today is pi, over MCP.
 
+## Demo
+
+Recorded from the live app (fictional entities; the graph is real data from a throwaway store):
+
+https://github.com/zosmaai/kosha/raw/main/web/public/demo.mp4
+
+[![kosha memory graph demo](web/public/demo.gif)](https://github.com/zosmaai/kosha/raw/main/web/public/demo.mp4)
+
 ## What it stores
 
 Only durable, reusable knowledge — never a transcript firehose. Every memory is
@@ -70,9 +78,27 @@ design: [the spec](docs/superpowers/specs/2026-12-13-kosha-decision-layer-design
 
 ## Web
 
+![Overview](docs/images/overview.png)
+
 A Next.js app in `web/` serves kosha over the tailnet: a 3D graph,
 search/save memories, entity profiles, people administration, and the device
-approval page. It runs on devserver — deployment steps are in
+approval page.
+
+| Explore | Entities | Memories |
+|---|---|---|
+| ![Explore](docs/images/explore.png) | ![Entity](docs/images/entity.png) | ![Memory](docs/images/memory.png) |
+| Filter | Map | |
+| ![Filter](docs/images/filter.png) | ![Map](docs/images/map.png) | |
+
+The **Overview** page opens with the graph: every entity is one cluster, every
+memory a dot coloured by category (fact / lesson / how-to). The entity filter is a
+multi-select with a clear button; click an entity to zoom to its cluster, click a
+dot to read the memory and its supersession chain. **Full screen** gives the whole
+window to the graph.
+
+## Architecture diagram
+
+![How kosha remembers](docs/images/architecture.svg) It runs on devserver — deployment steps are in
 [web/README.deploy.md](web/README.deploy.md). It shares the same Postgres as the server library; agents reach kosha through
 the MCP server at `/api/mcp`, authenticated with OAuth, never with the DSN.
 

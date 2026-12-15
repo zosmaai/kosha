@@ -1,11 +1,14 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { GraphCard, type MapRow } from "@/components/graph-card";
+import type { EntityStat } from "@/components/entity-filter";
+import { GraphCard } from "@/components/graph-card";
+import { ActivityBars, EntityBreakdown } from "@/components/overview-panels";
 import { PageHeader } from "@/components/page-header";
 import { Shell } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { entityColors } from "@/lib/graph";
 import { getPool } from "@/lib/pool";
 import { getUser } from "@/lib/session";
 
@@ -21,15 +24,6 @@ type Counts = {
 
 type Recent = { id: string; category: string; content: string; entity: string; created_at: string };
 
-type MapQueryRow = {
-  id: string;
-  category: string;
-  content: string;
-  model: string | null;
-  session_id: string | null;
-  created_at: Date;
-};
-
 const CATEGORY_TONE: Record<string, string> = {
   fact: "border-chart-1/35 text-chart-1",
   lesson: "border-chart-2/35 text-chart-2",
@@ -38,14 +32,12 @@ const CATEGORY_TONE: Record<string, string> = {
 
 const shortDate = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC" });
 
-const MAP_PER_COLUMN = 80;
-
 export default async function OverviewPage() {
   const user = await getUser(await headers());
   if (!user) redirect("/?callbackURL=/graph");
 
   const pool = getPool();
-  const [{ rows: totals }, { rows: recent }, { rows: mapRows }] = await Promise.all([
+  const [{ rows: totals }, { rows: recent }, { rows: entities }, { rows: activity }] = await Promise.all([
     pool.query<Counts>(
       `SELECT (SELECT count(*) FROM memories WHERE status = 'active')::int AS memories,
               (SELECT count(*) FROM entities)::int AS entities,
@@ -62,28 +54,24 @@ export default async function OverviewPage() {
         ORDER BY m.created_at DESC
         LIMIT 7`,
     ),
-    pool.query<MapQueryRow>(
-      `SELECT id, category, content, provenance->>'model' AS model,
-              provenance->>'session_id' AS session_id, created_at
-         FROM (
-           SELECT id, category, content, provenance, created_at,
-                  row_number() OVER (PARTITION BY category ORDER BY created_at DESC) AS rn
-             FROM memories
-            WHERE status = 'active' AND category IN ('fact', 'lesson', 'howto')
-         ) ranked
-        WHERE rn <= ${MAP_PER_COLUMN}
-        ORDER BY created_at DESC`,
+    pool.query<EntityStat>(
+      `SELECT e.id, e.kind, e.name,
+              count(m.id) FILTER (WHERE m.status = 'active')::int AS active,
+              count(m.id) FILTER (WHERE m.status = 'superseded')::int AS superseded,
+              count(m.id) FILTER (WHERE m.status = 'active' AND m.category = 'fact')::int AS fact,
+              count(m.id) FILTER (WHERE m.status = 'active' AND m.category = 'lesson')::int AS lesson,
+              count(m.id) FILTER (WHERE m.status = 'active' AND m.category = 'howto')::int AS howto,
+              max(m.created_at)::text AS latest
+         FROM entities e LEFT JOIN memories m ON m.entity_id = e.id
+        GROUP BY e.id ORDER BY e.name`,
+    ),
+    pool.query<{ d: string; n: number }>(
+      `SELECT (created_at AT TIME ZONE 'UTC')::date::text AS d, count(*)::int AS n
+         FROM memories WHERE created_at > now() - interval '31 days' GROUP BY 1`,
     ),
   ]);
 
-  const map = mapRows.map((row) => ({
-    id: row.id,
-    category: row.category,
-    content: row.content,
-    date: shortDate.format(row.created_at),
-    model: row.model,
-    session: row.session_id ? row.session_id.slice(0, 8) : null,
-  }));
+  const colors = entityColors(entities);
 
   const counts = totals[0] ?? { memories: 0, entities: 0, superseded: 0, fact: 0, lesson: 0, howto: 0, latest: null };
   const total = Math.max(counts.memories, 1);
@@ -138,9 +126,11 @@ export default async function OverviewPage() {
         ))}
       </Card>
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-[2.2fr_1fr]">
-        <GraphCard mix={mix} rows={map} totals={{ fact: counts.fact, lesson: counts.lesson, howto: counts.howto }} />
+      <div className="mt-4">
+        <GraphCard entities={entities} />
+      </div>
 
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <Card className="gap-0 py-0">
           <CardHeader className="border-b border-border px-4 py-2.5">
             <CardTitle className="text-[9px] font-medium tracking-[0.2em] text-muted-foreground/80 uppercase">
@@ -170,6 +160,9 @@ export default async function OverviewPage() {
             </p>
           </CardContent>
         </Card>
+
+        <EntityBreakdown entities={entities} colors={colors} />
+        <ActivityBars rows={activity} />
       </div>
 
       <Card className="mt-4 gap-0 py-0">

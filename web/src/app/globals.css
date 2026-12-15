@@ -127,3 +127,29 @@
     --ui-font-mono: var(--font-geist-mono);
   }
 }
+
+/* 3d-force-graph hover tooltip */
+.scene-tooltip { max-width: 320px; }
+.kosha-tip {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 10, 20, 0.88);
+  color: #e8ecff;
+  font-size: 11px;
+  line-height: 1.4;
+  backdrop-filter: blur(8px);
+}
+.kosha-hub {
+  transform: translateY(-4px);
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--hub) 55%, transparent);
+  background: rgba(6, 8, 18, 0.72);
+  color: #eef1ff;
+  font: 600 11px/1.4 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--hub) 35%, transparent);
+}

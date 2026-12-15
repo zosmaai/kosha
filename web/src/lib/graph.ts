@@ -10,13 +10,20 @@ export interface GraphFilters { entity: string; categories: string[]; activeOnly
 
 export const CATEGORY_COLORS: Record<string, string> = { fact: "#59d7ff", lesson: "#ff4d8d", howto: "#5cffb1" };
 export const KIND_COLORS: Record<string, string> = { human: "#ffc46b", agent: "#b18cff" };
+const ENTITY_PALETTE = ["#ffc46b", "#7aa2ff", "#ff7ab8", "#6bffd0", "#b18cff", "#ff9a6b", "#8be0ff", "#d4ff6b"];
+
+/** Stable colour per entity: position among all entities sorted by name, so every view agrees. */
+export function entityColors(entities: { id: string; name: string }[]): Record<string, string> {
+  const sorted = [...entities].sort((a, b) => a.name.localeCompare(b.name));
+  return Object.fromEntries(sorted.map((e, i) => [e.id, ENTITY_PALETTE[i % ENTITY_PALETTE.length]]));
+}
 
 /**
  * Pure graph builder: entities + memories rows -> { nodes, links } for 3d-force-graph.
  * filters = { entity: string ("" = all), categories: string[], activeOnly: boolean }
  */
 export function buildGraphData(
-  data: { entities?: GraphEntity[]; memories?: GraphMemory[] },
+  data: { entities?: GraphEntity[]; memories?: GraphMemory[]; entityColors?: Record<string, string> },
   filters: GraphFilters,
 ) {
   const entities = data.entities ?? [];
@@ -31,7 +38,7 @@ export function buildGraphData(
       id: `ent:${entity.id}`,
       label: entity.name,
       kind: "entity",
-      color: KIND_COLORS[entity.kind] ?? "#8b949e",
+      color: data.entityColors?.[entity.id] ?? KIND_COLORS[entity.kind] ?? "#8b949e",
       val: 14,
       entity,
     });

@@ -2,21 +2,36 @@ import { headers } from "next/headers";
 import { errorResponse, json } from "@/lib/http";
 import { koshaDeps } from "@/lib/kosha";
 import { getUser } from "@/lib/session";
+import { parseGraphQuery, perEntityCap } from "@/lib/graph-query";
 
+// Newest `cap` memories per entity, returned oldest first.
 const GRAPH_SQL = `
   SELECT id, entity_id, category, content, status, superseded_by,
          provenance->>'session_id' AS session_id, provenance->>'machine' AS machine,
          provenance->>'cwd' AS cwd, provenance->>'model' AS model, provenance->>'by' AS by,
          created_at
-  FROM memories ORDER BY created_at`;
+  FROM (
+    SELECT m.*, row_number() OVER (PARTITION BY m.entity_id ORDER BY m.created_at DESC) AS rn
+      FROM memories m
+     WHERE ($1::uuid[] IS NULL OR m.entity_id = ANY($1::uuid[]))
+       AND ($2::boolean = false OR m.status = 'active')
+  ) ranked
+  WHERE rn <= $3
+  ORDER BY created_at`;
 
-export async function GET() {
+export async function GET(request: Request) {
   if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
   try {
+    const query = parseGraphQuery(new URL(request.url).searchParams);
     const { db } = koshaDeps();
-    const [entities, memories] = await Promise.all([
-      db.query("SELECT id, kind, name FROM entities ORDER BY name"),
-      db.query(GRAPH_SQL),
+    const entities = await db.query(
+      "SELECT id, kind, name FROM entities WHERE $1::uuid[] IS NULL OR id = ANY($1::uuid[]) ORDER BY name",
+      [query.entities],
+    );
+    const memories = await db.query(GRAPH_SQL, [
+      query.entities,
+      query.activeOnly,
+      perEntityCap(query.limit, entities.length),
     ]);
     return json({ entities, memories, generated_at: new Date().toISOString() });
   } catch (error) {
