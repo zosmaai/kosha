@@ -20,9 +20,6 @@ export const DEFAULT_DECISION_TIMEOUT_MS = 3000;
 
 const REQUIRED = [
   "dsn",
-  "endpoint",
-  "llmModel",
-  "embeddingModel",
   "embeddingDim",
 ] as const;
 

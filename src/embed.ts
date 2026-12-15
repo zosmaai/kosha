@@ -7,6 +7,9 @@ export interface EmbedConfig {
 }
 
 export function createEmbedder(cfg: EmbedConfig, fetchImpl: typeof fetch = fetch): Embedder {
+  if (!cfg.endpoint || !cfg.embeddingModel) {
+    throw new Error("kosha: embeddings need KOSHA_ENDPOINT and KOSHA_EMBEDDING_MODEL");
+  }
   const url = `${cfg.endpoint.replace(/\/+$/, "")}/embeddings`;
   return async (text) => {
     const response = await fetchImpl(url, {
