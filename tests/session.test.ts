@@ -71,6 +71,17 @@ describe("parseClaudeText", () => {
     const doc = parseClaudeText("not json\n" + claudeSession, "fallback-id");
     expect(doc.text).toBe("user: how do we close books?\n\nassistant: On the 5th.");
   });
+
+  it("skips isMeta and sidechain entries", () => {
+    const raw = [
+      JSON.stringify({ type: "user", message: { role: "user", content: "real question" } }),
+      JSON.stringify({ type: "user", isMeta: true, message: { role: "user", content: "<command-name>/init</command-name>" } }),
+      JSON.stringify({ type: "assistant", isSidechain: true, message: { role: "assistant", content: "sidechain thought" } }),
+      JSON.stringify({ type: "assistant", message: { role: "assistant", content: "real answer" } }),
+    ].join("\n");
+    const doc = parseClaudeText(raw, "fallback-id");
+    expect(doc.text).toBe("user: real question\n\nassistant: real answer");
+  });
 });
 
 describe("parseOpencodeText", () => {

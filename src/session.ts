@@ -50,7 +50,7 @@ export function parseSessionText(raw: string, fallbackId: string): SessionDoc {
 }
 
 /** claude code session JSONL → SessionDoc. Text blocks only; tool_use,
- *  tool_result, isMeta and summary entries are skipped. Invalid lines are skipped. */
+ *  tool_result, isMeta, sidechain and summary entries are skipped. Invalid lines are skipped. */
 export function parseClaudeText(raw: string, fallbackId: string): SessionDoc {
   const parts: string[] = [];
   for (const line of raw.split("\n")) {
@@ -62,6 +62,7 @@ export function parseClaudeText(raw: string, fallbackId: string): SessionDoc {
       continue;
     }
     if (entry.type !== "user" && entry.type !== "assistant") continue;
+    if (entry.isMeta === true || entry.isSidechain === true) continue;
     const message = entry.message as { role?: string; content?: unknown } | undefined;
     const role = message?.role;
     if (role !== "user" && role !== "assistant") continue;
