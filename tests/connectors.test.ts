@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ENGINE = join(fileURLToPath(new URL(".", import.meta.url)), "..", "connectors", "sync.mjs");
+
+function sandbox(): string {
+  const root = mkdtempSync(join(tmpdir(), "kosha-sync-"));
+  // The engine exits at the config gate without sync.json — write a dummy config.
+  mkdirSync(join(root, ".config", "kosha"), { recursive: true });
+  writeFileSync(join(root, ".config", "kosha", "sync.json"), JSON.stringify({ koshaUrl: "http://x.invalid", token: "t" }));
+  return root;
+}
+
+function run(root: string, args: string[]): string {
+  // The engine resolves its home from KOSHA_SYNC_HOME so tests never touch ~/.config.
+  // DRY_RUN keeps the config-gated upload path from making real network calls.
+  return execFileSync(process.execPath, [ENGINE, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DRY_RUN: "1" },
+  });
+}
+
+describe("sync engine", () => {
+  it("ship uploads a new file with harness prefix and records the manifest", () => {
+    const root = sandbox();
+    mkdirSync(join(root, "sess"), { recursive: true });
+    const file = join(root, "sess", "s1.jsonl");
+    writeFileSync(file, '{"type":"message"}\n');
+    run(root, ["ship", "--harness", "claude", "--file", file]);
+    expect(existsSync(join(root, ".config", "kosha", "sync-state.json"))).toBe(true);
+    const state = JSON.parse(readFileSync(join(root, ".config", "kosha", "sync-state.json"), "utf8"));
+    expect(state.files["claude/s1.jsonl"]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("ship is idempotent: unchanged file is not re-uploaded", () => {
+    const root = sandbox();
+    mkdirSync(join(root, "sess"), { recursive: true });
+    const file = join(root, "sess", "s1.jsonl");
+    writeFileSync(file, '{"type":"message"}\n');
+    const env = { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DRY_RUN: "1" };
+    const first = execFileSync(process.execPath, [ENGINE, "ship", "--harness", "claude", "--file", file], { encoding: "utf8", env });
+    const second = execFileSync(process.execPath, [ENGINE, "ship", "--harness", "claude", "--file", file], { encoding: "utf8", env });
+    expect(first).toContain("upload");
+    expect(second).toContain("skip");
+  });
+
+  it("tar members carry the harness prefix", () => {
+    const root = sandbox();
+    mkdirSync(join(root, "sess"), { recursive: true });
+    const file = join(root, "sess", "s1.jsonl");
+    writeFileSync(file, "x\n");
+    const dump = join(root, "dump.tar.gz");
+    execFileSync(process.execPath, [ENGINE, "ship", "--harness", "pi", "--file", file], {
+      encoding: "utf8",
+      env: { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DUMP: dump },
+    });
+    const listing = execFileSync("tar", ["-tzf", dump], { encoding: "utf8" });
+    // tar lists the directory entry too — assert on the member, not exact equality.
+    expect(listing).toContain("pi/s1.jsonl");
+  });
+
+  it("sweep is throttled to once per day", () => {
+    const root = sandbox();
+    const env = { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DRY_RUN: "1" };
+    const first = execFileSync(process.execPath, [ENGINE, "sweep"], { encoding: "utf8", env });
+    const second = execFileSync(process.execPath, [ENGINE, "sweep"], { encoding: "utf8", env });
+    expect(first).not.toContain("throttled");
+    expect(second).toContain("throttled");
+  });
+});
