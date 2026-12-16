@@ -419,3 +419,13 @@ describe("runBackfill", () => {
     expect(existsSync(badFile)).toBe(true); // failed → kept for retry
   });
 });
+
+describe("inferFormat", () => {
+  it("routes staging <harness> label dirs to the right parser", async () => {
+    const { inferFormat } = await import("../scripts/backfill");
+    expect(inferFormat("/s/shanvit/pi/2026.jsonl", "shanvit")).toBe("pi");
+    expect(inferFormat("/s/shanvit/claude/2026.jsonl", "shanvit")).toBe("claude");
+    expect(inferFormat("/s/shanvit/opencode/2026.jsonl", "shanvit")).toBe("opencode");
+    expect(inferFormat("/s/shanvit/--home-x/2026.jsonl", "shanvit")).toBe("pi");
+  });
+});

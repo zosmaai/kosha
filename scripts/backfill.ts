@@ -18,6 +18,14 @@ const VALIDATE_BATCH = 10;
 /** Known transcript parsers; --format is validated against these. */
 const FORMATS = ["pi", "claude", "opencode"] as const;
 
+/** Staging layout is <entity>/<harness>/... when an upload packs several harnesses; the label segment picks the parser. */
+export function inferFormat(file: string, entity: string): "pi" | "claude" | "opencode" {
+  const parts = file.split("/");
+  const i = parts.lastIndexOf(entity);
+  const label = i >= 0 ? parts[i + 1] : "";
+  return label === "claude" || label === "opencode" ? label : "pi";
+}
+
 export interface BackfillDeps {
   db: Db;
   cfg: KoshaConfig;
@@ -124,7 +132,7 @@ export async function runBackfill(
           continue;
         }
       }
-      const format = options.format ?? "pi";
+      const format = options.format ?? inferFormat(file, options.entity);
       const parse =
         format === "claude" ? parseClaudeText : format === "opencode" ? parseOpencodeText : parseSessionText;
       const doc = parse(content, basename(file, ".jsonl"));
