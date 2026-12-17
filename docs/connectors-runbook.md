@@ -34,7 +34,7 @@ opencode). Engine: `connectors/sync.mjs`; installer: `connectors/install.sh`.
   history is covered only once the opencode plugin is installed and has run
   (it materializes sessions on the idle/end event).
 
-## devserver nightly job
+## Server nightly job
 
 Crontab entry (run from the repo checkout with the service env, `KOSHA_DSN`
 etc. as in [docs/setup.md](setup.md) §3):

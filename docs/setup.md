@@ -5,15 +5,15 @@ nav_order: 6
 
 ## 1. Database
 
-Kosha lives in one Postgres with pgvector ≥ 0.8, on devserver:
+Kosha lives in one Postgres with pgvector ≥ 0.8, on your server host:
 
 ```bash
-ssh zosma@<devserver-tailnet-ip> 'docker run -d --name company-brain-db \
+ssh <user>@<your-host> 'docker run -d --name company-brain-db \
   -e POSTGRES_PASSWORD=<password> -e POSTGRES_USER=brain -e POSTGRES_DB=brain \
-  -p <devserver-tailnet-ip>:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
+  -p <your-host>:5435:5432 pgvector/pgvector:0.8.7-pg18-trixie'
 ```
 
-DSN from any machine on Tailscale: `postgres://brain:<password>@<devserver-tailnet-ip>:5435/brain`
+DSN from any machine on Tailscale: `postgres://brain:<password>@<your-host>:5435/brain`
 
 ## 2. Connect pi to the server
 
@@ -21,7 +21,7 @@ Authentication is OAuth: pi discovers the server, registers itself, and stores
 the token. There is no DSN and no model config on the client.
 
 ```bash
-pi mcp add kosha --url https://devserver:8791/api/mcp
+pi mcp add kosha --url https://<server>:8791/api/mcp
 pi mcp login kosha
 ```
 
@@ -33,7 +33,7 @@ The tools arrive as `mcp__kosha__remember`, `mcp__kosha__recall`,
 `mcp__kosha__profile` and `mcp__kosha__whoami`. `pi mcp logout kosha` removes
 the credentials; the next call asks you to sign in again.
 
-## 3. Admin (devserver only)
+## 3. Admin (server host)
 
 Schema and backfill still run where the database is reachable, with the service
 env: `npm run migrate`, `npm run backfill -- --sessions … --entity …`. These are
@@ -53,11 +53,11 @@ content (the new item and the nearby memories it is compared with) and, on
 recall, the query plus the matching memory text are sent to the decision
 endpoint over plain HTTP.
 
-List real model ids: `curl -s http://<cachyos-tailnet-ip>:8001/v1/models`. Get the
+List real model ids: `curl -s http://<gpu-host>:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
 
 ```bash
-curl -s http://<cachyos-tailnet-ip>:8001/v1/embeddings -H 'Content-Type: application/json' \
+curl -s http://<gpu-host>:8001/v1/embeddings -H 'Content-Type: application/json' \
   -d '{"model":"embeddinggemma-2","input":"dimension probe"}' | jq '.data[0].embedding | length'
 ```
 

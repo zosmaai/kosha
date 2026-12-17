@@ -14,7 +14,7 @@ On the server, with the service env loaded
 (`set -a; . ~/.config/kosha-web.env; set +a`):
 
 ```bash
-npm run add-user -w web -- --email someone@zosma.ai --name "Someone" --entity someone
+npm run add-user -w web -- --email someone@your-company.com --name "Someone" --entity someone
 ```
 
 Or use the dashboard **People** page (`/users`), which adds and removes the

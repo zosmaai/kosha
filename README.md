@@ -153,14 +153,14 @@ window to the graph.
 
 ## Architecture diagram
 
-![How kosha remembers](docs/images/architecture.svg) It runs on devserver — deployment steps are in
-[web/README.deploy.md](web/README.deploy.md). It shares the same Postgres as the server library; agents reach kosha through
-the MCP server at `/api/mcp`, authenticated with OAuth, never with the DSN.
+![How kosha remembers](docs/images/architecture.svg) It shares the same Postgres
+as the server library; agents reach kosha through the MCP server at `/api/mcp`,
+authenticated with OAuth, never with the DSN.
 
-Add a person with the add-user script on devserver:
+Add a person on the server host:
 
 ```bash
-npm run add-user -w web -- --email someone@zosma.ai --name "Someone" --entity someone
+npm run add-user -w web -- --email someone@your-company.com --name "Someone" --entity someone
 ```
 
 ## Setup
