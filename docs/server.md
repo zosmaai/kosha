@@ -40,8 +40,8 @@ the repo with `KOSHA_DSN` set.
 
 Auth tables must exist before anything else
 (`npx auth@1.7.30 migrate --config ./src/lib/auth.ts -y` from `web/` with the
-env loaded). The committed lockfile is stale — use `npm install`, not `npm ci`.
-Export the env **around the build**: `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined
+env loaded). The committed lockfile is in sync — `npm ci` works. Export the env
+**around the build**: `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined
 and `betterAuth()` reads the secret at import time.
 
 ```bash

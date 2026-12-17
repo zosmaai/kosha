@@ -25,9 +25,11 @@ git clone https://github.com/zosmaai/kosha && cd kosha
 docker compose up -d
 ```
 
-Kosha serves on `:8791` (override with `KOSHA_PORT`). Put the host on your tailnet
-for private access; set `KOSHA_ENDPOINT` plus real model ids for embeddings/LLM
-(see [docs/server.md](docs/server.md)).
+Before the first memory write, set `KOSHA_ENDPOINT` plus real model ids in `.env`
+(`cp .env.example .env`) — the server boots without them, but embeddings/LLM
+calls fail at runtime (see [docs/server.md](docs/server.md)). Kosha serves on
+`:8791` (override with `KOSHA_PORT`); put the host on your tailnet for private
+access.
 
 ## Install
 

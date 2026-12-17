@@ -12,9 +12,8 @@ The repo lives at `~/code/kosha` on devserver, **not** `~/code/pi-packages/kosha
 kosha checkout inside it gets absorbed — `npm run -w web` resolves against the
 parent root and installs hoist into the shared tree.
 
-The committed `package-lock.json` is stale relative to `package.json` (deps were
-added after task 2 without a lock refresh), so `npm ci` fails on a clean
-checkout; use `npm install` until the lock is regenerated. Do step 2 first and
+The committed lockfile is in sync — `npm ci` works on a clean checkout. Do
+step 2 first and
 export the env file around the build — `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined
 at build time, and `betterAuth()` wants `BETTER_AUTH_SECRET` at import time:
 
