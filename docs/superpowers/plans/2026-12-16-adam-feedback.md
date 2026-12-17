@@ -196,6 +196,8 @@ git commit -m "docs(server): compose as default path, manual setup demoted"
 - Modify: `docs/connectors-runbook.md` (teammate install step 2 + "What the full backup covers")
 - Modify: `docs/setup.md` (§4 step 2 + `KOSHA_URL` env-table row)
 
+Note: `docs/install.md`'s examples already pass `KOSHA_URL` explicitly — no change needed there.
+
 - [ ] **Step 1: Write the failing tests**
 
 In `tests/connectors.test.ts`: add `statSync` to the `node:fs` import:
@@ -235,7 +237,7 @@ describe("connectors/install.sh", () => {
     const home = installHome();
     const res = spawnSync("bash", [INSTALLER], {
       encoding: "utf8",
-      env: { ...process.env, HOME: home, KOSHA_UPLOAD_TOKEN: "t" },
+      env: { ...process.env, HOME: home, KOSHA_UPLOAD_TOKEN: "t", KOSHA_URL: undefined },
     });
     expect(res.status).not.toBe(0);
     expect(res.stderr).toContain("KOSHA_URL");
@@ -511,7 +513,7 @@ Replace `## devserver nightly job` with `## Server nightly job`.
 - [ ] **Step 5: Verify + commit**
 
 Run: `grep -rn "devserver\|cachyos\|zosma.ai" README.md docs/setup.md docs/users.md docs/connectors-runbook.md docs/install.md`
-Expected: no matches (CONTEXT.md and AGENTS.md are internal — not checked).
+Expected: no matches (CONTEXT.md and AGENTS.md are internal — not checked). The dot in `zosma\.ai` is escaped on purpose: the public org name `zosmaai` in clone/Pages/marketplace URLs must stay and would otherwise match.
 
 ```bash
 git add README.md docs/setup.md docs/users.md docs/connectors-runbook.md
