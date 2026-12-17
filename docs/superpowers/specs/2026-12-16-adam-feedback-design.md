@@ -97,6 +97,9 @@ Every claim was verified against the repo before scoping:
   placeholder.
 - `docs/connectors-runbook.md`: "devserver nightly job" → "Server nightly
   job".
+- `web/README.deploy.md`: genericize concrete internal refs (devserver host,
+  `zosma` user, `https://devserver:8791` ×2) with the same placeholders;
+  historical step references stay.
 - CONTEXT.md and AGENTS.md unchanged — internal by design.
 
 ## Testing

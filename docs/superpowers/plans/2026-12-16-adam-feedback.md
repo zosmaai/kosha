@@ -441,6 +441,7 @@ git commit -m "docs(readme): cross-agent recall example transcript"
 - Modify: `docs/users.md`
 - Modify: `README.md`
 - Modify: `docs/connectors-runbook.md`
+- Modify: `web/README.deploy.md`
 
 - [ ] **Step 1: `docs/setup.md`**
 
@@ -510,13 +511,28 @@ npm run add-user -w web -- --email someone@your-company.com --name "Someone" --e
 
 Replace `## devserver nightly job` with `## Server nightly job`.
 
-- [ ] **Step 5: Verify + commit**
+- [ ] **Step 5: `web/README.deploy.md`**
 
-Run: `grep -rn "devserver\|cachyos\|zosma.ai" README.md docs/setup.md docs/users.md docs/connectors-runbook.md docs/install.md`
+Replacements (exact strings → new strings):
+
+1. `Deployment runs on devserver (`zosma@devserver`).` → `Deployment runs on your server host (`<user>@<your-host>`).`
+2. `The repo lives at `~/code/kosha` on devserver,` → `The repo lives at `~/code/kosha` on your server host,`
+3. `ssh zosma@devserver 'set -a;` → `ssh <user>@<your-host> 'set -a;`
+4. ``/home/zosma/.config/kosha-web.env`` → ``/home/<user>/.config/kosha-web.env``
+5. ``<devserver-tailnet-ip>`` → ``<your-host-tailnet-ip>``
+6. `# devserver has no /usr/bin/npm` → `# the server host has no /usr/bin/npm`
+7. `loginctl enable-linger zosma` → `loginctl enable-linger <user>`
+8. `https://devserver:8791` (×2) → `https://<your-host>:8791`
+
+Historical step references ("Task 14's steps", deploy dates) stay as-is.
+
+- [ ] **Step 6: Verify + commit**
+
+Run: `grep -rn "devserver\|cachyos\|zosma\.ai" README.md web/README.deploy.md docs/setup.md docs/users.md docs/connectors-runbook.md docs/install.md`
 Expected: no matches (CONTEXT.md and AGENTS.md are internal — not checked). The dot in `zosma\.ai` is escaped on purpose: the public org name `zosmaai` in clone/Pages/marketplace URLs must stay and would otherwise match.
 
 ```bash
-git add README.md docs/setup.md docs/users.md docs/connectors-runbook.md
+git add README.md web/README.deploy.md docs/setup.md docs/users.md docs/connectors-runbook.md
 git commit -m "docs: placeholder internal hostnames and emails in public docs"
 ```
 
