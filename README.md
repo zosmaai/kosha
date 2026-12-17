@@ -8,6 +8,19 @@
   Available for the top agent harnesses — <strong>pi, Claude Code, opencode</strong> — and any MCP client. Postgres + pgvector, four MCP tools.
 </p>
 
+## Example session (illustrative)
+
+```text
+claude  ▸ mcp__kosha__remember("staging deploy window is Tuesday and Thursday, never Friday")
+kosha   ✓ saved [fact] — entity: arjun
+
+pi      ▸ mcp__kosha__recall("when can we deploy to staging?")
+kosha   ✓ staging deploy window: Tuesday and Thursday (fact, current)
+```
+
+One agent saves it; every other agent and person recalls it. That is the pitch —
+the graph below is how it looks from the dashboard.
+
 ## Demo
 
 Recorded from the live app (fictional entities; the graph is real data from a throwaway store):
