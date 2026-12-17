@@ -75,11 +75,11 @@ opencode) to the server. Engine: `connectors/sync.mjs`; installer:
 2. From a clone of the repo, run:
 
    ```bash
-   bash connectors/install.sh
+   KOSHA_URL=https://<server>:8791 KOSHA_UPLOAD_TOKEN=<token> bash connectors/install.sh
    ```
 
-   It writes `~/.config/kosha/sync.json` (0600), copies the engine, and kicks a
-   detached full backup of everything already on disk.
+   It writes `~/.config/kosha/sync.json` (0600), copies the engine, and asks
+   (on a tty) before backing up everything already on disk.
 3. Install the per-harness adapters (the installer prints these lines too):
    - **pi:** `pi install <repo>/connectors/pi`
    - **claude code:** `claude plugin marketplace add zosmaai/kosha && claude plugin install kosha-sync`
@@ -89,7 +89,7 @@ Env vars:
 
 | Var | Where | Meaning |
 |---|---|---|
-| `KOSHA_URL` | client | Server base URL. Installer default `https://devserver:8791`; persisted as `koshaUrl` in `~/.config/kosha/sync.json`. |
+| `KOSHA_URL` | client | Server base URL, e.g. `https://<server>:8791`. Required by the installer; persisted as `koshaUrl` in `~/.config/kosha/sync.json`. |
 | `KOSHA_UPLOAD_TOKEN` | client | Upload token from `/setup`. The installer reads it from the env or prompts on a tty. |
 | `KOSHA_SYNC_HOME` | client | Engine state root (test hook); defaults to the home directory. |
 | `KOSHA_SYNC_DRY_RUN` | client | Print instead of upload (test hook). |

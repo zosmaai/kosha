@@ -13,11 +13,11 @@ opencode). Engine: `connectors/sync.mjs`; installer: `connectors/install.sh`.
 2. From a repo clone, run:
 
    ```bash
-   bash connectors/install.sh
+   KOSHA_URL=https://<server>:8791 KOSHA_UPLOAD_TOKEN=<token> bash connectors/install.sh
    ```
 
-   It writes `~/.config/kosha/sync.json` (0600), copies the engine, and kicks
-   a detached full backup of everything already on disk.
+   It writes `~/.config/kosha/sync.json` (0600), copies the engine, and asks
+   (on a tty) before backing up everything already on disk.
 3. Install the per-harness adapters (the installer prints these lines too):
 
    - **pi:** `pi install <repo>/connectors/pi`
@@ -27,8 +27,9 @@ opencode). Engine: `connectors/sync.mjs`; installer: `connectors/install.sh`.
 ## What the full backup covers
 
 - **pi and claude sessions** are read straight off disk
-  (`~/.pi/agent/sessions`, `~/.claude/projects`), so the first install backs
-  up all existing pi + claude sessions on that machine.
+  (`~/.pi/agent/sessions`, `~/.claude/projects`). The installer asks before
+  uploading them; if you decline (or run non-interactively), back up later with
+  `node ~/.config/kosha/sync.mjs backup-all`.
 - **opencode sessions** live in opencode's db, not plain files: opencode
   history is covered only once the opencode plugin is installed and has run
   (it materializes sessions on the idle/end event).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -111,5 +111,40 @@ describe("sync engine", () => {
     const second = execFileSync(process.execPath, [ENGINE, "sweep"], { encoding: "utf8", env });
     expect(first).not.toContain("throttled");
     expect(second).toContain("throttled");
+  });
+});
+
+describe("connectors/install.sh", () => {
+  const INSTALLER = join(fileURLToPath(new URL(".", import.meta.url)), "..", "connectors", "install.sh");
+
+  function installHome(): string {
+    const home = mkdtempSync(join(tmpdir(), "kosha-install-"));
+    mkdirSync(join(home, ".pi", "agent", "sessions"), { recursive: true });
+    writeFileSync(join(home, ".pi", "agent", "sessions", "s1.jsonl"), "x\n");
+    return home;
+  }
+
+  it("writes config 0600 and skips the full backup when stdin is not a tty", () => {
+    const home = installHome();
+    const res = spawnSync("bash", [INSTALLER], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, KOSHA_URL: "http://x.invalid", KOSHA_UPLOAD_TOKEN: "t" },
+    });
+    expect(res.status).toBe(0);
+    const cfg = join(home, ".config", "kosha", "sync.json");
+    expect(existsSync(cfg)).toBe(true);
+    expect(statSync(cfg).mode & 0o777).toBe(0o600);
+    expect(res.stdout).toContain("NOT uploaded");
+    expect(existsSync(join(home, ".config", "kosha", "sync-state.json"))).toBe(false);
+  });
+
+  it("fails with a clear message when KOSHA_URL is unset", () => {
+    const home = installHome();
+    const res = spawnSync("bash", [INSTALLER], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, KOSHA_UPLOAD_TOKEN: "t", KOSHA_URL: undefined },
+    });
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toContain("KOSHA_URL");
   });
 });
