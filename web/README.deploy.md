@@ -1,34 +1,33 @@
 # Deploying kosha web
 
-Deployment runs on devserver (`zosma@devserver`). These are Task 14's steps from
+Deployment runs on your server host (`<user>@<your-host>`). These are Task 14's steps from
 `docs/superpowers/plans/2026-12-13-kosha-web-phase-1-web-auth-api.md`. Steps 1-4
 were deployed on 2026-12-13; what remains is the Google console redirect URI
 and the step-6 manual checklist (guide §5).
 
 ## 1. Build
 
-The repo lives at `~/code/kosha` on devserver, **not** `~/code/pi-packages/kosha`:
+The repo lives at `~/code/kosha` on your server host, **not** `~/code/pi-packages/kosha`:
 `~/code/pi-packages` is its own npm workspace root (`workspaces: ["*"]`), so a
 kosha checkout inside it gets absorbed — `npm run -w web` resolves against the
 parent root and installs hoist into the shared tree.
 
-The committed `package-lock.json` is stale relative to `package.json` (deps were
-added after task 2 without a lock refresh), so `npm ci` fails on a clean
-checkout; use `npm install` until the lock is regenerated. Do step 2 first and
+The committed lockfile is in sync — `npm ci` works on a clean checkout. Do
+step 2 first and
 export the env file around the build — `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined
 at build time, and `betterAuth()` wants `BETTER_AUTH_SECRET` at import time:
 
 ```bash
-ssh zosma@devserver 'set -a; . ~/.config/kosha-web.env; set +a; \
+ssh <user>@<your-host> 'set -a; . ~/.config/kosha-web.env; set +a; \
   cd ~/code/kosha && npm install && npm run build -w web'
 ```
 
 ## 2. Environment file
 
-`/home/zosma/.config/kosha-web.env`, mode `0600`, holding every key from the
+`/home/<user>/.config/kosha-web.env`, mode `0600`, holding every key from the
 spec's **Server** block. `KOSHA_GLOBAL_SETTINGS=/dev/null` matters: without it
 the service user's pi settings leak in. Write this **before** the build (step 1
-exports it). The DSN host is `<devserver-tailnet-ip>`, not `127.0.0.1`: the container's
+exports it). The DSN host is `<your-host-tailnet-ip>`, not `127.0.0.1`: the container's
 5435 is published on the tailnet IP only. Read the password from the running
 container (`docker inspect company-brain-db`) rather than typing it.
 
@@ -45,7 +44,7 @@ After=network-online.target
 WorkingDirectory=%h/code/kosha/web
 EnvironmentFile=%h/.config/kosha-web.env
 Environment=NODE_ENV=production
-# devserver has no /usr/bin/npm (nvm install); ~/.zshenv puts nvm node on PATH
+# the server host has no /usr/bin/npm (nvm install); ~/.zshenv puts nvm node on PATH
 # for non-login shells, so run through zsh instead of hardcoding the nvm path.
 ExecStart=/bin/zsh -c 'npm run start -- -H 127.0.0.1 -p 8791'
 Restart=always
@@ -62,7 +61,7 @@ The Better Auth tables (`user`, `session`, `account`, `verification`,
 
 ```bash
 systemctl --user daemon-reload && systemctl --user enable --now kosha-web
-loginctl enable-linger zosma
+loginctl enable-linger <user>
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8791/        # 200
 ```
 
@@ -74,9 +73,9 @@ tailscale serve status
 ```
 
 Add the Google redirect URI
-`https://devserver:8791/api/auth/callback/google` in the
+`https://<your-host>:8791/api/auth/callback/google` in the
 Cloud console, then set **both** `BETTER_AUTH_URL` and
-`NEXT_PUBLIC_BETTER_AUTH_URL` to `https://devserver:8791` in
+`NEXT_PUBLIC_BETTER_AUTH_URL` to `https://<your-host>:8791` in
 the env file — the server reads the first, the client bundle inlines the second
 at build time. If the env file already holds the final URL before the build
 (step 1 does), no rebuild is needed; if you change `NEXT_PUBLIC_BETTER_AUTH_URL`

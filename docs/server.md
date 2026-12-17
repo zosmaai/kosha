@@ -6,7 +6,22 @@ nav_order: 5
 
 One Postgres with pgvector, one Next.js app, one service. Nothing else.
 
-## 1. Database
+## Docker compose (default)
+
+From a clone of this repo:
+
+```bash
+cp .env.example .env   # fill in KOSHA_ENDPOINT + model ids, then:
+docker compose up -d
+```
+
+Serves on `:8791` (override `KOSHA_PORT` in `.env`). Postgres+pgvector and the
+app are both containers; the schema migration runs on boot. Everything below is
+the manual, self-managed alternative — same result, more control.
+
+## Manual setup (advanced)
+
+### 1. Database
 
 ```bash
 docker run -d --name company-brain-db \
@@ -17,7 +32,7 @@ docker run -d --name company-brain-db \
 Publish on the tailnet IP, never on `0.0.0.0`. Schema: `npm run migrate` from
 the repo with `KOSHA_DSN` set.
 
-## 2. Environment file
+### 2. Environment file
 
 `~/.config/kosha-web.env`, mode `0600`:
 
@@ -36,12 +51,12 @@ the repo with `KOSHA_DSN` set.
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth client for sign-in |
 | `MCP_RESOURCE_URL` | optional; defaults to `${BETTER_AUTH_URL}/api/mcp` |
 
-## 3. Build
+### 3. Build
 
 Auth tables must exist before anything else
 (`npx auth@1.7.30 migrate --config ./src/lib/auth.ts -y` from `web/` with the
-env loaded). The committed lockfile is stale — use `npm install`, not `npm ci`.
-Export the env **around the build**: `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined
+env loaded). The committed lockfile is in sync — `npm ci` works. Export the env
+**around the build**: `NEXT_PUBLIC_BETTER_AUTH_URL` is inlined
 and `betterAuth()` reads the secret at import time.
 
 ```bash
@@ -49,7 +64,7 @@ set -a; . ~/.config/kosha-web.env; set +a
 npm install && npm run build -w web
 ```
 
-## 4. Service
+### 4. Service
 
 `~/.config/systemd/user/kosha-web.service`:
 
@@ -77,7 +92,7 @@ loginctl enable-linger $USER
 Restart (don't just reload) after the auth migration or any env change: a
 running service caches a failed schema check.
 
-## 5. Publish on the tailnet
+### 5. Publish on the tailnet
 
 ```bash
 tailscale serve --bg --https=8791 http://127.0.0.1:8791
@@ -87,7 +102,7 @@ Add the Google redirect URI `https://<host>:8791/api/auth/callback/google` in
 the Google Cloud console. Changing `NEXT_PUBLIC_BETTER_AUTH_URL` later means a
 rebuild, not just a restart.
 
-## 6. Verify
+### 6. Verify
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8791/          # 200

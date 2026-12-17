@@ -8,6 +8,19 @@
   Available for the top agent harnesses — <strong>pi, Claude Code, opencode</strong> — and any MCP client. Postgres + pgvector, four MCP tools.
 </p>
 
+## Example session (illustrative)
+
+```text
+claude  ▸ mcp__kosha__remember("staging deploy window is Tuesday and Thursday, never Friday")
+kosha   ✓ saved [fact] — entity: arjun
+
+pi      ▸ mcp__kosha__recall("when can we deploy to staging?")
+kosha   ✓ staging deploy window: Tuesday and Thursday (fact, current)
+```
+
+One agent saves it; every other agent and person recalls it. That is the pitch —
+the graph below is how it looks from the dashboard.
+
 ## Demo
 
 Recorded from the live app (fictional entities; the graph is real data from a throwaway store):
@@ -25,9 +38,11 @@ git clone https://github.com/zosmaai/kosha && cd kosha
 docker compose up -d
 ```
 
-Kosha serves on `:8791` (override with `KOSHA_PORT`). Put the host on your tailnet
-for private access; set `KOSHA_ENDPOINT` plus real model ids for embeddings/LLM
-(see [docs/server.md](docs/server.md)).
+Before the first memory write, set `KOSHA_ENDPOINT` plus real model ids in `.env`
+(`cp .env.example .env`) — the server boots without them, but embeddings/LLM
+calls fail at runtime (see [docs/server.md](docs/server.md)). Kosha serves on
+`:8791` (override with `KOSHA_PORT`); put the host on your tailnet for private
+access.
 
 ## Install
 
@@ -138,14 +153,14 @@ window to the graph.
 
 ## Architecture diagram
 
-![How kosha remembers](docs/images/architecture.svg) It runs on devserver — deployment steps are in
-[web/README.deploy.md](web/README.deploy.md). It shares the same Postgres as the server library; agents reach kosha through
-the MCP server at `/api/mcp`, authenticated with OAuth, never with the DSN.
+![How kosha remembers](docs/images/architecture.svg) It shares the same Postgres
+as the server library; agents reach kosha through the MCP server at `/api/mcp`,
+authenticated with OAuth, never with the DSN.
 
-Add a person with the add-user script on devserver:
+Add a person on the server host:
 
 ```bash
-npm run add-user -w web -- --email someone@zosma.ai --name "Someone" --entity someone
+npm run add-user -w web -- --email someone@your-company.com --name "Someone" --entity someone
 ```
 
 ## Setup
