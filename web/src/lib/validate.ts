@@ -86,3 +86,8 @@ export function parseCapture(body: Record<string, unknown>): {
   const machine = typeof provenance.machine === "string" && provenance.machine ? provenance.machine : "capture";
   return { turns, provenance: { session_id: sessionId, machine } };
 }
+
+export function parseBio(body: Record<string, unknown>): string {
+  // Empty bio is allowed: it clears the bio.
+  return str(body.bio, "bio", 1000).trim();
+}

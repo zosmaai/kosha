@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BadInput, parseCapture, parseRecall, parseRemember } from "./validate";
+import { BadInput, parseBio, parseCapture, parseRecall, parseRemember } from "./validate";
 
 describe("parseRemember", () => {
   it("accepts a minimal body", () => {
@@ -83,5 +83,17 @@ describe("parseCapture", () => {
     expect(() => parseCapture({ turns: [turn], provenance: { session_id: "s".repeat(201) } })).toThrow(/200/);
     expect(parseCapture({ turns: [turn] }).provenance.machine).toBe("capture");
     expect(parseCapture({ turns: [turn], provenance: { session_id: null } }).provenance.session_id).toBeNull();
+  });
+});
+
+describe("parseBio", () => {
+  it("trims and accepts clearing", () => {
+    expect(parseBio({ bio: "  books  " })).toBe("books");
+    expect(parseBio({ bio: "" })).toBe("");
+  });
+
+  it("rejects missing and oversized bios", () => {
+    expect(() => parseBio({})).toThrow(BadInput);
+    expect(() => parseBio({ bio: "x".repeat(1001) })).toThrow(/1000/);
   });
 });

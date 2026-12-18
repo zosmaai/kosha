@@ -12,6 +12,8 @@ try {
     await db.query("ALTER INDEX IF EXISTS upload_tokens_user RENAME TO agent_tokens_user");
     console.log("migrated: upload_tokens -> agent_tokens");
   }
+  // Entity bio column (live-memory spec): plain ADD COLUMN — DDL runs once via npm run migrate.
+  await db.query("ALTER TABLE entities ADD COLUMN IF NOT EXISTS bio text NOT NULL DEFAULT ''");
   await applySchema(db, cfg.embeddingDim);
   console.log(`schema applied (vector(${cfg.embeddingDim}))`);
 } finally {

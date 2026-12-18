@@ -11,11 +11,13 @@ interface UserRow {
   name: string;
   email: string;
   entity: string;
+  bio?: string | null;
 }
 
 export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) {
   const [users, setUsers] = useState(initial);
   const [form, setForm] = useState({ email: "", name: "", entity: "" });
+  const [bioDraft, setBioDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -32,6 +34,27 @@ export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) 
       if (!response.ok) throw new Error(body.error ?? `add failed: ${response.status}`);
       if (body.user) setUsers((prev) => [...prev, body.user as UserRow]);
       setForm({ email: "", name: "", entity: "" });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveBio(user: UserRow) {
+    const bio = bioDraft[user.id] ?? user.bio ?? "";
+    if (bio === (user.bio ?? "")) return; // unchanged: nothing to save
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/directory", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entity: user.entity, bio }),
+      });
+      const body = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? `bio save failed: ${response.status}`);
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, bio } : u)));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -84,6 +107,7 @@ export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) 
             <TableHead>Name</TableHead>
             <TableHead>Email</TableHead>
             <TableHead>Entity</TableHead>
+            <TableHead>Bio</TableHead>
             <TableHead />
           </TableRow>
         </TableHeader>
@@ -93,6 +117,13 @@ export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) 
               <TableCell>{user.name}</TableCell>
               <TableCell>{user.email}</TableCell>
               <TableCell>{user.entity}</TableCell>
+              <TableCell>
+                <Input
+                  defaultValue={user.bio ?? ""}
+                  onValueChange={(value) => setBioDraft((prev) => ({ ...prev, [user.id]: String(value ?? "") }))}
+                  onBlur={() => saveBio(user)}
+                />
+              </TableCell>
               <TableCell>
                 <Button disabled={busy || user.id === me} onClick={() => remove(user.id)}>
                   {user.id === me ? "You" : "Remove"}

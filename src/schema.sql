@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS entities (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   kind       text NOT NULL CHECK (kind IN ('human', 'agent')),
   name       text NOT NULL UNIQUE,
+  bio        text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
