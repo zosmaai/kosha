@@ -95,6 +95,10 @@ export interface RecallDeps {
   db: Db;
   embed: Embedder;
   rerank?: Reranker;
+  /** Rerank-score floor (rubric 0-4). Pool hits below it are dropped; unset = no filtering. */
+  minScore?: number;
+  /** Per-signal RRF weights [vector, fts]. Unset = equal (today's behavior). */
+  weights?: [number, number];
 }
 
 export interface RecallInput {
@@ -139,13 +143,17 @@ function filterClause(
 /**
  * Hybrid recall. Filters live inside both searches so a scoped query is not
  * starved by globally-ranked results. A failed embedding degrades to FTS.
- * fuse → map → rerank → slice: reranking reorders the top-20 pool only;
- * it never filters, and any failure keeps the RRF order.
+ * fuse → map → rerank → threshold → slice: reranking reorders the top-20 pool
+ * and drops pool hits scoring below `minScore`; overflow beyond the pool keeps
+ * RRF order unscored (never thresholded); any rerank failure keeps the RRF
+ * order unthresholded.
  */
 export async function recall(deps: RecallDeps, input: RecallInput): Promise<MemoryHit[]> {
   const limit = input.limit ?? 10;
   const filters = filterClause(2, input);
   const lists: MemoryHit[][] = [];
+  const listWeights: number[] = [];
+  const weights = deps.weights ?? [1, 1];
 
   try {
     const vector = vectorLiteral(await deps.embed(input.query));
@@ -159,6 +167,7 @@ export async function recall(deps: RecallDeps, input: RecallInput): Promise<Memo
         [vector, ...filters.params],
       ),
     );
+    listWeights.push(weights[0]);
   } catch {
     // FTS-only fallback: recall must still work without the embedding endpoint.
   }
@@ -173,13 +182,14 @@ export async function recall(deps: RecallDeps, input: RecallInput): Promise<Memo
       [input.query, ...filters.params],
     ),
   );
+  listWeights.push(weights[1]);
 
   const byId = new Map<string, MemoryHit>();
   for (const list of lists) for (const row of list) byId.set(row.id, row);
 
   // Link traversal (spec §B2): neighbors of the top fused hits rejoin the fusion
   // as a third list. Additive and best-effort — a failure keeps the fused results.
-  const seeds = reciprocalRankFusion(lists).slice(0, LINK_SEEDS).map((ranked) => ranked.id);
+  const seeds = reciprocalRankFusion(lists, 60, listWeights).slice(0, LINK_SEEDS).map((ranked) => ranked.id);
   if (seeds.length > 0) {
     try {
       const linkFilters = filterClause(2, input, false);
@@ -197,7 +207,7 @@ export async function recall(deps: RecallDeps, input: RecallInput): Promise<Memo
     }
   }
 
-  const hits = reciprocalRankFusion(lists)
+  const hits = reciprocalRankFusion(lists, 60, listWeights)
     .map((ranked) => byId.get(ranked.id))
     .filter((row): row is MemoryHit => row !== undefined);
 
@@ -216,7 +226,12 @@ export async function recall(deps: RecallDeps, input: RecallInput): Promise<Memo
         .map((entry, index) => [entry.id, index]),
     );
     const rank = (id: string) => order.get(id) ?? Number.MAX_SAFE_INTEGER;
-    const kept = [...pool].sort((a, b) => rank(a.id) - rank(b.id));
+    let kept = [...pool].sort((a, b) => rank(a.id) - rank(b.id));
+    const minScore = deps.minScore;
+    if (minScore !== undefined) {
+      const score = new Map(scored.map((entry) => [entry.id, entry.score]));
+      kept = kept.filter((hit) => (score.get(hit.id) ?? 0) >= minScore);
+    }
     return [...kept, ...overflow].slice(0, limit);
   } catch {
     return hits.slice(0, limit);

@@ -1,7 +1,7 @@
 /**
  * Touchpoint C — relevance reranker. One score question per hit against a
- * fixed rubric, one decide() call. Never filters: recall() keeps every pooled
- * hit and breaks ties by RRF order.
+ * fixed rubric, one decide() call. Never filters itself: recall() applies
+ * the minScore floor (src/recall.ts) and breaks ties by RRF order.
  */
 import { decisionTarget, decide, type DecisionQuestion } from "./decision";
 

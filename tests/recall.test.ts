@@ -218,6 +218,38 @@ describe("recall", () => {
       expect(call.sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
     }
   });
+
+  it("drops pool hits scoring below minScore", async () => {
+    const db = dbWith([], [hit("a", "alpha"), hit("b", "beta"), hit("c", "gamma")]);
+    const rerank = async () => [
+      { id: "a", score: 3 },
+      { id: "b", score: 1 },
+      { id: "c", score: 2 },
+    ];
+    const results = await recall({ db, embed, rerank, minScore: 2 }, { query: "q", limit: 5 });
+    expect(results.map((r) => r.id)).toEqual(["a", "c"]);
+  });
+
+  it("thresholds only the reranked pool; overflow stays", async () => {
+    // shortcut: overflow hits (beyond RERANK_POOL) are never reranked, so never thresholded;
+    // limit defaults to 10 < 20. Upgrade only if a caller ever asks for limit > 20.
+    const rows = Array.from({ length: 25 }, (_, i) => hit(`h${String(i + 1).padStart(2, "0")}`, `c${i}`));
+    const db = dbWith([], rows);
+    const rerank = async (input: { hits: { id: string }[] }) => input.hits.map((h) => ({ id: h.id, score: 0 }));
+    const results = await recall(
+      { db, embed: async () => Promise.reject(new Error("down")), rerank, minScore: 1 },
+      { query: "q", limit: 25 },
+    );
+    expect(results.map((r) => r.id)).toEqual(Array.from({ length: 5 }, (_, i) => `h${String(21 + i).padStart(2, "0")}`));
+  });
+
+  it("weights one signal over the other in fusion", async () => {
+    const db = dbWith([hit("a", "alpha")], [hit("b", "beta")]);
+    const equal = await recall({ db, embed }, { query: "q", limit: 5 });
+    expect(equal.map((r) => r.id)).toEqual(["a", "b"]); // 1/61 > 1/62
+    const skewed = await recall({ db, embed, weights: [1, 2] }, { query: "q", limit: 5 });
+    expect(skewed.map((r) => r.id)).toEqual(["b", "a"]); // 2/62 > 1/61
+  });
 });
 
 describe("recall filters (live memory)", () => {
