@@ -23,10 +23,13 @@ let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
     // consume the prompt for this session: one capture per prompt, not one global slot
     delete st.prompts[sid];
     const tmp=process.argv[1]+"."+process.pid+".tmp";
-    fs.writeFileSync(tmp,JSON.stringify(st));fs.renameSync(tmp,process.argv[1]);
+    fs.writeFileSync(tmp,JSON.stringify(st));fs.chmodSync(tmp,0o600);fs.renameSync(tmp,process.argv[1]);
     const payload={prompt,reply,provenance:{machine:"claude",session_id:sid}};
     const c=cp.spawn(process.execPath,[process.argv[2],"capture","--stdin"],{detached:true,stdio:["pipe","ignore","ignore"]});
     c.on("error",()=>{});
+    // EPIPE guard: the capture child may exit before reading stdin (missing
+    // config, KOSHA_SYNC_DISABLE, payload > pipe buffer) — never crash the hook.
+    c.stdin.on("error",()=>{});
     c.stdin.end(JSON.stringify(payload));
     c.unref(); // never block the hook on the capture child
   }catch{}

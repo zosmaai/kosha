@@ -20,7 +20,12 @@ function runEngine(args: string[], stdin?: string): Promise<string> {
       child.stdout!.on("data", (chunk: Buffer) => { out += chunk.toString(); });
       child.on("close", () => { clearTimeout(timer); resolve(out); });
       child.on("error", () => { clearTimeout(timer); resolve(""); });
-      if (stdin !== undefined) child.stdin!.end(stdin);
+      // The child may exit before reading stdin (missing config, KOSHA_SYNC_DISABLE);
+      // without this listener the resulting EPIPE would crash the harness.
+      if (stdin !== undefined) {
+        child.stdin!.on("error", () => {});
+        child.stdin!.end(stdin);
+      }
     } catch {
       resolve("");
     }
@@ -34,6 +39,9 @@ function captureDetached(payload: { prompt: string; reply: string; provenance: R
       stdio: ["pipe", "ignore", "ignore"],
     });
     child.on("error", () => {});
+    // Same EPIPE guard as runEngine: a detached capture child that exits early
+    // (missing config, KOSHA_SYNC_DISABLE, payload > pipe buffer) must not kill pi.
+    child.stdin!.on("error", () => {});
     child.stdin!.end(JSON.stringify(payload));
     child.unref();
   } catch {
