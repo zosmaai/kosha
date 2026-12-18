@@ -16,7 +16,13 @@ function hit(id: string, content: string, category = "fact") {
 }
 
 function dbWith(vectorRows: unknown[], ftsRows: unknown[]) {
-  return new FakeDb((sql) => (sql.includes("<=>") ? vectorRows : ftsRows));
+  return new FakeDb((sql) =>
+    sql.includes("<=>") ? vectorRows : sql.includes("memory_edges") ? [] : ftsRows,
+  );
+}
+
+function linkedRow(id: string, content: string, status: string, supersededBy: string | null) {
+  return { ...hit(id, content), status, superseded_by: supersededBy };
 }
 
 describe("recall", () => {
@@ -117,6 +123,45 @@ describe("recall", () => {
     const rerank = async (): Promise<{ id: string; score: number }[]> => Promise.reject(new Error("down"));
     const results = await recall({ db, embed: async () => Promise.reject(new Error("down")), rerank }, { query: "q", limit: 5 });
     expect(results.map((r) => r.id)).toEqual(["h1", "h2", "h3", "h4", "h5"]);
+  });
+
+  it("folds related neighbors of top hits into the fusion", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("<=>")) return [hit("a", "alpha")];
+      if (sql.includes("memory_edges")) return [{ from_id: "a", to_memory_id: "c" }];
+      if (sql.includes("m.id = ANY")) return [linkedRow("c", "gamma", "active", null)];
+      return [];
+    });
+    const results = await recall({ db, embed }, { query: "alpha" });
+    expect(results.map((r) => r.id).sort()).toEqual(["a", "c"]);
+    const neighbor = db.calls.find((c) => c.sql.includes("m.id = ANY"));
+    expect(neighbor?.sql).not.toMatch(/AND\s*$/); // unscoped: no trailing AND
+  });
+
+  it("passes seed ids to the edge query and applies scope filters to neighbors", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("<=>")) return [hit("a", "alpha")];
+      if (sql.includes("memory_edges")) return [{ from_id: "a", to_memory_id: "c" }];
+      if (sql.includes("m.id = ANY")) return [linkedRow("c", "gamma", "active", null)];
+      return [];
+    });
+    await recall({ db, embed }, { query: "alpha", entity: "arjun", category: "fact" });
+    const edge = db.calls.find((c) => c.sql.includes("memory_edges"));
+    expect(edge?.params?.[0]).toEqual(["a"]);
+    const neighbor = db.calls.find((c) => c.sql.includes("m.id = ANY"));
+    expect(neighbor?.sql).toContain("m.entity_id = (SELECT id FROM entities WHERE name = $2)");
+    expect(neighbor?.sql).not.toContain("m.status = 'active'");
+    expect(neighbor?.params?.slice(1)).toEqual(["arjun", "fact"]);
+  });
+
+  it("keeps fused results when link traversal fails", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("<=>")) return [hit("a", "alpha")];
+      if (sql.includes("memory_edges")) throw new Error("edges table missing");
+      return [];
+    });
+    const results = await recall({ db, embed }, { query: "alpha" });
+    expect(results.map((r) => r.id)).toEqual(["a"]);
   });
 });
 
