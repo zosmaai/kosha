@@ -78,6 +78,7 @@ Task order: knobs and pure functions first (TDD, no infra); wiring next; bench m
 **Files:**
 - Modify: `src/config.ts`
 - Test: `tests/config.test.ts`
+- Modify: `tests/backfill.test.ts`, `tests/decision-deps.test.ts`, `tests/decision-judge.test.ts`, `tests/remember.test.ts`, `tests/reranker.test.ts`, `tests/validator.test.ts` (add the two new required fields to each `KoshaConfig` literal)
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -195,10 +196,17 @@ function parseRecallRerank(value: unknown): boolean | undefined {
     recallRerank,
 ```
 
+3f. `recallMinScore` and `recallFusionWeights` are required on `KoshaConfig`, so every hand-built config literal must gain them or typecheck fails. In each of the six test fixtures listed above, add to the `const cfg: KoshaConfig = { ... }` literal (e.g. after the last existing entry — `tests/decision-deps.test.ts` shown):
+
+```ts
+  recallMinScore: 2,
+  recallFusionWeights: [1, 1],
+```
+
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/config.test.ts && npm run typecheck`
-Expected: PASS (all config tests, old and new); typecheck clean.
+Expected: PASS (all config tests, old and new); typecheck clean across root + web (the six fixture literals now carry the new fields).
 
 - [ ] **Step 5: Commit**
 
@@ -332,7 +340,7 @@ Append three `it` blocks inside the existing `describe("recall", ...)` in `tests
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/recall.test.ts`
-Expected: FAIL — `minScore`/`weights` are not part of `RecallDeps` (type error) and behavior is unchanged (all three hits returned; equal fusion order).
+Expected: FAIL on assertions (vitest/esbuild strips types, so no type error surfaces): `minScore`/`weights` are ignored — all three hits returned; equal fusion order unchanged.
 
 - [ ] **Step 3: Implement in `src/recall.ts`**
 
@@ -434,17 +442,24 @@ export async function recall(deps: RecallDeps, input: RecallInput): Promise<Memo
 
 Note: the FTS query keeps `@@` and the embed-failure catch keeps its shape — the bench's `StripFtsDb` and broken-embed stubs depend on both.
 
-3c. In `src/reranker.ts`, replace the header comment's last sentence `Never filters: recall() keeps every pooled hit and breaks ties by RRF order.` with:
+3c. In `src/reranker.ts`, replace these two header-comment lines (they wrap across lines 3–4 of the file):
 
 ```
- * Never filters itself: recall() applies the minScore floor (src/recall.ts)
- * and breaks ties by RRF order.
+ * fixed rubric, one decide() call. Never filters: recall() keeps every pooled
+ * hit and breaks ties by RRF order.
+```
+
+with:
+
+```
+ * fixed rubric, one decide() call. Never filters itself: recall() applies
+ * the minScore floor (src/recall.ts) and breaks ties by RRF order.
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/recall.test.ts && npm run typecheck`
-Expected: PASS (11 recall tests: 8 existing + 3 new); typecheck clean.
+Expected: PASS (15 recall tests: 12 existing + 3 new); typecheck clean.
 
 - [ ] **Step 5: Commit**
 
@@ -495,7 +510,7 @@ export function koshaDeps(): Deps {
     embed: createEmbedder(cfg),
     // decision layer wins when configured; same precedence as the old spread.
     judge: decision.judge ?? createJudge(cfg),
-    distill: createDistill(cfg),
+    distill: createDistiller(cfg),
     validate: decision.validate,
     // recallRerank=false disables rerank for recall only; validate/judge stay on.
     rerank: cfg.recallRerank === false ? undefined : decision.rerank,
@@ -577,14 +592,14 @@ The gate turns Phase 1's "targets are floors" into an enforced exit code on the 
 
 - [ ] **Step 1: Parse knob env in `scripts/bench.ts`**
 
-Immediately after the `if (!Number.isFinite(embeddingDim) || embeddingDim <= 0) throw ...` line, add:
+Add `import { DEFAULT_RECALL_FUSION_WEIGHTS, DEFAULT_RECALL_MIN_SCORE } from "../src/config";` next to the other `../src/` imports — the knobs must default to the same constants config.ts uses, or a tuned default (Task 7 Step 3) would not take effect in the bench. Knob parsing sits after all Phase 1 env guards, so it only runs once DSN/endpoint/model/dim/decision env pass (format-only — nothing connects). Immediately after the `if (!Number.isFinite(embeddingDim) || embeddingDim <= 0) throw ...` line, add:
 
 ```ts
-  const minScore = Number(env.KOSHA_RECALL_MIN_SCORE ?? 2);
+  const minScore = Number(env.KOSHA_RECALL_MIN_SCORE ?? DEFAULT_RECALL_MIN_SCORE);
   if (!Number.isInteger(minScore) || minScore < 0 || minScore > 4) {
     throw new Error("KOSHA_RECALL_MIN_SCORE must be an integer 0-4");
   }
-  const weightsRaw = (env.KOSHA_RECALL_FUSION_WEIGHTS ?? "1,1").split(",").map(Number);
+  const weightsRaw = (env.KOSHA_RECALL_FUSION_WEIGHTS ?? DEFAULT_RECALL_FUSION_WEIGHTS.join(",")).split(",").map(Number);
   if (weightsRaw.length !== 2 || !weightsRaw.every((w) => Number.isFinite(w) && w > 0)) {
     throw new Error("KOSHA_RECALL_FUSION_WEIGHTS must be two positive numbers 'vector,fts'");
   }
@@ -609,6 +624,8 @@ Immediately after the `if (!Number.isFinite(embeddingDim) || embeddingDim <= 0) 
 ```ts
   const perQueryByArm = new Map<string, { recall: number; precision: number; noise: number; hits: MemoryHit[] }[]>();
 ```
+
+(`MemoryHit` lives in `src/types.ts`, not `src/recall.ts` — if Phase 1 landed with the older `import { recall, type MemoryHit } from "../src/recall"` line, split it: `import { recall } from "../src/recall";` + `import type { MemoryHit } from "../src/types";`.)
 
 2c. At the end of the arm loop body, after `reports.push({ ... });`, add:
 
@@ -669,8 +686,8 @@ Expected: clean.
 ```bash
 KOSHA_BENCH_DSN='' npm run bench
 # Expected: "KOSHA_BENCH_DSN is required" (unchanged Phase 1 guard).
-KOSHA_RECALL_MIN_SCORE=9 npm run bench 2>&1 | head -2
-# Expected (with a valid DSN set): "KOSHA_RECALL_MIN_SCORE must be an integer 0-4".
+KOSHA_BENCH_DSN='postgresql://x/y' KOSHA_ENDPOINT='http://e/v1' KOSHA_EMBEDDING_MODEL=m KOSHA_EMBEDDING_DIM=3 KOSHA_DECISION_ENDPOINT='http://d/v1' KOSHA_RECALL_MIN_SCORE=9 npm run bench 2>&1 | head -2
+# Expected: "KOSHA_RECALL_MIN_SCORE must be an integer 0-4" (knob check sits after the Phase 1 env guards, so those must be set — format-only, nothing connects).
 ```
 
 - [ ] **Step 5: Commit**
@@ -689,7 +706,7 @@ Note: from this commit until Task 7 finishes tuning, `npm run bench` exits 1 on 
 **Files:**
 - Modify: `tests/fixtures/bench-corpus.json`
 
-Phase 1's targets were derived on 13 queries. These 5 queries were written after, and are never used to tune — their inclusion is the roadmap's held-out-slice mitigation. Tune on all 18 (Task 7), but when inspecting per-query rows, held-out rows are `q14`–`q18`.
+Phase 1's targets were derived on 13 queries. These 5 queries were written after and are the roadmap's held-out slice: Task 7 selects the winning combo on the q1–q13 tuning slice only, then verifies on all 18 — the gate can never be passed by tuning on q1–q13 alone. Held-out rows are `q14`–`q18`; never inspect them to adjust a combo.
 
 - [ ] **Step 1: Append the queries**
 
@@ -700,7 +717,7 @@ In `tests/fixtures/bench-corpus.json`, append to the `"queries"` array (after th
     ,{ "query": "where do deploy results get posted?", "relevant": ["m05"], "noise": ["m24", "m17"] }
     ,{ "query": "how do I add a new staging namespace?", "relevant": ["m26"], "noise": ["m13", "m01"] }
     ,{ "query": "what happened with the portal schedule?", "relevant": ["m18"], "noise": ["m07", "m25"] }
-    ,{ "query": "how long are database backups retained?", "relevant": ["m09", "m22"], "noise": ["m19", "m10"] }
+    ,{ "query": "how do I report a customer bug?", "relevant": ["m21"], "noise": ["m15", "m12"] }
 ```
 
 - [ ] **Step 2: Verify the integrity test still passes**
@@ -747,9 +764,9 @@ Try combos in this exact order (rerun the Step 1 command with the env set; read 
 5. `minScore=3 weights=1.5,1`
 6. `minScore=3 weights=1,1.5`
 
-First combo where the full arm meets all three targets wins. Do not: remove or weaken queries, widen the gate, touch `TARGETS`, or add new knobs. If held-out rows (`q14`–`q18`) individually look collapsed while aggregates pass, note it in the commit message — do not tune on them alone.
+Select on the tuning slice: average the `r`/`p`/`n` columns of per-query rows `q01`–`q13` for each combo; the first combo whose slice meets all three targets wins, then verify on the full arm (all 18, held-out included): if the slice passed but the full-arm gate fails, do NOT re-tune on the held-out rows — that is a generalization failure; report it (stopping rule below applies). Do not: remove or weaken queries, widen the gate, touch `TARGETS`, or add new knobs.
 
-**Stopping rule:** if all six combos miss, STOP. Commit nothing from tuning, leave the gate failing, and report to the user with the bench output and per-query rows (the fix then needs query understanding or Phase-4 link paths — out of this phase's scope).
+**Stopping rule:** if all six combos miss the tuning slice, STOP. Commit nothing from tuning, leave the gate failing, and report to the user with the bench output and per-query rows (the fix then needs query understanding or Phase-4 link paths — out of this phase's scope).
 
 - [ ] **Step 3: Lock in the winning combo**
 
@@ -763,7 +780,7 @@ In the env-var list (the paragraph ending ``KOSHA_DECISION_TIMEOUT_MS`.``), appe
 `KOSHA_RECALL_MIN_SCORE`, `KOSHA_RECALL_FUSION_WEIGHTS` (comma separated: vector,fts), `KOSHA_RECALL_RERANK` (0/1).
 ```
 
-(Keep the sentence grammatical: end the list with a period after the new names.) Then, after the `decisionEndpoint` opt-in paragraph, add:
+(Keep the sentence grammatical: end the list with a period after the new names.) Then, after the `decisionEndpoint` opt-in paragraph, add — substituting the actual values of `DEFAULT_RECALL_MIN_SCORE` / `DEFAULT_RECALL_FUSION_WEIGHTS` from `src/config.ts` (they reflect Step 3's tuned defaults; shown here as 2 / `1,1`):
 
 ```markdown
 Recall tuning (A2): `recallMinScore` (default 2) floors rerank rubric scores —
