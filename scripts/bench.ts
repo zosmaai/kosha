@@ -22,6 +22,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_RECALL_FUSION_WEIGHTS, DEFAULT_RECALL_MIN_SCORE } from "../src/config";
 import { createDb, vectorLiteral, type Db } from "../src/db";
 import { createEmbedder, type Embedder } from "../src/embed";
 import { createReranker, type Reranker } from "../src/reranker";
@@ -155,6 +156,15 @@ async function main(): Promise<void> {
   if (!embeddingModel) throw new Error("KOSHA_EMBEDDING_MODEL is required for the bench");
   if (!decisionEndpoint) throw new Error("KOSHA_DECISION_ENDPOINT is required for the bench");
   if (!Number.isFinite(embeddingDim) || embeddingDim <= 0) throw new Error("KOSHA_EMBEDDING_DIM must be a positive number");
+  const minScore = Number(env.KOSHA_RECALL_MIN_SCORE ?? DEFAULT_RECALL_MIN_SCORE);
+  if (!Number.isInteger(minScore) || minScore < 0 || minScore > 4) {
+    throw new Error("KOSHA_RECALL_MIN_SCORE must be an integer 0-4");
+  }
+  const weightsRaw = (env.KOSHA_RECALL_FUSION_WEIGHTS ?? DEFAULT_RECALL_FUSION_WEIGHTS.join(",")).split(",").map(Number);
+  if (weightsRaw.length !== 2 || !weightsRaw.every((w) => Number.isFinite(w) && w > 0)) {
+    throw new Error("KOSHA_RECALL_FUSION_WEIGHTS must be two positive numbers 'vector,fts'");
+  }
+  const weights = weightsRaw as [number, number];
 
   const corpus: Corpus = JSON.parse(
     readFileSync(fileURLToPath(new URL("../tests/fixtures/bench-corpus.json", import.meta.url)), "utf8"),
@@ -170,8 +180,9 @@ async function main(): Promise<void> {
   await db.query('CREATE TABLE IF NOT EXISTS "user" (id text PRIMARY KEY)');
   await runMigrations(db, embeddingDim);
   const embed = createEmbedder({ endpoint, embeddingModel, embeddingDim });
-  // 60s matches the production service env; the 3s codebase default aborts the
-  // 20-question judge call (~4s) and silently degrades the full arm to RRF order.
+  // 60s matches the production service env; the 10s codebase default covers the
+  // ~4s 20-question judge call (the old 3s default aborted it and silently
+  // degraded the full arm to RRF order); the bench still pins 60s explicitly.
   const rerank: Reranker = createReranker({ decisionEndpoint, decisionTimeoutMs: Number(env.KOSHA_DECISION_TIMEOUT_MS ?? 60000) });
 
   // recall() swallows embed/rerank failures (FTS-only / RRF-order fallbacks), so
@@ -191,6 +202,7 @@ async function main(): Promise<void> {
   const uuidToFixture = await seed(db, embed, corpus);
   console.log(`seeded ${corpus.entities.length} entities, ${corpus.memories.length} memories, ${corpus.edges.length} edges, ${corpus.queries.length} queries`);
 
+  const perQueryByArm = new Map<string, { recall: number; precision: number; noise: number; hits: MemoryHit[] }[]>();
   const arms: ArmSpec[] = [
     { name: "full" },
     { name: "no-judge" },
@@ -208,7 +220,7 @@ async function main(): Promise<void> {
     for (const q of corpus.queries) {
       const t0 = performance.now();
       const hits = await recall(
-        { db: armDb, embed: armEmbed, rerank: armRerank },
+        { db: armDb, embed: armEmbed, rerank: armRerank, minScore, weights },
         { query: q.query, entity: q.entity, limit: K },
       );
       const ms = performance.now() - t0;
@@ -234,6 +246,7 @@ async function main(): Promise<void> {
       rerankFailures: failures.rerank,
       supersededLeaks: [...new Set(leaks)],
     });
+    perQueryByArm.set(arm.name, perQuery.map((r) => ({ recall: r.recall, precision: r.precision, noise: r.noise, hits: r.hits })));
   }
 
   console.log("");
@@ -249,8 +262,16 @@ async function main(): Promise<void> {
   console.log(`targets      >= ${TARGETS.recallAtK}    >= ${TARGETS.precisionAtK}       <= ${TARGETS.noiseRate}`);
   console.log("arms are ablations of full (\"full minus X\"); fts-only/vector-only keep the judge");
   console.log(`pinned: embeddings=${embeddingModel} dim=${embeddingDim} decision=${decisionEndpoint}` +
+    ` minScore=${minScore} weights=${weights.join(",")}` +
     (env.KOSHA_JUDGE_MODEL ? ` judge=${env.KOSHA_JUDGE_MODEL}` : "") +
     (env.KOSHA_LLM_MODEL ? ` llm=${env.KOSHA_LLM_MODEL}` : ""));
+
+  console.log("");
+  console.log("per-query (full arm):");
+  for (const [i, r] of (perQueryByArm.get("full") ?? []).entries()) {
+    const top = r.hits.slice(0, K).map((h) => uuidToFixture.get(h.id) ?? h.id).join(",");
+    console.log(`q${String(i + 1).padStart(2, "0")} r=${r.recall.toFixed(3)} p=${r.precision.toFixed(3)} n=${r.noise.toFixed(3)} top=${top || "-"}`);
+  }
 
   mkdirSync("bench-results", { recursive: true });
   writeFileSync("bench-results/latest.json", JSON.stringify({
@@ -264,6 +285,7 @@ async function main(): Promise<void> {
     },
     k: K,
     edges: corpus.edges.length,
+    knobs: { minScore, weights },
     targets: TARGETS,
     arms: reports,
   }, null, 2));
@@ -271,7 +293,17 @@ async function main(): Promise<void> {
   await db.close();
   const leaks = reports.flatMap((r) => r.supersededLeaks);
   if (leaks.length) throw new Error(`superseded memories leaked into results: ${leaks.join(",")}`);
-  console.log("bench complete (targets are floors; Phase 2 turns them into gates)");
+  const fullReport = reports.find((r) => r.name === "full")!;
+  const gateMisses = [
+    fullReport.recallAtK < TARGETS.recallAtK ? `recall@${K} ${fullReport.recallAtK.toFixed(3)} < ${TARGETS.recallAtK}` : null,
+    fullReport.precisionInTopK < TARGETS.precisionAtK ? `precision@${K} ${fullReport.precisionInTopK.toFixed(3)} < ${TARGETS.precisionAtK}` : null,
+    fullReport.noiseRate > TARGETS.noiseRate ? `noise ${fullReport.noiseRate.toFixed(3)} > ${TARGETS.noiseRate}` : null,
+  ].filter((miss): miss is string => miss !== null);
+  if (gateMisses.length > 0) {
+    console.error(`bench GATE FAILED (full arm): ${gateMisses.join("; ")}`);
+    process.exitCode = 1;
+  }
+  console.log(gateMisses.length === 0 ? "bench complete — full arm meets targets" : "bench complete");
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) void main();
