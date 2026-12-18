@@ -1,0 +1,37 @@
+name: bench
+
+# A3 retrieval bench — ablation arms on the synthetic corpus (tests/fixtures/bench-corpus.json).
+#
+# SECURITY (public repo): triggers are push-to-main + workflow_dispatch ONLY. Fork code
+# reaches this self-hosted runner only when a maintainer pushes a reviewed commit or
+# dispatches. NEVER add a pull_request trigger without also enabling GitHub's "require
+# approval for all outside collaborators" setting — the default only stops first-time
+# contributors, and a fork PR would run arbitrary code on devserver (tailnet credentials
+# and secrets live there). GH-hosted runners cannot reach the tailnet embedding endpoint.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: [self-hosted, devserver]   # verify against Step 1a; adjust the label to the registered one
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run bench
+        env:
+          KOSHA_BENCH_DSN: ${{ secrets.KOSHA_BENCH_DSN }}
+          KOSHA_ENDPOINT: ${{ secrets.KOSHA_ENDPOINT }}
+          KOSHA_EMBEDDING_MODEL: ${{ secrets.KOSHA_EMBEDDING_MODEL }}
+          KOSHA_EMBEDDING_DIM: ${{ secrets.KOSHA_EMBEDDING_DIM }}
+          KOSHA_DECISION_ENDPOINT: ${{ secrets.KOSHA_DECISION_ENDPOINT }}
+          KOSHA_LLM_MODEL: ${{ secrets.KOSHA_LLM_MODEL }}
+          KOSHA_JUDGE_MODEL: ${{ secrets.KOSHA_JUDGE_MODEL }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: bench-results/latest.json
