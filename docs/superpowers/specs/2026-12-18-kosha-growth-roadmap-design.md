@@ -1,7 +1,7 @@
 # kosha growth roadmap — design
 
 **Date:** 2026-12-18
-**Status:** approved design, pending spec review (rev 4 — third-review fixes applied)
+**Status:** approved design, pending spec review (rev 5 — fourth-review fixes applied; one open owner decision)
 **Goal:** make kosha the best fully-open-source, self-hostable, harness-neutral memory tool on PostgreSQL — robust enough that an individual or company can manage their entire *work* memory and never lose it. Launch on Product Hunt only after every ticket in this roadmap lands.
 
 ## Decisions (from brainstorming, 2026-12-18)
@@ -10,7 +10,7 @@
 2. **Data sources: B + D, company/work focus.** Sessions + Google Workspace (gmail/Drive/Docs/Chat) built-in, plus a connector framework so users configure their own sources via the dashboard. Personal-life scope excluded.
 3. **Durability bar: C + dashboard-managed backups.** Backup/restore tooling + export/import + append-only (supersede-only, provenance) guarantee, AND a dashboard backup/restore settings UI: schedule, destination, retention, backup list, restore-to-any-point (WAL archiving → PITR).
 4. **Benchmark: D (ablation + scale), gated on a retrieval fix.** Current recall returns noise ("random shit all the time" — owner's own diagnosis). Fix relevance first; benchmark proves it afterward. The published claim is "retrieval quality, proven by ablation + scale" — *not* "best in class" unless an outside baseline is added later.
-5. **Hook-based auto-capture: in the pipeline now.** pi inject+capture and Claude Stop-capture already ship, gated via `captureTurns`. This ticket adds opencode capture + precision/latency metrics. Runs alongside A2 (capture uses the validator, not recall — no dependency). Launch gate = all tickets done.
+5. **Hook-based auto-capture: in the pipeline now.** pi inject+capture and Claude Stop-capture already ship, gated via `captureTurns`. This ticket adds opencode capture + precision/latency metrics. Runs alongside A2 (capture uses the validator, not recall). Launch gate = all tickets done.
 6. **Scope: engineering + launch tasks** (README/demo, listing submissions incl. best-memory-plugins PR, docs, PH kit).
 
 **Roadmap approach:** quality-first spine — fix recall → wiki-in-DB → capture breadth → durability → proof → launch. Since launch is gated on *all* tickets, phases are dependency ordering, not gates.
@@ -25,11 +25,20 @@
 
 Extracted candidates from connectors/ingest/backfill go through **`captureTurns` (`src/capture.ts`)**: validate → **store nothing on validator absence/failure** (fail-closed) → remember.
 
-**B1 extends `captureTurns` to accept plain text + provenance** (not just `{role, text}` turns), so non-turn sources (Gmail items, Drive docs) and backfill use the same path without double-distilling. **B1 migrates `scripts/backfill.ts` onto `captureTurns`**, closing today's gap where backfill stores every candidate unvalidated when no decision endpoint is set (`createDecisionDeps` → `{}`).
+**B1 extends `captureTurns` in two ways:**
+1. **Accepts plain text + provenance** (not just `{role, text}` turns), so non-turn sources (Gmail items, Drive docs) use the same path without double-distilling. **Long text is chunked internally** (reuse `chunkText`), so callers never chunk.
+2. **Three-way outcome report:** `stored` / `rejected` (validator ran and said no) / `unvalidated` (validator absent or outage). Backfill marks `unvalidated` files **failed and keeps them for retry** — it must never record an outage file as processed, because `nightly-sweep.sh --cleanup` would delete it (permanent data loss). Today's backfill already keeps validator-throw files; the migration must preserve that.
+
+**B1 migrates `scripts/backfill.ts` onto `captureTurns`.**
 
 **Deliberate exceptions** (documented, not contradictions):
 - Explicit `remember` via MCP/REST (human/agent intent; validator failure keeps the memory — existing behavior, `src/remember.ts`).
 - E3 import (restored rows are not re-judged; they carry original provenance).
+
+**OPEN OWNER DECISION (blocks G1 quickstart):** the only validator is the System One decision endpoint, which is opt-in (`createDecisionDeps` → `{}` when unset; compose doesn't pass `KOSHA_DECISION_ENDPOINT`). Fail-closed everywhere means a default install ingests **nothing**, silently. Choose one:
+- **(a)** Decision endpoint is a required, documented dependency: quickstart/compose sets it; startup fails loudly when missing.
+- **(b)** Fallback validator on the configured chat LLM (`KOSHA_LLM_*`, already required by remember); decision endpoint remains the precision upgrade.
+*(Recommendation: b — keeps the one-command quickstart working out of the box; a is stricter but breaks the quickstart promise.)*
 
 ## Workstream A — Retrieval quality (spine; everything depends on this)
 
@@ -39,7 +48,7 @@ Reproduce the noise complaint as concrete query→result pairs against the real 
 *Done = failure-mode doc (synthetic/redacted examples); each mode has a root cause; synthetic fixture set derived from them.*
 
 ### A3. Benchmark harness (built before A2 so the fix is measured)
-- **Runner: script (`npm run bench`) on a self-hosted devserver runner** — GitHub-hosted runners cannot reach tailnet embedding/judge endpoints. **Trigger restriction (public repo — fork-PR RCE risk on devserver): bench job triggers on push to main and `workflow_dispatch` ONLY; fork PRs run it only after maintainer approval.**
+- **Runner: script (`npm run bench`) on a self-hosted devserver runner** — GitHub-hosted runners cannot reach tailnet embedding/judge endpoints. **Trigger restriction (public repo — fork-PR RCE risk on devserver): bench job triggers on push to main and `workflow_dispatch` ONLY. Fork code reaches devserver only when a maintainer pushes the reviewed commit to a branch in the base repo and dispatches the bench on it. If a `pull_request` trigger is ever added, set "require approval for all outside collaborators" (GitHub's default only stops first-time contributors).**
 - **Models: pinned set, recorded in results** (embeddinggemma-300m-qat + the judge model id). Targets are valid only against the pinned set; F2's "reproducible runner" includes model ids + runner spec.
 - Ablation arms: full pipeline vs no-judge vs FTS-only vs vector-only. Metrics: recall@k, precision-in-top-k, noise rate (A1 synthetic examples), p50/p95 latency. Must cover link-traversal recall paths once B2 lands (A3 re-run after B2; F2's published numbers come from a run that includes them).
 *Done = bench green on synthetic corpus; target numbers derived from A1 baseline (defaults: precision@5 ≥ 0.90, noise ≤ 0.10, recall@5 ≥ 0.80, against the pinned model set).*
@@ -55,17 +64,17 @@ Implement per root cause: thresholds, weights, query understanding, rerank.
 ### B1. Schema + ingest pipeline
 - **Atomic insights = rows in the existing `memories` table** (categories fact/lesson/howto preserved). No new insight table.
 - **Source packets: reuse the existing `backfilled_files` table** (sha256, session_id, entity) as the provenance record; extend columns as needed. No raw content (firehose invariant).
-- **Link edges:** new table connecting memories. Types: `related`, `derives-from` only — **supersession stays the `memories.superseded_by` column** (single source of truth; no `supersedes` edge type).
-- **`captureTurns` extension:** accepts plain text + provenance (see gated ingest path above). **Backfill migration** onto `captureTurns` included in this ticket.
+- **Link edges:** new table connecting memories. Types: `related`, `derives-from` only — **supersession stays the `memories.superseded_by` column** (single source of truth; no `supersedes` edge type). **Edge creation rule (defined here, because B2's link-chain depends on it):** extraction emits `derives-from` (insight → source packet) for every stored insight, and `related` (insight ↔ insight) between insights extracted from the same source whose embeddings cosine ≥ 0.8.
+- **`captureTurns` extension + backfill migration** (see gated ingest path above).
 - **Topic map: dropped from v1.** Grouping by entity+category duplicates the existing `memories_scope` index and adds nothing as a recall path. Revisit if a real topic signal emerges.
-*Done = a backfilled session produces linked, curated insights in Postgres via `captureTurns` (fail-closed on validator absence), with provenance rows, no raw content stored.*
+*Done = a backfilled session produces linked, curated insights in Postgres via `captureTurns` (fail-closed on validator absence; outage files kept for retry), with provenance rows and `derives-from`/`related` edges, no raw content stored.*
 
 ### B2. Recall integration
-Link traversal as a recall path; **supersession handled at query time: following `superseded_by` chains, never traversing superseded nodes, never mutating edges** (re-pointing `derives-from` edges would change what they mean, and mutating them would break append-only); recall results cite the memory they came from.
+Link traversal as a recall path; **supersession handled at query time: following `superseded_by` chains, never traversing superseded nodes, never mutating edges**; recall results cite the memory they came from.
 *Done = a query can surface an answer via a link chain, not just similarity; A3 re-run green with link paths.*
 
 ### B3. Dashboard wiki view
-Browse memories/links/graph (web has `/api/graph` + memories routes); admin sees curation state — pending extractions, superseded chains, orphan insights. (Admin role exists: People page, `docs/users.md`.)
+Browse memories/links/graph (web has `/api/graph` + memories routes); admin sees curation state — superseded chains, orphan insights, per-source ingest counts (no "pending extractions": `captureTurns` is synchronous; it stores or drops). (Admin role exists: People page, `docs/users.md`.)
 
 ## Workstream C — Capture breadth (hooks + connectors)
 
@@ -77,11 +86,16 @@ Browse memories/links/graph (web has `/api/graph` + memories routes); admin sees
 
 ### C2. Google Workspace connector (work scope)
 - **Auth: one service account with domain-wide delegation** (admin-set-up), NOT per-user keyring OAuth. Per-user OAuth out of scope for v1.
-- **Gmail scope unit: named mailboxes (users) + optional label/query filter.** NOT sender-domain filtering (would drop customer/partner email) and NOT the whole Workspace domain (privacy reach decided by accident). **Each mailbox maps to an entity** via per-source config.
+- **Scope units (all four sources defined — no accidental privacy reach):**
+  - **Gmail: named mailboxes (users) + optional label/query filter.** Each mailbox maps to an entity via per-source config.
+  - **Drive: named shared drives or folders.**
+  - **Docs: via Drive folder membership** (a doc is in scope iff it lives in a configured folder).
+  - **Chat: named spaces.**
+  - NOT sender-domain filtering (would drop customer/partner email); NOT whole-domain ingestion.
 - **Work-scope enforcement: explicit scope config, no default = nothing ingests.** `KOSHA_ALLOWED_DOMAINS` remains the *login* gate only (empty = any domain, existing behavior); it is NOT content filtering.
-- **This ticket also builds the minimal runtime + config path** (so C2 doesn't depend on D1): the server-side worker (see D1) + a config API/CLI writing scopes to D0's encrypted store. D1 later wraps the same store in a UI.
-- Ingests into `captureTurns` (the gated path).
-*Done = an explicitly-configured mailbox's items become gated memories under its mapped entity; with no scopes configured, nothing ingests.*
+- **This ticket also builds the minimal runtime + config path** (so C2 doesn't depend on D1): the server-side worker (defined in D1) + a config API/CLI writing scopes to D0's encrypted store. D1 later wraps the same store in a UI.
+- Ingests into `captureTurns` (the gated path; depends on B1's plain-text extension).
+*Done = an explicitly-configured mailbox/shared drive/space's items become gated memories under their mapped entity; with no scopes configured, nothing ingests.*
 
 ### C3. Connector framework + source config
 - **Shape: declarative, not user-uploaded code.** An adapter registry: built-in adapters (sessions, google) plus contributed adapters added via PR. Users configure adapter instances declaratively; they do not write or upload code (no code-execution surface).
@@ -106,14 +120,18 @@ Thresholds, rerank on/off, judge endpoint/model, entity scoping — the A2 knobs
 ### E1. Backup/restore subsystem
 - **Supported deployment: self-hosted Postgres only** (the compose `pgvector/pgvector:0.8.7-pg18-trixie` image). Managed Postgres (RDS/Neon) unsupported in v1 — documented.
 - **Tooling: WAL-G sidecar container** — streams WAL from the separate container over replication (`wal-g wal-receive`); the DB data volume is mounted into the sidecar for base backups. pgBackRest rejected: its `archive_command` needs the binary inside the DB container, breaking the sidecar isolation.
-- **No Docker socket anywhere** (app or sidecar). **Restore orchestration: a `db-restore` Postgres service pre-declared in compose on another port**, driven by the sidecar's small control API (dashboard → sidecar API → restore). PITR works on a whole cluster; it cannot restore into a database inside the live cluster.
+- **Replication prerequisites (E1 builds these):** `pg_hba` entry for `replication` + an upgrade step for existing installs (pg_hba lives inside the data volume); a dedicated REPLICATION role (not the `brain` superuser); `max_slot_wal_keep_size` so a dead sidecar's slot can't fill the disk.
+- **RPO:** state a target (default ≤ 5 min) via `archive_timeout` or a periodic `pg_switch_wal()` — a low-write DB fills 16 MB segments slowly, so the newest data could sit in an unshipped segment otherwise.
+- **Restore mechanism (no Docker socket anywhere):** a **custom `db-restore` image (pgvector + wal-g layer)** pre-declared in compose on another port. Its entrypoint waits for a marker file on a shared volume; on marker: `wal-g backup-fetch` into its volume, write `recovery.signal` + `restore_command` reading WAL the sidecar staged into the same shared volume, then start. PITR works on a whole cluster; it cannot restore into a database inside the live cluster.
+- **Sidecar control API:** authenticated (token), reachable on the compose network only; dashboard → sidecar API → stages WAL + marker → db-restore fetches and starts.
 - **Post-restore side instance:** exposed on its port for inspection; export via E3; **cutover is a manual runbook** (dashboard never destroys live data; in-place PITR is runbook-only).
 - Retention policy; PITR targets; documented restore recipe incl. DR (offline master-key + creds copy per D0).
 - Destination credentials encrypted via D0 (local directory + S3-compatible).
+*Done = backup + restore-to-db-restore drill passes (seed → backup → mutate → restore → verify).*
 
 ### E2. Dashboard backup settings
 Schedule, destination, retention, backup list, restore-to-any-point picker (triggers the sidecar restore above).
-*Done = restore drill: seed → backup → mutate → restore-to-side-container → verify. Drill runs on a GitHub-hosted runner (needs Docker, not tailnet).*
+*Done = drill driven from the dashboard UI passes. Drill runs on a GitHub-hosted runner (needs Docker, not tailnet).*
 
 ### E3. Export/import + append-only guarantee
 - Full JSONL/markdown export per entity; import path.
@@ -133,7 +151,7 @@ A3 ablation (including link paths, post-B2 re-run) + F1 scale numbers in README 
 ## Workstream G — Launch
 
 ### G1. README/demo refresh
-Demo gif, architecture diagram, benchmark numbers (F2), one-command quickstart.
+Demo gif, architecture diagram, benchmark numbers (F2), one-command quickstart. **Quickstart depends on the OPEN OWNER DECISION above** (validator default).
 
 ### G2. Listing submissions
 PR to Glen-Web-App/best-memory-plugins (the list from the r/LocalLLaMA thread), awesome-lists, refresh pi/claude/opencode marketplace entries. *Depends on F2 (numbers exist).*
@@ -145,9 +163,9 @@ Launch checklist, assets, tagline built on the two proven claims: *company memor
 
 ```
 A1 → A3(scaffold+targets) → A2 → A3(full)
-B1 → B2 → B3 ;  A3(full) + B2 → A3 re-run (link paths) → F1 → F2 → {G1, G3} ;  F2 → G2
-D0 → C2 → C3 → D1 ;  D0 → E1 → E2 → E3 ;  D0 → D2 ;  A2 → D2
-C1 (opencode, alongside A2)
+B1 → B2 → B3 ;  D0 + B1 → C2 → C3 → D1 ;  C1 alongside A2
+A3(full) + B2 → A3 re-run (link paths) → F1 → F2 → {G1, G3} ;  F2 → G2
+D0 → E1 → E2 → E3 ;  D0 → D2 ;  A2 → D2
 ```
 
 Parallelizable: A with B; C1 with A2; E after D0.
@@ -167,8 +185,9 @@ Parallelizable: A with B; C1 with A2; E after D0.
 - Recall on synthetic fixtures meets A3 targets against the pinned model set (A2 + A3 metrics); real-corpus examples never committed.
 - A query can be answered via a wiki link chain (B2), and A3's published numbers include link paths.
 - A turn in pi/claude/opencode becomes a gated memory in-session; capture-precision ≥ 0.9 (C1).
-- Backfill and connectors are all fail-closed through `captureTurns`; with no scopes configured, nothing ingests (B1/C2).
+- Backfill and connectors are all fail-closed through `captureTurns` with three-way outcome reporting (outage files kept for retry); with no scopes configured, nothing ingests (B1/C2).
+- A default install ingests memories without extra configuration (per the owner decision on validator default).
 - Admin configures sources + backups + recall settings entirely from the dashboard (D1/D2/E2); secrets encrypted via D0; offline DR key copy documented.
-- Restore-to-side-container drill passes in CI (E2/E3); no hard deletes; redaction tombstones work.
+- Restore-to-db-restore drill passes in CI (E1/E2/E3); no hard deletes; redaction tombstones work.
 - README publishes ablation + 1M-scale numbers with a reproducible runner (script + model ids + devserver runner) (F2).
 - Listed on best-memory-plugins; PH kit ready (G2/G3).
