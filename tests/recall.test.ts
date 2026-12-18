@@ -119,3 +119,34 @@ describe("recall", () => {
     expect(results.map((r) => r.id)).toEqual(["h1", "h2", "h3", "h4", "h5"]);
   });
 });
+
+describe("recall filters (live memory)", () => {
+  it("filters by entity kind in both searches", async () => {
+    const db = dbWith([], []);
+    await recall({ db, embed }, { query: "books", kind: "human" });
+    expect(db.calls.length).toBeGreaterThanOrEqual(2); // hybrid + fts
+    for (const call of db.calls) {
+      expect(call.sql).toContain("entities WHERE kind");
+      expect(call.params ?? []).toContain("human");
+    }
+  });
+
+  it("filters by since", async () => {
+    const db = dbWith([], []);
+    await recall({ db, embed }, { query: "books", since: "2026-01-01" });
+    expect(db.calls.some((call) => call.sql.includes("m.created_at >=") && (call.params ?? []).includes("2026-01-01"))).toBe(true);
+  });
+
+  it("skips the reranker when rerank is false", async () => {
+    const db = dbWith([], [hit("a", "alpha"), hit("b", "beta")]); // rerank needs hits
+    let reranked = 0;
+    const rerank = async (input: { query: string; hits: { id: string; text: string }[] }) => {
+      reranked += 1;
+      return input.hits.map((h, i) => ({ id: h.id, score: i }));
+    };
+    await recall({ db, embed, rerank }, { query: "books", rerank: false });
+    expect(reranked).toBe(0);
+    await recall({ db, embed, rerank }, { query: "books" });
+    expect(reranked).toBe(1);
+  });
+});
