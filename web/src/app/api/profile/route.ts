@@ -1,13 +1,14 @@
 import { headers } from "next/headers";
 import { errorResponse, json } from "@/lib/http";
+import { requireAgent } from "@/lib/agent-auth";
 import { koshaDeps } from "@/lib/kosha";
-import { getUser } from "@/lib/session";
 import { BadInput } from "@/lib/validate";
 import { CATEGORIES, type Category } from "@kosha/types";
 import { profile } from "@kosha/profile";
 
 export async function GET(request: Request) {
-  if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
+  const caller = await requireAgent(await headers());
+  if (!caller) return json({ error: "not signed in" }, 401);
   try {
     const url = new URL(request.url);
     const entity = (url.searchParams.get("entity") ?? "").trim();

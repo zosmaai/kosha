@@ -1,6 +1,6 @@
 import { vectorLiteral, type Db } from "./db";
 import type { Embedder } from "./embed";
-import { normalizeName } from "./entities";
+import { normalizeName, type EntityKind } from "./entities";
 import type { Reranker } from "./reranker";
 import { reciprocalRankFusion } from "./rrf";
 import type { Category, MemoryHit } from "./types";
@@ -21,21 +21,33 @@ export interface RecallInput {
   query: string;
   entity?: string;
   category?: Category;
+  kind?: EntityKind;
+  /** Inclusive ISO date: only memories created at/after this. */
+  since?: string;
   limit?: number;
+  rerank?: boolean;
 }
 
 /** Filters shared by both searches. `startIndex` is the first free $n. */
-function filterClause(startIndex: number, entity?: string, category?: Category) {
+function filterClause(startIndex: number, input: Pick<RecallInput, "entity" | "category" | "kind" | "since">) {
   const parts = ["m.status = 'active'"];
   const params: unknown[] = [];
   let index = startIndex;
-  if (entity) {
-    params.push(normalizeName(entity));
+  if (input.entity) {
+    params.push(normalizeName(input.entity));
     parts.push(`m.entity_id = (SELECT id FROM entities WHERE name = $${index++})`);
   }
-  if (category) {
-    params.push(category);
+  if (input.category) {
+    params.push(input.category);
     parts.push(`m.category = $${index++}`);
+  }
+  if (input.kind) {
+    params.push(input.kind);
+    parts.push(`m.entity_id IN (SELECT id FROM entities WHERE kind = $${index++})`);
+  }
+  if (input.since) {
+    params.push(input.since);
+    parts.push(`m.created_at >= $${index++}`);
   }
   return { sql: parts.join(" AND "), params };
 }
@@ -48,7 +60,7 @@ function filterClause(startIndex: number, entity?: string, category?: Category) 
  */
 export async function recall(deps: RecallDeps, input: RecallInput): Promise<MemoryHit[]> {
   const limit = input.limit ?? 10;
-  const filters = filterClause(2, input.entity, input.category);
+  const filters = filterClause(2, input);
   const lists: MemoryHit[][] = [];
 
   try {
@@ -85,7 +97,7 @@ export async function recall(deps: RecallDeps, input: RecallInput): Promise<Memo
     .map((ranked) => byId.get(ranked.id))
     .filter((row): row is MemoryHit => row !== undefined);
 
-  if (!deps.rerank || hits.length === 0) return hits.slice(0, limit);
+  if (deps.rerank === undefined || input.rerank === false || hits.length === 0) return hits.slice(0, limit);
 
   const pool = hits.slice(0, RERANK_POOL);
   const overflow = hits.slice(RERANK_POOL);

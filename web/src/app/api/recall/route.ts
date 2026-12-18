@@ -1,16 +1,29 @@
 import { headers } from "next/headers";
 import { errorResponse, json } from "@/lib/http";
+import { requireAgent } from "@/lib/agent-auth";
 import { koshaDeps } from "@/lib/kosha";
-import { getUser } from "@/lib/session";
 import { parseRecall } from "@/lib/validate";
 import { recall } from "@kosha/recall";
 
 export async function GET(request: Request) {
-  if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
+  const caller = await requireAgent(await headers());
+  if (!caller) return json({ error: "not signed in" }, 401);
   try {
-    const { query, entity, category, limit } = parseRecall(new URL(request.url));
+    const input = parseRecall(new URL(request.url));
     const { db, embed, rerank } = koshaDeps();
-    return json({ results: await recall({ db, embed, rerank }, { query, entity, category, limit }) });
+    const results = await recall(
+      { db, embed, rerank },
+      {
+        query: input.query,
+        entity: input.entity,
+        category: input.category,
+        kind: input.kind,
+        since: input.since,
+        limit: input.limit,
+        rerank: input.rerank,
+      },
+    );
+    return json({ results });
   } catch (error) {
     return errorResponse(error);
   }

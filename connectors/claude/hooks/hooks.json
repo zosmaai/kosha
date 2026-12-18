@@ -1,6 +1,12 @@
 {
-  "description": "Ship sessions to kosha on session end",
+  "description": "Kosha live memory: inject company memory, capture durable turns, ship sessions",
   "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/inject.sh\"", "timeout": 5 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/stop-capture.sh\"", "timeout": 5 } ] }
+    ],
     "SessionEnd": [
       {
         "hooks": [

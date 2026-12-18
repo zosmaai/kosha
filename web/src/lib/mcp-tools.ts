@@ -7,7 +7,7 @@ import { z } from "zod";
 import { koshaDeps } from "./kosha";
 import { callerFromClaims, rememberTarget } from "./mcp-claims";
 import { failure, formatProfile, formatRemember, safeRecall } from "./mcp-format";
-import { parseRemember } from "./validate";
+import { parseRemember, validSince } from "./validate";
 
 const INSTRUCTIONS = `Kosha is the company's curated memory, shared by people and agents.
 
@@ -59,6 +59,9 @@ function registerTools(server: McpServer): void {
         query: z.string().min(1).describe("What you want to know. Natural language; specific terms help."),
         entity: z.string().max(200).optional().describe("Only memories belonging to this person or agent."),
         category: CATEGORY.optional().describe(CATEGORY_DESCRIPTION),
+        kind: z.enum(["human", "agent"]).optional().describe("Only memories of this kind of entity."),
+        // Same validator as the REST route: the bare regex alone accepts 2026-13-45.
+        since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(validSince, "since must be a real calendar date (YYYY-MM-DD)").optional().describe("Only memories created on or after this ISO date."),
         limit: z.number().int().min(1).max(50).optional().describe("Maximum entries. Default 10."),
       }),
     },

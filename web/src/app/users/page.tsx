@@ -9,8 +9,10 @@ import { getUser } from "@/lib/session";
 export default async function UsersPage() {
   const user = await getUser(await headers());
   if (!user) redirect("/?callbackURL=/users");
-  const { rows } = await getPool().query<{ id: string; name: string; email: string; entity: string }>(
-    `SELECT id, name, email, entity, "createdAt" AS "createdAt" FROM "user" ORDER BY "createdAt"`,
+  const { rows } = await getPool().query<{ id: string; name: string; email: string; entity: string; bio: string | null }>(
+    `SELECT u.id, u.name, u.email, u.entity, e.bio, u."createdAt" AS "createdAt"
+     FROM "user" u LEFT JOIN entities e ON e.name = lower(regexp_replace(btrim(u.entity), '\\s+', ' ', 'g'))
+     ORDER BY u."createdAt"`,
   );
   const mcpUrl = `${process.env.BETTER_AUTH_URL ?? "http://localhost:3000"}/api/mcp`;
   return (
