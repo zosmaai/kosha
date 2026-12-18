@@ -32,7 +32,7 @@ Phase 1 must be executed first (roadmap order; Phase 2 depends on its targets an
   3. RRF fusion is equal-weight, k=60 (`src/rrf.ts`). → Task 2 makes weights configurable; default stays equal.
   4. Embed failure silently degrades to FTS-only (`src/recall.ts` catch block). → **deliberately not changed**: AGENTS.md invariant "recall never fails a task" makes silent degradation intentional; the bench's `fts-only` arm already measures it. If the audit doc elevates this mode, stop and report.
   5. Entity scoping: filters exist and are tested (`tests/recall.test.ts`); no confirmed code-level defect. Skip unless the audit doc has evidence.
-  6. Query understanding: no evidence-backed mode among the confirmed findings. Skipped; if post-tuning the full arm still misses targets, the escalation rule in Task 7 applies (do not invent query rewriting inside this phase).
+  6. Query understanding: in roadmap scope, but the only confirmed evidence is audit mode 4's tokenizer half (underscore-joined identifiers, q14 trap). Fixing it requires a tsv index rebuild = schema change, which violates Phase 2's "no schema changes" boundary → explicitly deferred to a later phase. The weighting half is Task 2. If post-tuning the full arm still misses targets, Task 7's stopping rule applies (do not invent query rewriting inside this phase).
 - **Rerank rubric** (`src/reranker.ts`): score levels 0–4. Noise = 0 ("no lexical overlap") and 1 ("topic overlap but different knowledge"). Relevant = 2–4. The threshold floor default of 2 drops both noise levels.
 - **The reranker is opt-in via `decisionEndpoint`** (`src/decision-deps.ts`): unset endpoint → no reranker anywhere. The threshold only applies when a reranker ran and scored hits (no scores = no filtering; better noisy than empty — recall must not fail a task).
 - **Roadmap key-file note:** the roadmap lists `src/llm.ts` for Phase 2, but the reranker lives in `src/reranker.ts` + `src/decision.ts`; `src/llm.ts` (remember-side judge/distill) is untouched.
@@ -44,9 +44,9 @@ Phase 1 must be executed first (roadmap order; Phase 2 depends on its targets an
 | Audit mode (`docs/recall-audit.md`, 9 modes) | Phase 2 response |
 |---|---|
 | 1. Judge rerank off on primary path | Task 4 (wire reranker + knobs into MCP/REST paths) |
-| 2. Judge rerank cannot change order | Partial — Task 1 raises the default decision timeout (a 20-hit judge call takes ~4s vs the 3s default; the bench is insulated, it sets 60s explicitly). Judge model is already configurable (`llmModel`); whether the pinned judge differentiates scores is an empirical bench question — if identical scores block the gate, Task 7's stopping rule applies |
+| 2. Judge rerank cannot change order | Partial — Task 1 raises the default decision timeout (a 20-hit judge call takes ~4s vs the 3s default; the bench is insulated, it sets 60s explicitly). The judge model is NOT a code knob: `decide()` takes no model id and `llmModel` only configures the remember-side LLM — the decision judge's model is server-side (drex.service), swapped via the endpoint (an ops action). Whether the pinned judge differentiates scores is an empirical bench question — if identical scores block the gate, Task 7's stopping rule applies |
 | 3. No score threshold | Task 3 (`minScore` floor on rerank scores) |
-| 4. FTS/vector weighting | Task 2 (weighted RRF; default equal) |
+| 4. FTS/vector weighting | Task 2 (weighted RRF; default equal). Tokenizer half (underscore identifiers, q14 trap) deferred: it needs a tsv index rebuild = schema change, against Phase 2's boundary |
 | 5. Silent FTS-only degradation | Skipped by design (invariant above; audit: not observed in sample) |
 | 6. Entity scoping | Works (audit 6/6 scoped queries clean); within-entity ranking is outside Phase 2's enumerated scope |
 | 7. Stale/superseded leakage | None (audit 0/261 hits superseded); bench gate re-checks |
@@ -204,7 +204,7 @@ function parseRecallRerank(value: unknown): boolean | undefined {
     recallRerank,
 ```
 
-3f. Raise the decision-timeout default: change `export const DEFAULT_DECISION_TIMEOUT_MS = 3000;` to `10000` (audit mode 2a: the 20-hit rerank call takes ~4s and the 3s default silently fell back to RRF order on the production path; the bench sets 60s explicitly and is unaffected). Update the existing config tests that assert the old default in `tests/config.test.ts`: rename `it("defaults the timeout to 3000 and leaves the endpoint unset", ...)` to say 10000 and change its three `toBe(3000)` expectations (the default case and the two invalid/zero-value fallbacks) to `10000`.
+3f. Raise the decision-timeout default: change `export const DEFAULT_DECISION_TIMEOUT_MS = 3000;` to `10000` (audit mode 2a: the 20-hit rerank call takes ~4s and the 3s default silently fell back to RRF order on the production path; the bench sets 60s explicitly and is unaffected). Update the existing config tests that assert the old default in `tests/config.test.ts`: rename `it("defaults the timeout to 3000 and leaves the endpoint unset", ...)` to say 10000 and change its three `toBe(3000)` expectations (the default case and the two invalid/zero-value fallbacks) to `10000`. Sync the stale "3000" mentions in `docs/setup.md` ("`decisionTimeoutMs` defaults to 3000"), `CONTEXT.md` ("defaults to 3000"), and the `scripts/bench.ts` comment above `createReranker` ("the 3s codebase default aborts the 20-question judge call" — 10s covers the ~4s call; the bench still pins 60s explicitly).
 
 3g. `recallMinScore` and `recallFusionWeights` are required on `KoshaConfig`, so every hand-built config literal must gain them or typecheck fails. In each of the six test fixtures listed above, add to the `const cfg: KoshaConfig = { ... }` literal (e.g. after the last existing entry — `tests/decision-deps.test.ts` shown):
 
@@ -221,7 +221,7 @@ Expected: PASS (all config tests, old and new); typecheck clean across root + we
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/config.ts tests/config.test.ts
+git add src/config.ts tests/config.test.ts tests/backfill.test.ts tests/decision-deps.test.ts tests/decision-judge.test.ts tests/remember.test.ts tests/reranker.test.ts tests/validator.test.ts
 git commit -m "feat: recall tuning knobs in config; raise decision-timeout default to 10s (audit mode 2a)"
 ```
 
@@ -572,12 +572,14 @@ Replace the `deps` object with:
 ```ts
   const deps = {
     db,
-    embed: createEmbedder(cfg),
-    rerank: cfg.decisionEndpoint && cfg.recallRerank !== false ? createReranker(cfg) : undefined,
+    embed,
+    rerank: cfg.recallRerank === false ? undefined : rerank,
     minScore: cfg.recallMinScore,
     weights: cfg.recallFusionWeights,
   };
 ```
+
+Reuse the already-probed `embed`/`rerank` constants (`scripts/audit-recall.ts` lines 33–34) — do not construct fresh `createEmbedder`/`createReranker`: that would run a second probe even when `recallRerank === false` disables `deps.rerank`.
 
 - [ ] **Step 5: Verify**
 
@@ -622,10 +624,12 @@ Add `import { DEFAULT_RECALL_FUSION_WEIGHTS, DEFAULT_RECALL_MIN_SCORE } from "..
 
 ```ts
       const hits = await recall(
-        { db: armDb, embed: armEmbed, rerank: arm.name === "no-judge" ? undefined : rerank, minScore, weights },
+        { db: armDb, embed: armEmbed, rerank: armRerank, minScore, weights },
         { query: q.query, entity: q.entity, limit: K },
       );
 ```
+
+Keep `armRerank` — it is the counted wrapper around the reranker; passing the raw `rerank` would leave `failures.rerank` at 0 and hide `DEGRADED` on rerank failures.
 
 (`minScore` is inert on arms without a reranker — no scores exist to floor.)
 
@@ -650,6 +654,7 @@ Add `import { DEFAULT_RECALL_FUSION_WEIGHTS, DEFAULT_RECALL_MIN_SCORE } from "..
 ```ts
   console.log(`pinned: embeddings=${embeddingModel} dim=${embeddingDim} decision=${decisionEndpoint}` +
     ` minScore=${minScore} weights=${weights.join(",")}` +
+    (env.KOSHA_JUDGE_MODEL ? ` judge=${env.KOSHA_JUDGE_MODEL}` : "") +
     (env.KOSHA_LLM_MODEL ? ` llm=${env.KOSHA_LLM_MODEL}` : ""));
 ```
 
@@ -660,7 +665,7 @@ Add `import { DEFAULT_RECALL_FUSION_WEIGHTS, DEFAULT_RECALL_MIN_SCORE } from "..
   console.log("per-query (full arm):");
   for (const [i, r] of (perQueryByArm.get("full") ?? []).entries()) {
     const top = r.hits.slice(0, K).map((h) => uuidToFixture.get(h.id) ?? h.id).join(",");
-    console.log(`q${String(i + 1).padStart(2, "0")} r=${r.recall.toFixed(2)} p=${r.precision.toFixed(2)} n=${r.noise.toFixed(2)} top=${top || "-"}`);
+    console.log(`q${String(i + 1).padStart(2, "0")} r=${r.recall.toFixed(3)} p=${r.precision.toFixed(3)} n=${r.noise.toFixed(3)} top=${top || "-"}`);
   }
 ```
 
@@ -727,13 +732,13 @@ In `tests/fixtures/bench-corpus.json`, append to the `"queries"` array (after th
     ,{ "query": "where do deploy results get posted?", "relevant": ["m05"], "noise": ["m24", "m17"] }
     ,{ "query": "how do I add a new staging namespace?", "relevant": ["m26"], "noise": ["m13", "m01"] }
     ,{ "query": "what happened with the portal schedule?", "relevant": ["m18"], "noise": ["m07", "m25"] }
-    ,{ "query": "when do staging deploys run?", "relevant": ["m06", "m27"], "noise": ["m01", "m02"] }
+    ,{ "query": "what hardware does the production postgres cluster run on?", "relevant": ["m19"], "noise": ["m13", "m16"] }
 ```
 
 - [ ] **Step 2: Verify the integrity test still passes**
 
 Run: `npx vitest run tests/bench-corpus.test.ts`
-Expected: PASS (labels exist, disjoint, entities valid — the fixture is now 21 queries). Note: q17 reuses m06/m27, which Phase 1 left unlabeled; m21 is already q16's relevant, so the held-out set avoids it.
+Expected: PASS (labels exist, disjoint, entities valid — the fixture is now 21 queries). Note: the fifth held-out query (row q21) uses m19 — active, never labeled relevant by any Phase 1 query. m06 is excluded (superseded by m01; recall filters non-active rows) and m21 is already q16's relevant.
 
 - [ ] **Step 3: Commit**
 
@@ -752,12 +757,12 @@ git commit -m "test: held-out bench queries for the generalization check"
 
 - [ ] **Step 1: Run the bench with defaults**
 
-Use the Phase 1 Task 5 Step 4 env (bench DB + pinned endpoints; probe model ids first, never assume):
+Use the Phase 1 Task 5 Step 4 env. Pin resolved 2026-12-19: `embeddinggemma-2` (dim 768) — the spec's original `embeddinggemma-300m-qat` is served by no endpoint. `decide()` posts `<base>/systemone`, so the decision base must include `/v1`. Probe ids first (`curl -s <endpoint>/v1/models`), never assume:
 
 ```bash
 KOSHA_BENCH_DSN='postgresql://brain:<pw>@<host>:<port>/kosha_bench' \
-KOSHA_ENDPOINT=<endpoint> KOSHA_EMBEDDING_MODEL=embeddinggemma-300m-qat KOSHA_EMBEDDING_DIM=<probed dim> \
-KOSHA_DECISION_ENDPOINT=<decision-endpoint> \
+KOSHA_ENDPOINT=<endpoint> KOSHA_EMBEDDING_MODEL=embeddinggemma-2 KOSHA_EMBEDDING_DIM=768 \
+KOSHA_DECISION_ENDPOINT=<decision-endpoint>/v1 \
   npm run bench
 ```
 
@@ -774,9 +779,9 @@ Try combos in this exact order (rerun the Step 1 command with the env set; read 
 5. `minScore=3 weights=1.5,1`
 6. `minScore=3 weights=1,1.5`
 
-Select on the tuning slice: average the `r`/`p`/`n` columns of per-query rows `q01`–`q16` for each combo; the first combo whose slice meets all three targets wins, then verify on the full arm (all 21, held-out included): if the slice passed but the full-arm gate fails, do NOT re-tune on the held-out rows — that is a generalization failure; report it (stopping rule below applies). Do not: remove or weaken queries, widen the gate, touch `TARGETS`, or add new knobs.
+Select on the tuning slice: average the per-query `r`/`p`/`n` values of rows `q01`–`q16` for each combo (the bench prints them at 3 decimals — decide from those, not from the 2-decimal arm aggregates; a borderline slice like 0.896 must not read as passing); the first combo whose slice meets all three targets wins, then verify on the full arm (all 21, held-out included): if the slice passed but the full-arm gate fails, do NOT re-tune on the held-out rows — that is a generalization failure; report it (stopping rule below applies). Do not: remove or weaken queries, widen the gate, touch `TARGETS`, or add new knobs.
 
-**Stopping rule:** if all six combos miss the tuning slice, STOP. Commit nothing from tuning, leave the gate failing, and report to the user with the bench output and per-query rows (the fix then needs query understanding or Phase-4 link paths — out of this phase's scope).
+**Stopping rule:** STOP and commit nothing if (a) all six combos miss the tuning slice, or (b) the slice passes but the full-arm gate fails (generalization failure — never re-tune on held-out rows). Leave the gate failing and report to the user with the bench output and per-query rows (the fix then needs query understanding — the tokenizer half is deferred, see the mapping table — or Phase-4 link paths; out of this phase's scope).
 
 - [ ] **Step 3: Lock in the winning combo**
 
