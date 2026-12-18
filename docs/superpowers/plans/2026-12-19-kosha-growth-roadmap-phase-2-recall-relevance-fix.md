@@ -19,7 +19,7 @@
 Phase 1 must be executed first (roadmap order; Phase 2 depends on its targets and fixtures). This plan assumes, on the working branch:
 
 - `scripts/bench.ts`, `scripts/bench-metrics.ts`, `scripts/audit-recall.ts` exist (Phase 1 Tasks 2, 3, 5).
-- `tests/fixtures/bench-corpus.json` exists (Phase 1 Task 1; 27 memories, 13 queries).
+- `tests/fixtures/bench-corpus.json` exists (Phase 1 Task 1; 31 memories, 16 queries — the original 13 plus q14–q16 mode traps from the audit's fixture-derivation step).
 - `docs/recall-audit.md` exists (Phase 1 Task 4). Read it: if it names a failure mode this plan does not cover (see mapping below), stop and report before Task 1 — do not invent a fix outside this plan's scope.
 - Bench env (Phase 1 Task 5 Step 4 smoke run): `KOSHA_BENCH_DSN` (bench-owned database, never the live DSN), `KOSHA_ENDPOINT`, `KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`, `KOSHA_DECISION_ENDPOINT`.
 - `npm test` and `npm run typecheck` green before you start.
@@ -41,14 +41,16 @@ Phase 1 must be executed first (roadmap order; Phase 2 depends on its targets an
 
 ## Failure-mode → task mapping
 
-| Audit mode (Phase 1 doc) | Phase 2 response |
+| Audit mode (`docs/recall-audit.md`, 9 modes) | Phase 2 response |
 |---|---|
 | 1. Judge rerank off on primary path | Task 4 (wire reranker + knobs into MCP/REST paths) |
-| 2. No score threshold | Task 3 (`minScore` floor on rerank scores) |
-| 3. FTS/vector weighting | Task 2 (weighted RRF; default equal) |
-| 4. Silent FTS-only degradation | Skipped by design (invariant above) |
-| 5. Entity scoping | Skipped (no confirmed defect) unless audit doc has evidence |
-| 6. Superseded leakage | None (status filter holds); bench gate re-checks |
+| 2. Judge rerank cannot change order | Partial — Task 1 raises the default decision timeout (a 20-hit judge call takes ~4s vs the 3s default; the bench is insulated, it sets 60s explicitly). Judge model is already configurable (`llmModel`); whether the pinned judge differentiates scores is an empirical bench question — if identical scores block the gate, Task 7's stopping rule applies |
+| 3. No score threshold | Task 3 (`minScore` floor on rerank scores) |
+| 4. FTS/vector weighting | Task 2 (weighted RRF; default equal) |
+| 5. Silent FTS-only degradation | Skipped by design (invariant above; audit: not observed in sample) |
+| 6. Entity scoping | Works (audit 6/6 scoped queries clean); within-entity ranking is outside Phase 2's enumerated scope |
+| 7. Stale/superseded leakage | None (audit 0/261 hits superseded); bench gate re-checks |
+| 8. Exact duplicates / 9. Conflicting active memories | Out of scope — remember-side hygiene; roadmap Phase 2 scope is thresholds/weights/query-understanding/rerank. Fixture traps exist (q14 duplicate pair, q15 conflict); the aggregate gate decides — a per-query collapse there is reported, not fixed in this phase |
 
 ## File Structure
 
@@ -115,6 +117,12 @@ describe("recall tuning knobs", () => {
     expect(cfg.recallRerank).toBe(true);
   });
 
+  it("raises the default decision timeout to 10000 (audit mode 2a: a 20-hit rerank call takes ~4s)", () => {
+    const cwd = project({ "kosha": base });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
+    expect(cfg.decisionTimeoutMs).toBe(10000);
+  });
+
   it("throws on invalid knob values", () => {
     const cwd = project({ "kosha": base });
     expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_RECALL_MIN_SCORE: "9" })).toThrow(/recallMinScore/);
@@ -139,7 +147,7 @@ Expected: FAIL — `cfg.recallMinScore` undefined, `expect` mismatches on the fi
   recallRerank?: boolean;
 ```
 
-3b. After `export const DEFAULT_DECISION_TIMEOUT_MS = 3000;` add:
+3b. After `export const DEFAULT_DECISION_TIMEOUT_MS` add:
 
 ```ts
 /** Rerank rubric is 0-4 (src/reranker.ts); noise lives at 0-1. */
@@ -196,7 +204,9 @@ function parseRecallRerank(value: unknown): boolean | undefined {
     recallRerank,
 ```
 
-3f. `recallMinScore` and `recallFusionWeights` are required on `KoshaConfig`, so every hand-built config literal must gain them or typecheck fails. In each of the six test fixtures listed above, add to the `const cfg: KoshaConfig = { ... }` literal (e.g. after the last existing entry — `tests/decision-deps.test.ts` shown):
+3f. Raise the decision-timeout default: change `export const DEFAULT_DECISION_TIMEOUT_MS = 3000;` to `10000` (audit mode 2a: the 20-hit rerank call takes ~4s and the 3s default silently fell back to RRF order on the production path; the bench sets 60s explicitly and is unaffected). Update the existing config tests that assert the old default in `tests/config.test.ts`: rename `it("defaults the timeout to 3000 and leaves the endpoint unset", ...)` to say 10000 and change its three `toBe(3000)` expectations (the default case and the two invalid/zero-value fallbacks) to `10000`.
+
+3g. `recallMinScore` and `recallFusionWeights` are required on `KoshaConfig`, so every hand-built config literal must gain them or typecheck fails. In each of the six test fixtures listed above, add to the `const cfg: KoshaConfig = { ... }` literal (e.g. after the last existing entry — `tests/decision-deps.test.ts` shown):
 
 ```ts
   recallMinScore: 2,
@@ -212,7 +222,7 @@ Expected: PASS (all config tests, old and new); typecheck clean across root + we
 
 ```bash
 git add src/config.ts tests/config.test.ts
-git commit -m "feat: recall tuning knobs in config (minScore, fusion weights, rerank toggle)"
+git commit -m "feat: recall tuning knobs in config; raise decision-timeout default to 10s (audit mode 2a)"
 ```
 
 ---
@@ -706,7 +716,7 @@ Note: from this commit until Task 7 finishes tuning, `npm run bench` exits 1 on 
 **Files:**
 - Modify: `tests/fixtures/bench-corpus.json`
 
-Phase 1's targets were derived on 13 queries. These 5 queries were written after and are the roadmap's held-out slice: Task 7 selects the winning combo on the q1–q13 tuning slice only, then verifies on all 18 — the gate can never be passed by tuning on q1–q13 alone. Held-out rows are `q14`–`q18`; never inspect them to adjust a combo.
+Phase 1's fixture ships 16 queries (the original 13 plus q14–q16 mode traps). These 5 queries were written after and are the roadmap's held-out slice: Task 7 selects the winning combo on the q01–q16 tuning slice only, then verifies on all 21 — the gate can never be passed by tuning on q01–q16 alone. Held-out rows are `q17`–`q21`; never inspect them to adjust a combo.
 
 - [ ] **Step 1: Append the queries**
 
@@ -717,13 +727,13 @@ In `tests/fixtures/bench-corpus.json`, append to the `"queries"` array (after th
     ,{ "query": "where do deploy results get posted?", "relevant": ["m05"], "noise": ["m24", "m17"] }
     ,{ "query": "how do I add a new staging namespace?", "relevant": ["m26"], "noise": ["m13", "m01"] }
     ,{ "query": "what happened with the portal schedule?", "relevant": ["m18"], "noise": ["m07", "m25"] }
-    ,{ "query": "how do I report a customer bug?", "relevant": ["m21"], "noise": ["m15", "m12"] }
+    ,{ "query": "when do staging deploys run?", "relevant": ["m06", "m27"], "noise": ["m01", "m02"] }
 ```
 
 - [ ] **Step 2: Verify the integrity test still passes**
 
 Run: `npx vitest run tests/bench-corpus.test.ts`
-Expected: PASS (labels exist, disjoint, entities valid — the fixture is now 18 queries).
+Expected: PASS (labels exist, disjoint, entities valid — the fixture is now 21 queries). Note: q17 reuses m06/m27, which Phase 1 left unlabeled; m21 is already q16's relevant, so the held-out set avoids it.
 
 - [ ] **Step 3: Commit**
 
@@ -751,7 +761,7 @@ KOSHA_DECISION_ENDPOINT=<decision-endpoint> \
   npm run bench
 ```
 
-Expected: 4-arm table, pinned line with `minScore=2 weights=1,1`, 18 per-query rows, and either `bench complete — full arm meets targets` (exit 0) or `bench GATE FAILED (full arm): ...` (exit 1).
+Expected: 4-arm table, pinned line with `minScore=2 weights=1,1`, 21 per-query rows, and either `bench complete — full arm meets targets` (exit 0) or `bench GATE FAILED (full arm): ...` (exit 1).
 
 - [ ] **Step 2: Tune within the bounded protocol**
 
@@ -764,7 +774,7 @@ Try combos in this exact order (rerun the Step 1 command with the env set; read 
 5. `minScore=3 weights=1.5,1`
 6. `minScore=3 weights=1,1.5`
 
-Select on the tuning slice: average the `r`/`p`/`n` columns of per-query rows `q01`–`q13` for each combo; the first combo whose slice meets all three targets wins, then verify on the full arm (all 18, held-out included): if the slice passed but the full-arm gate fails, do NOT re-tune on the held-out rows — that is a generalization failure; report it (stopping rule below applies). Do not: remove or weaken queries, widen the gate, touch `TARGETS`, or add new knobs.
+Select on the tuning slice: average the `r`/`p`/`n` columns of per-query rows `q01`–`q16` for each combo; the first combo whose slice meets all three targets wins, then verify on the full arm (all 21, held-out included): if the slice passed but the full-arm gate fails, do NOT re-tune on the held-out rows — that is a generalization failure; report it (stopping rule below applies). Do not: remove or weaken queries, widen the gate, touch `TARGETS`, or add new knobs.
 
 **Stopping rule:** if all six combos miss the tuning slice, STOP. Commit nothing from tuning, leave the gate failing, and report to the user with the bench output and per-query rows (the fix then needs query understanding or Phase-4 link paths — out of this phase's scope).
 
@@ -813,7 +823,7 @@ git commit -m "docs: recall tuning knobs in setup.md + tuned defaults"
 ## Phase exit criteria (verify before handing off)
 
 - [ ] `npm test` and `npm run typecheck` green (root + web workspace); no existing test weakened.
-- [ ] `npm run bench` exits 0 with the full arm meeting all three targets, pinned models recorded, held-out queries (q14–q18) included in the run.
+- [ ] `npm run bench` exits 0 with the full arm meeting all three targets, pinned models recorded, held-out queries (q17–q21) included in the run.
 - [ ] The MCP recall path wires the reranker and knobs (`web/src/lib/mcp-tools.ts` diff is the two-line pass-through).
 - [ ] Knobs documented in `docs/setup.md`; defaults match the tuned values (or remain `2` / `1,1` if defaults won).
 - [ ] No schema changes; `src/llm.ts`, `src/remember.ts`, `src/capture.ts`, `src/validator.ts` untouched.
