@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = process.env.KOSHA_SYNC_HOME ?? homedir();
 const CONFIG = join(ROOT, ".config", "kosha", "sync.json");
 const STATE = join(ROOT, ".config", "kosha", "sync-state.json");
+const NEW_COMMANDS = ["recall", "capture", "directory", "introduce"];
 
 function loadState() {
   try {
@@ -63,6 +64,21 @@ async function upload(cfg, archive) {
     body,
   });
   if (!res.ok) throw new Error(`upload failed: HTTP ${res.status} ${await res.text()}`);
+}
+
+async function api(cfg, method, path, body, timeoutMs = 4000) {
+  if (process.env.KOSHA_SYNC_DRY_RUN) {
+    console.log(`dry-run ${method} ${path}${body ? " " + JSON.stringify(body) : ""}`);
+    return null;
+  }
+  const res = await fetch(`${cfg.koshaUrl.replace(/\/$/, "")}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${cfg.token}`, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`${method} ${path} failed: HTTP ${res.status}`);
+  return res.json();
 }
 
 function scanStore(globRoot, pattern) {
@@ -117,7 +133,61 @@ async function main() {
     const i = rest.indexOf(name);
     return i === -1 ? "" : rest[i + 1];
   };
+  // Proof hygiene: live capture/ship must not write to production memory during
+  // proof runs. recall/directory/introduce keep working so injection still works.
+  if (process.env.KOSHA_SYNC_DISABLE && ["capture", "ship", "sweep", "backup-all"].includes(command)) process.exit(0);
   try {
+    if (NEW_COMMANDS.includes(command)) {
+      const cfg = loadConfig();
+      if (!cfg) process.exit(0);
+      try {
+        if (command === "recall") {
+          const query = arg("--query");
+          if (!query) process.exit(0);
+          const params = new URLSearchParams({ q: query, rerank: "0", limit: arg("--limit") || "5" });
+          for (const key of ["entity", "kind", "category", "since"]) {
+            const value = arg(`--${key}`);
+            if (value) params.set(key, value);
+          }
+          const data = await api(cfg, "GET", `/api/recall?${params}`);
+          if (!data) return;
+          const hits = (data.results ?? []).slice(0, 5);
+          if (hits.length === 0) return;
+          const lines = hits.map((hit) => {
+            const content = hit.content.length > 200 ? `${hit.content.slice(0, 200)}…` : hit.content;
+            return `- [${hit.category}] (${hit.entity}, ${String(hit.created_at ?? "").slice(0, 10)}) ${content}`;
+          });
+          console.log(`Kosha company memory (auto-injected; verify before acting on it):\n${lines.join("\n")}`);
+        } else if (command === "capture") {
+          if (!rest.includes("--stdin")) process.exit(0);
+          let payload;
+          try { payload = JSON.parse(readFileSync(0, "utf8")); } catch { process.exit(0); }
+          // Truncate here so the route's 4000-char cap never fires from a harness.
+          const prompt = String(payload.prompt ?? "").slice(0, 4000);
+          const reply = String(payload.reply ?? "").slice(0, 4000);
+          if (!prompt.trim() && !reply.trim()) process.exit(0);
+          const prov = payload.provenance ?? {};
+          // Map {prompt, reply} (spec §4 stdin shape) onto the turns shape the
+          // route consumes (spec §1). 60s: distill + validate + embed + judge.
+          await api(cfg, "POST", "/api/capture", {
+            turns: [{ role: "user", text: prompt }, { role: "assistant", text: reply }],
+            provenance: { machine: prov.machine ?? "claude", session_id: prov.session_id ?? null },
+          }, 60000);
+        } else if (command === "directory") {
+          const q = arg("--query");
+          const data = await api(cfg, "GET", q ? `/api/directory?q=${encodeURIComponent(q)}` : "/api/directory");
+          if (!data) return;
+          const entities = data.entities ?? [];
+          console.log(entities.length === 0 ? "directory empty" : entities.map((e) => `- ${e.name} (${e.kind})${e.bio ? ` — ${e.bio}` : ""} — ${e.memory_count} memories`).join("\n"));
+        } else if (command === "introduce") {
+          const bio = arg("--bio");
+          if (!bio) process.exit(0);
+          await api(cfg, "PATCH", "/api/directory/self", { bio });
+          if (!process.env.KOSHA_SYNC_DRY_RUN) console.log(`profile updated: ${bio}`);
+        }
+      } catch { /* fail open: the harness never sees a sync error */ }
+      return;
+    }
     if (command === "ship") {
       const harness = arg("--harness");
       const file = arg("--file");
@@ -161,7 +231,7 @@ async function main() {
         saveState(s);
       }
     } else {
-      console.error("usage: sync.mjs <ship|backup-all|sweep>");
+      console.error("usage: sync.mjs <ship|backup-all|sweep|recall|capture|directory|introduce>");
       process.exit(0);
     }
   } catch (error) {

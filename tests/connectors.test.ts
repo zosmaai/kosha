@@ -15,12 +15,13 @@ function sandbox(): string {
   return root;
 }
 
-function run(root: string, args: string[]): string {
+function run(root: string, args: string[], opts: { env?: Record<string, string>; stdin?: string } = {}): string {
   // The engine resolves its home from KOSHA_SYNC_HOME so tests never touch ~/.config.
   // DRY_RUN keeps the config-gated upload path from making real network calls.
   return execFileSync(process.execPath, [ENGINE, ...args], {
     encoding: "utf8",
-    env: { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DRY_RUN: "1" },
+    env: { ...process.env, KOSHA_SYNC_HOME: root, KOSHA_SYNC_DRY_RUN: "1", ...opts.env },
+    input: opts.stdin,
   });
 }
 
@@ -111,6 +112,50 @@ describe("sync engine", () => {
     const second = execFileSync(process.execPath, [ENGINE, "sweep"], { encoding: "utf8", env });
     expect(first).not.toContain("throttled");
     expect(second).toContain("throttled");
+  });
+});
+
+describe("live memory commands", () => {
+  it("recall dry-run builds the query with rerank=0 and filters", () => {
+    const root = sandbox();
+    const out = run(root, ["recall", "--query", "books", "--entity", "arjun", "--kind", "human"]);
+    expect(out).toContain("dry-run GET /api/recall?");
+    expect(out).toContain("rerank=0");
+    expect(out).toContain("entity=arjun");
+    expect(out).toContain("kind=human");
+  });
+
+  it("recall fails open with no output when the server is unreachable", () => {
+    const root = sandbox();
+    // The sandbox sync.json points at http://x.invalid; there is no URL-override
+    // env in sync.mjs — disable dry-run instead so the engine attempts a real
+    // fetch that fails, and assert the fail-open contract (empty, exit 0).
+    const out = run(root, ["recall", "--query", "books"], { env: { KOSHA_SYNC_DRY_RUN: "" } });
+    expect(out).toBe("");
+  });
+
+  it("capture maps prompt/reply onto turns and dry-runs the POST", () => {
+    const root = sandbox();
+    const out = run(root, ["capture", "--stdin"], {
+      stdin: JSON.stringify({ prompt: "hi", reply: "noted", provenance: { machine: "claude", session_id: "s1" } }),
+    });
+    expect(out).toContain("dry-run POST /api/capture");
+    expect(out).toContain("hi");
+  });
+
+  it("capture is silent under KOSHA_SYNC_DISABLE (proof hygiene)", () => {
+    const root = sandbox();
+    const out = run(root, ["capture", "--stdin"], {
+      env: { KOSHA_SYNC_DISABLE: "1" },
+      stdin: JSON.stringify({ prompt: "hi", reply: "noted" }),
+    });
+    expect(out).toBe("");
+  });
+
+  it("directory and introduce dry-runs hit their routes", () => {
+    const root = sandbox();
+    expect(run(root, ["directory", "--query", "proof"])).toContain("dry-run GET /api/directory?q=proof");
+    expect(run(root, ["introduce", "--bio", "x"])).toContain("dry-run PATCH /api/directory/self");
   });
 });
 
