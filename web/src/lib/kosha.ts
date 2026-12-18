@@ -15,6 +15,8 @@ interface Deps {
   distill: Distiller;
   validate?: Validator;
   rerank?: Reranker;
+  recallMinScore: number;
+  recallWeights: [number, number];
 }
 
 let cached: Deps | undefined;
@@ -23,6 +25,19 @@ let cached: Deps | undefined;
 export function koshaDeps(): Deps {
   if (cached) return cached;
   const cfg = loadConfig(process.cwd(), process.env);
-  cached = { cfg, db: createDb(cfg.dsn), embed: createEmbedder(cfg), judge: createJudge(cfg), distill: createDistiller(cfg), ...createDecisionDeps(cfg) };
+  const decision = createDecisionDeps(cfg);
+  cached = {
+    cfg,
+    db: createDb(cfg.dsn),
+    embed: createEmbedder(cfg),
+    // decision layer wins when configured; same precedence as the old spread.
+    judge: decision.judge ?? createJudge(cfg),
+    distill: createDistiller(cfg),
+    validate: decision.validate,
+    // recallRerank=false disables rerank for recall only; validate/judge stay on.
+    rerank: cfg.recallRerank === false ? undefined : decision.rerank,
+    recallMinScore: cfg.recallMinScore,
+    recallWeights: cfg.recallFusionWeights,
+  };
   return cached;
 }

@@ -71,8 +71,8 @@ function registerTools(server: McpServer): void {
         // Config and DB failures are recall failures too: degrade, never fail the task.
         return text(
           await safeRecall(() => {
-            const { db, embed } = koshaDeps();
-            return recall({ db, embed }, args);
+            const { db, embed, rerank, recallMinScore, recallWeights } = koshaDeps();
+            return recall({ db, embed, rerank, minScore: recallMinScore, weights: recallWeights }, args);
           }),
         );
       } catch (error) {
