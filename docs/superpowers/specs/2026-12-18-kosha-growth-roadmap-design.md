@@ -1,7 +1,7 @@
 # kosha growth roadmap — design
 
 **Date:** 2026-12-18
-**Status:** approved design, pending spec review (rev 5 — fourth-review fixes applied; one open owner decision)
+**Status:** approved design, pending spec review (rev 6 — owner decision resolved: chat-LLM fallback validator)
 **Goal:** make kosha the best fully-open-source, self-hostable, harness-neutral memory tool on PostgreSQL — robust enough that an individual or company can manage their entire *work* memory and never lose it. Launch on Product Hunt only after every ticket in this roadmap lands.
 
 ## Decisions (from brainstorming, 2026-12-18)
@@ -35,10 +35,7 @@ Extracted candidates from connectors/ingest/backfill go through **`captureTurns`
 - Explicit `remember` via MCP/REST (human/agent intent; validator failure keeps the memory — existing behavior, `src/remember.ts`).
 - E3 import (restored rows are not re-judged; they carry original provenance).
 
-**OPEN OWNER DECISION (blocks G1 quickstart):** the only validator is the System One decision endpoint, which is opt-in (`createDecisionDeps` → `{}` when unset; compose doesn't pass `KOSHA_DECISION_ENDPOINT`). Fail-closed everywhere means a default install ingests **nothing**, silently. Choose one:
-- **(a)** Decision endpoint is a required, documented dependency: quickstart/compose sets it; startup fails loudly when missing.
-- **(b)** Fallback validator on the configured chat LLM (`KOSHA_LLM_*`, already required by remember); decision endpoint remains the precision upgrade.
-*(Recommendation: b — keeps the one-command quickstart working out of the box; a is stricter but breaks the quickstart promise.)*
+**Validator resolution (owner decision, 2026-12-18): (b) fallback validator on the chat LLM.** Resolution order: System One decision endpoint if configured (`KOSHA_DECISION_ENDPOINT`); otherwise a fallback validator running on the configured chat LLM (`KOSHA_LLM_*`, already required by `remember`). A default install therefore validates and ingests out of the box; the decision endpoint stays the precision upgrade, not a hard dependency. The fallback validator is fail-closed like the rest: validator error → nothing stored, files kept for retry.
 
 ## Workstream A — Retrieval quality (spine; everything depends on this)
 
@@ -151,7 +148,7 @@ A3 ablation (including link paths, post-B2 re-run) + F1 scale numbers in README 
 ## Workstream G — Launch
 
 ### G1. README/demo refresh
-Demo gif, architecture diagram, benchmark numbers (F2), one-command quickstart. **Quickstart depends on the OPEN OWNER DECISION above** (validator default).
+Demo gif, architecture diagram, benchmark numbers (F2), one-command quickstart. **Quickstart works out of the box** (chat-LLM fallback validator per the owner decision above).
 
 ### G2. Listing submissions
 PR to Glen-Web-App/best-memory-plugins (the list from the r/LocalLLaMA thread), awesome-lists, refresh pi/claude/opencode marketplace entries. *Depends on F2 (numbers exist).*
@@ -186,7 +183,7 @@ Parallelizable: A with B; C1 with A2; E after D0.
 - A query can be answered via a wiki link chain (B2), and A3's published numbers include link paths.
 - A turn in pi/claude/opencode becomes a gated memory in-session; capture-precision ≥ 0.9 (C1).
 - Backfill and connectors are all fail-closed through `captureTurns` with three-way outcome reporting (outage files kept for retry); with no scopes configured, nothing ingests (B1/C2).
-- A default install ingests memories without extra configuration (per the owner decision on validator default).
+- A default install ingests memories out of the box (chat-LLM fallback validator); the decision endpoint is an optional precision upgrade.
 - Admin configures sources + backups + recall settings entirely from the dashboard (D1/D2/E2); secrets encrypted via D0; offline DR key copy documented.
 - Restore-to-db-restore drill passes in CI (E1/E2/E3); no hard deletes; redaction tombstones work.
 - README publishes ablation + 1M-scale numbers with a reproducible runner (script + model ids + devserver runner) (F2).
