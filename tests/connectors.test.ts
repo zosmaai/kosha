@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
+
+// Async exec: the local fake servers below run in-process, and a sync child
+// would block the event loop they need to accept connections.
+const execFileAsync = promisify(execFile);
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -164,6 +170,61 @@ describe("live memory commands", () => {
     const root = sandbox();
     expect(run(root, ["directory", "--query", "proof"])).toContain("dry-run GET /api/directory?q=proof");
     expect(run(root, ["introduce", "--bio", "x"])).toContain("dry-run PATCH /api/directory/self");
+  });
+
+});
+
+describe("claude hook state file", () => {
+  const SCRIPTS = join(fileURLToPath(new URL(".", import.meta.url)), "..", "connectors", "claude", "scripts");
+
+  function hookHome(): string {
+    const home = mkdtempSync(join(tmpdir(), "kosha-hook-"));
+    mkdirSync(join(home, ".config", "kosha"), { recursive: true });
+    writeFileSync(join(home, ".config", "kosha", "sync.json"), JSON.stringify({ koshaUrl: "http://x.invalid", token: "t" }));
+    copyFileSync(ENGINE, join(home, ".config", "kosha", "sync.mjs"));
+    return home;
+  }
+
+  const statePath = (home: string) => join(home, ".config", "kosha", "claude-inject-state.json");
+
+  it("inject.sh writes the prompt state 0600", () => {
+    const home = hookHome();
+    const res = spawnSync("bash", [join(SCRIPTS, "inject.sh")], {
+      encoding: "utf8",
+      input: JSON.stringify({ session_id: "s1", prompt: "hello" }),
+      env: { ...process.env, HOME: home },
+    });
+    expect(res.status).toBe(0);
+    expect(statSync(statePath(home)).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(statePath(home), "utf8")).prompts.s1).toBe("hello");
+  });
+
+  it("inject.sh caps st.prompts at 200 entries", () => {
+    const home = hookHome();
+    const prompts = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`old${i}`, "p"]));
+    writeFileSync(statePath(home), JSON.stringify({ prompts }));
+    spawnSync("bash", [join(SCRIPTS, "inject.sh")], {
+      encoding: "utf8",
+      input: JSON.stringify({ session_id: "s1", prompt: "hello" }),
+      env: { ...process.env, HOME: home },
+    });
+    const parsed = JSON.parse(readFileSync(statePath(home), "utf8"));
+    expect(Object.keys(parsed.prompts).length).toBe(200);
+    expect(parsed.prompts.s1).toBe("hello"); // the fresh prompt survives
+  });
+
+  it("stop-capture.sh consumes the prompt and keeps the state 0600", () => {
+    const home = hookHome();
+    writeFileSync(statePath(home), JSON.stringify({ prompts: { s1: "the prompt" } }));
+    const res = spawnSync("bash", [join(SCRIPTS, "stop-capture.sh")], {
+      encoding: "utf8",
+      input: JSON.stringify({ session_id: "s1", last_assistant_message: "the reply" }),
+      env: { ...process.env, HOME: home, KOSHA_SYNC_DRY_RUN: "1" },
+    });
+    expect(res.status).toBe(0);
+    const parsed = JSON.parse(readFileSync(statePath(home), "utf8"));
+    expect(parsed.prompts.s1).toBeUndefined();
+    expect(statSync(statePath(home)).mode & 0o777).toBe(0o600);
   });
 });
 
