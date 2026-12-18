@@ -87,9 +87,11 @@ export default function koshaExtension(pi: ExtensionAPI): void {
   //    session history, not module state: /resume, reload and fork load the
   //    log, so the injected custom message is already there. ──
   pi.on("before_agent_start", async (event, ctx) => {
-    lastPrompt = event.prompt;
+    // Custom-message runs arrive without a prompt; keep lastPrompt a string so
+    // agent_settled's trim() never sees undefined.
+    lastPrompt = typeof event.prompt === "string" ? event.prompt : "";
     lastReply = "";
-    const query = event.prompt.trim();
+    const query = lastPrompt.trim();
     if (!query) return;
     const injected = ctx.sessionManager.getBranch().some(
       (entry) => entry.type === "custom_message" && entry.customType === "kosha-memory",
