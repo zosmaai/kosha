@@ -41,7 +41,7 @@ Extracted candidates from connectors/ingest/backfill go through **`captureTurns`
 ## Workstream A — Retrieval quality (spine; everything depends on this)
 
 ### A1. Recall relevance audit
-Reproduce the noise complaint as concrete query→result pairs against the real corpus (~292 Pranay-backfill memories + team sessions). Walk the full recall path and document failure modes with root causes: embedding model/dim mismatch, FTS-vs-vector weighting, RRF fusion weights, missing score threshold, judge rerank off/weak, entity scoping too loose/tight.
+Reproduce the noise complaint as concrete query→result pairs against the real corpus (~292 memories from one backfilled batch + team sessions). Walk the full recall path and document failure modes with root causes: embedding model/dim mismatch, FTS-vs-vector weighting, RRF fusion weights, missing score threshold, judge rerank off/weak, entity scoping too loose/tight.
 **Privacy rule:** real-corpus examples are used locally for diagnosis only and are NEVER committed. Any committed failure-mode doc uses synthetic or redacted examples. A3's fixtures are synthetic (fictional company, entities, memories — same pattern as the README demo).
 *Done = failure-mode doc (synthetic/redacted examples); each mode has a root cause; synthetic fixture set derived from them.*
 
