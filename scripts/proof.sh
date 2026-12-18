@@ -17,8 +17,21 @@ RUN="proof-$(date +%s)"
 ENTITY="proof-harness"
 FACT="accounting closes the books on the fifth of every month ($RUN)"
 
+CREATED_ROW=0
 cleanup() {
-  psql "$KOSHA_DSN" -q -c "UPDATE memories SET status='superseded', updated_at=now() WHERE content LIKE '%$RUN%' AND status='active'" >/dev/null || true
+  local status=$?
+  local ok=1
+  psql "$KOSHA_DSN" -q -c "UPDATE memories SET status='superseded', updated_at=now() WHERE content LIKE '%$RUN%' AND status='active'" >/dev/null || ok=0
+  if [ "$CREATED_ROW" = "1" ]; then
+    # This run created the entities row: blank the bio. Supersession only — never DELETE.
+    psql "$KOSHA_DSN" -q -c "UPDATE entities SET bio='' WHERE name='$ENTITY'" >/dev/null || ok=0
+  fi
+  if [ "$ok" = "0" ]; then
+    # Loud, never silent: a failed teardown leaks active proof memories into production recall.
+    echo "proof: TEARDOWN FAILED — proof data may remain active in production. Supersede manually: UPDATE memories SET status='superseded' WHERE content LIKE '%$RUN%'" >&2
+    status=1
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -31,7 +44,14 @@ SEED="$(curl -sf -X POST "$URL/api/remember" -H "authorization: Bearer $TOKEN" -
   -d "{\"category\":\"fact\",\"content\":\"$FACT\",\"entity\":\"$ENTITY\",\"kind\":\"agent\"}")"
 # curl -sf passes on {"action":"rejected"} too — check the action explicitly.
 case "$SEED" in *'"action":"inserted"'*) ;; *) echo "seed not inserted: $SEED"; exit 1;; esac
-psql "$KOSHA_DSN" -q -c "INSERT INTO entities (kind,name,bio) VALUES ('agent','$ENTITY','proof entity: answers accounting questions') ON CONFLICT (name) DO UPDATE SET bio=EXCLUDED.bio" >/dev/null
+# Never clobber a pre-existing proof-harness bio: if the row already exists,
+# leave it alone (the proof rides on the memory content + run tag, not the bio).
+if [ -n "$(psql "$KOSHA_DSN" -tAc "SELECT 1 FROM entities WHERE name='$ENTITY'")" ]; then
+  echo "note: $ENTITY already exists — bio left untouched"
+else
+  CREATED_ROW=1
+  psql "$KOSHA_DSN" -q -c "INSERT INTO entities (kind,name,bio) VALUES ('agent','$ENTITY','proof entity: answers accounting questions')" >/dev/null
+fi
 
 pass=0
 # Proof hygiene: live capture/backfill must not write to production memory
