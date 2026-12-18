@@ -22,7 +22,7 @@
 - Harnesses in scope: pi and Claude Code only (MCP-first: recall/remember stay MCP tools; no duplicate tool surface for them).
 - Curated memory invariants (repo AGENTS.md): curated-not-firehose; three categories (`fact`, `lesson`, `howto`); supersession not deletion (proof teardown uses `status='superseded'`, never DELETE); recall never fails a task (every adapter path is fail-open); `entity` is whose memory it is, `by` is the caller.
 - Model ids are never assumed. Recall rerank is skipped on hook-injected paths (`rerank=0`); MCP recall is unreranked today and stays that way — rerank is interactive-only (REST route).
-- Postgres has no `UPDATE ... FROM ... LIMIT` and no `IF NOT EXISTS` on `ALTER TABLE ADD COLUMN` — migration statements must be idempotent the plain way (`ADD COLUMN bio TEXT` fails loudly on re-run; that is acceptable here, DDL runs once via `npm run migrate`).
+- Postgres has no `UPDATE ... FROM ... LIMIT`; `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` does exist (since 9.6) and is what the bio migration uses. Migration statements stay idempotent; DDL still runs once via `npm run migrate`, and the bio ALTER must run after `applySchema` so a fresh DB has `entities` first.
 - Test/typecheck commands that work on this repo: root `npm test` (vitest covers `tests/**` and web), root `npm run typecheck` (tsc covers `tests/**`), single web test via `npm test -w web -- src/lib/x.test.ts` (NOT `npx vitest --dir web` from root — the root config finds nothing there), pi extension via `cd connectors/pi && npx tsc --noEmit`.
 
 ---

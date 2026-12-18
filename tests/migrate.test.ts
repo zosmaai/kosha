@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { schemaSql } from "../src/migrate";
+import { runMigrations } from "../scripts/migrate";
+import { FakeDb } from "./fakes";
 
 describe("schemaSql", () => {
   it("substitutes the embedding dimension", () => {
@@ -22,5 +24,23 @@ describe("schemaSql", () => {
     expect(() => schemaSql(0)).toThrow(/dimension/);
     expect(() => schemaSql(2001)).toThrow(/dimension/);
     expect(() => schemaSql(3.5)).toThrow(/dimension/);
+  });
+});
+
+describe("runMigrations", () => {
+  it("adds the bio column only after the schema has created entities (fresh-DB safe)", async () => {
+    const db = new FakeDb();
+    await runMigrations(db, 768);
+    const sqls = db.calls.map((c) => c.sql);
+    const create = sqls.findIndex((s) => s.includes("CREATE TABLE IF NOT EXISTS entities"));
+    const alter = sqls.findIndex((s) => s.includes("ADD COLUMN IF NOT EXISTS bio"));
+    expect(create).toBeGreaterThan(-1);
+    expect(alter).toBeGreaterThan(create);
+  });
+
+  it("skips the token rename when agent_tokens already exists (or on a fresh DB)", async () => {
+    const db = new FakeDb();
+    await runMigrations(db, 768);
+    expect(db.calls.some((c) => c.sql.includes("RENAME TO agent_tokens"))).toBe(false);
   });
 });
