@@ -15,6 +15,9 @@ export const RERANK_POOL = 20;
  *  neighbors rejoin the fusion as a third list so they compete on rank. */
 export const LINK_SEEDS = 5;
 
+/** Supersession chains resolve within this many hops (cycle + runaway guard). */
+const CHAIN_MAX_HOPS = 10;
+
 const LINK_COLUMNS = `${SELECT_COLUMNS}, m.status, m.superseded_by`;
 
 type LinkedRow = MemoryHit & { status: string; superseded_by: string | null };
@@ -48,11 +51,43 @@ async function neighborIds(db: Db, seeds: string[]): Promise<string[]> {
   return out;
 }
 
-// Temporary stub until Task 2 replaces it with real chain resolution.
-async function resolveChains(_db: Db, rows: LinkedRow[], _filters: { sql: string; params: unknown[] }): Promise<MemoryHit[]> {
-  return rows
-    .filter((row) => row.status === "active")
-    .map((row) => ({ id: row.id, category: row.category, content: row.content, entity: row.entity, created_at: row.created_at, provenance: row.provenance }));
+/**
+ * Supersession at query time (spec §B2): follow `superseded_by` chains to the
+ * active truth. Superseded rows are never results and never traversal hubs;
+ * chains are bounded and cycle-safe via `seen`. Reads only — edges and rows are
+ * never mutated (append-only invariant).
+ */
+async function resolveChains(
+  db: Db,
+  rows: LinkedRow[],
+  filters: { sql: string; params: unknown[] },
+): Promise<MemoryHit[]> {
+  const out: MemoryHit[] = [];
+  const seen = new Set<string>();
+  let current = rows;
+  for (let hop = 0; hop < CHAIN_MAX_HOPS; hop += 1) {
+    const pending: string[] = [];
+    for (const row of current) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      if (row.status === "active") {
+        out.push({
+          id: row.id,
+          category: row.category,
+          content: row.content,
+          entity: row.entity,
+          created_at: row.created_at,
+          provenance: row.provenance,
+        });
+      } else if (row.superseded_by !== null) {
+        pending.push(row.superseded_by);
+      }
+    }
+    if (pending.length === 0) break;
+    current = await fetchLinked(db, pending, filters);
+  }
+  // Rows still unresolved at the hop cap (or dangling) are dropped: recall stays bounded.
+  return out;
 }
 
 export interface RecallDeps {

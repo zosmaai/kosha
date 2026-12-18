@@ -163,6 +163,59 @@ describe("recall", () => {
     const results = await recall({ db, embed }, { query: "alpha" });
     expect(results.map((r) => r.id)).toEqual(["a"]);
   });
+
+  it("follows superseded_by chains to the active truth", async () => {
+    const asked: string[][] = [];
+    const db = new FakeDb((sql, params) => {
+      if (sql.includes("<=>")) return [hit("a", "alpha")];
+      if (sql.includes("memory_edges")) return [{ from_id: "a", to_memory_id: "d" }];
+      if (sql.includes("m.id = ANY")) {
+        const ids = params?.[0] as string[];
+        asked.push(ids);
+        if (ids.includes("d")) return [linkedRow("d", "old truth", "superseded", "e")];
+        if (ids.includes("e")) return [linkedRow("e", "current truth", "superseded", "f")];
+        if (ids.includes("f")) return [linkedRow("f", "newest truth", "active", null)];
+      }
+      return [];
+    });
+    const results = await recall({ db, embed }, { query: "alpha" });
+    expect(results.map((r) => r.id)).toEqual(["a", "f"]);
+    expect(asked).toEqual([["d"], ["e"], ["f"]]);
+  });
+
+  it("drops cyclic and dangling supersession chains", async () => {
+    const db = new FakeDb((sql, params) => {
+      if (sql.includes("<=>")) return [hit("a", "alpha")];
+      if (sql.includes("memory_edges")) return [
+        { from_id: "a", to_memory_id: "d" }, // dangling: superseded, no successor
+        { from_id: "a", to_memory_id: "g" }, // cycle: g→h→g
+      ];
+      if (sql.includes("m.id = ANY")) {
+        const ids = params?.[0] as string[];
+        const rows = [];
+        if (ids.includes("d")) rows.push(linkedRow("d", "dangling", "superseded", null));
+        if (ids.includes("g")) rows.push(linkedRow("g", "g", "superseded", "h"));
+        if (ids.includes("h")) rows.push(linkedRow("h", "h", "superseded", "g"));
+        return rows;
+      }
+      return [];
+    });
+    const results = await recall({ db, embed }, { query: "alpha" });
+    expect(results.map((r) => r.id)).toEqual(["a"]);
+  });
+
+  it("never mutates edges or memories during traversal", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("<=>")) return [hit("a", "alpha")];
+      if (sql.includes("memory_edges")) return [{ from_id: "a", to_memory_id: "d" }];
+      if (sql.includes("m.id = ANY")) return [linkedRow("d", "old", "superseded", "e"), linkedRow("e", "new", "active", null)];
+      return [];
+    });
+    await recall({ db, embed }, { query: "alpha" });
+    for (const call of db.calls) {
+      expect(call.sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
+    }
+  });
 });
 
 describe("recall filters (live memory)", () => {
