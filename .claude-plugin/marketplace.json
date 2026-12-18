@@ -1,11 +1,14 @@
 {
   "name": "kosha",
-  "owner": { "name": "zosmaai" },
+  "owner": {
+    "name": "zosmaai"
+  },
   "plugins": [
     {
-      "name": "kosha-sync",
+      "name": "kosha",
       "source": "./connectors/claude",
       "description": "Ship Claude Code sessions to kosha company memory."
     }
-  ]
+  ],
+  "description": "Kosha company memory for Claude Code: inject team memory, capture durable turns, ship sessions."
 }
