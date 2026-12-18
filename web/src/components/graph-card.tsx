@@ -6,7 +6,7 @@ import { EntityFilter, type EntityStat } from "@/components/entity-filter";
 import { GraphCanvas, type CanvasPick } from "@/components/graph-canvas";
 import { MemoryDetail } from "@/components/memory-detail";
 import { Card } from "@/components/ui/card";
-import { buildGraphData, CATEGORY_COLORS, entityColors, type GraphMemory } from "@/lib/graph";
+import { buildGraphData, CATEGORY_COLORS, entityColors, type GraphEdge, type GraphMemory } from "@/lib/graph";
 
 const CATEGORIES = [
   { key: "fact", label: "Facts" },
@@ -29,7 +29,7 @@ export function GraphCard({ entities }: { entities: EntityStat[] }) {
   const [view, setView] = useState<"orbit" | "map">("orbit");
   const [full, setFull] = useState(false);
   const [pick, setPick] = useState<CanvasPick>(null);
-  const [loaded, setLoaded] = useState<{ key: string; memories: GraphMemory[]; failed: boolean } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; memories: GraphMemory[]; edges: GraphEdge[]; failed: boolean } | null>(null);
 
   // Fetch whenever the entity set or the active filter changes; superseded rows are only loaded on demand.
   const none = selected.length === 0;
@@ -46,11 +46,11 @@ export function GraphCard({ entities }: { entities: EntityStat[] }) {
         if (!response.ok) throw new Error(`graph request failed: ${response.status}`);
         return response.json();
       })
-      .then((body) => setLoaded({ key, memories: body.memories ?? [], failed: false }))
+      .then((body) => setLoaded({ key, memories: body.memories ?? [], edges: body.edges ?? [], failed: false }))
       .catch((cause) => {
         if (!abort.signal.aborted) {
           console.error(cause);
-          setLoaded({ key, memories: [], failed: true });
+          setLoaded({ key, memories: [], edges: [], failed: true });
         }
       });
     return () => abort.abort();
@@ -75,8 +75,8 @@ export function GraphCard({ entities }: { entities: EntityStat[] }) {
     return (loaded?.memories ?? NO_MEMORIES).filter((m) => ids.has(m.entity_id));
   }, [loaded, selected]);
   const graph = useMemo(
-    () => buildGraphData({ entities: shownEntities, memories: shown, entityColors: colors }, { entity: "", categories, activeOnly }),
-    [shownEntities, shown, colors, categories, activeOnly],
+    () => buildGraphData({ entities: shownEntities, memories: shown, edges: loaded?.edges ?? [], entityColors: colors }, { entity: "", categories, activeOnly }),
+    [shownEntities, shown, loaded, colors, categories, activeOnly],
   );
   const plotted = graph.nodes.filter((n) => n.kind === "memory").length;
   const available = shownEntities.reduce((sum, e) => sum + e.active + (activeOnly ? 0 : e.superseded), 0);
