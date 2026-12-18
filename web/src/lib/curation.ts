@@ -1,0 +1,40 @@
+import type pg from "pg";
+
+export interface SupersededRow {
+  id: string;
+  content: string;
+  superseded_by: string | null;
+  /** Status of the successor: active / superseded (chain continues) / null (dangling). */
+  successor_status: string | null;
+}
+
+export interface SourceRow { entity: string; files: number; inserted: number; failed: number }
+
+/**
+ * Curation state for the dashboard (spec §B3): superseded chains, orphan
+ * insights (active memories with no links of either kind), per-source ingest
+ * counts. captureTurns is synchronous, so there is no "pending" state to show.
+ */
+export async function curationStats(pool: Pick<pg.Pool, "query">) {
+  const [chains, orphans, sources] = await Promise.all([
+    pool.query<SupersededRow>(
+      `SELECT m.id, m.content, m.superseded_by, s.status AS successor_status
+         FROM memories m LEFT JOIN memories s ON s.id = m.superseded_by
+        WHERE m.status = 'superseded'
+        ORDER BY m.created_at DESC`,
+    ),
+    pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM memories m
+        WHERE m.status = 'active'
+          AND NOT EXISTS (SELECT 1 FROM memory_edges e WHERE e.from_id = m.id OR e.to_memory_id = m.id)`,
+    ),
+    pool.query<SourceRow>(
+      `SELECT e.name AS entity, count(f.id)::int AS files,
+              coalesce(sum(f.inserted), 0)::int AS inserted,
+              coalesce(sum(f.failed::int), 0)::int AS failed
+         FROM backfilled_files f JOIN entities e ON e.id = f.entity_id
+        GROUP BY e.name ORDER BY e.name`,
+    ),
+  ]);
+  return { superseded: chains.rows, orphans: orphans.rows[0]?.n ?? 0, sources: sources.rows };
+}
