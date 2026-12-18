@@ -30,7 +30,7 @@ export function formatRecall(results: MemoryHit[]): string {
   if (results.length === 0) return "No company memory matched.";
   const lines = results.map((hit) => {
     const source = (hit.provenance as { session_id?: string }).session_id;
-    const line = `- [${hit.category}] (${hit.entity}, ${hit.created_at.slice(0, 10)}) ${hit.content}`;
+    const line = `- [${hit.category}] (${hit.entity}, ${hit.created_at.slice(0, 10)}, ${hit.id}) ${hit.content}`;
     return source ? `${line}\n  session: ${source}` : line;
   });
   return `${results.length} memor${results.length === 1 ? "y" : "ies"}:\n${lines.join("\n")}`;
