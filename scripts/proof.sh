@@ -15,7 +15,9 @@ TOKEN="$(node -e "console.log(JSON.parse(require('fs').readFileSync('$SYNC_JSON'
 RUN="proof-$(date +%s)"
 # One dedicated entity (spec §6); the run tag rides on the content, not the name.
 ENTITY="proof-harness"
-FACT="accounting closes the books on the fifth of every month ($RUN)"
+# Distinctive day that cannot collide with real production memory (the old
+# "fifth" fact collided with arjun's real "7th, changed from the 5th" memory).
+FACT="accounting closes the books on the 23rd of every month ($RUN)"
 
 CREATED_ROW=0
 cleanup() {
@@ -59,10 +61,10 @@ pass=0
 export KOSHA_SYNC_DISABLE=1
 echo "pi:"
 PI_OUT="$(pi -p "When does accounting close the books?" 2>/dev/null || true)"
-if echo "$PI_OUT" | grep -Eqi "fifth|5th"; then echo "  ok: pi used memory"; pass=$((pass+1)); else echo "  FAIL: pi output lacked the fact"; fi
+if echo "$PI_OUT" | grep -Eqi "23rd|twenty-third"; then echo "  ok: pi used memory"; pass=$((pass+1)); else echo "  FAIL: pi output lacked the fact"; fi
 echo "claude:"
 CL_OUT="$(claude -p "When does accounting close the books?" 2>/dev/null || true)"
-if echo "$CL_OUT" | grep -Eqi "fifth|5th"; then echo "  ok: claude used memory"; pass=$((pass+1)); else echo "  FAIL: claude output lacked the fact"; fi
+if echo "$CL_OUT" | grep -Eqi "23rd|twenty-third"; then echo "  ok: claude used memory"; pass=$((pass+1)); else echo "  FAIL: claude output lacked the fact"; fi
 echo "directory:"
 if node "$ENGINE" directory --query "$ENTITY" | grep -q "$ENTITY"; then echo "  ok: directory lists the seed"; pass=$((pass+1)); else echo "  FAIL: directory"; fi
 
