@@ -1,6 +1,6 @@
 {
-  "name": "kosha-sync",
-  "version": "0.2.0",
+  "name": "kosha",
+  "version": "0.3.0",
   "description": "Kosha live memory: auto-injects company memory, captures durable turns, ships sessions.",
   "license": "MIT"
 }
