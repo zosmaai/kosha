@@ -1,6 +1,6 @@
 # Wiki-in-DB Schema + Ingest (Phase 3 / B1) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use /skill:executing-plans (recommended) or /skill:subagent-driven-development (if using separate subagents per task) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use /skill:executing-plans (recommended) or /skill:subagent-driven-development (if using separate subagents per task) to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** The wiki's storage model lands in Postgres (link edges, content hashes), and every ingest path — backfill, live capture API, connectors — writes exclusively through one gated path (`captureTurns`) that accepts transcript turns *or* plain text, chunks internally, and reports a three-way outcome (`stored` / `rejected` / `unvalidated`) so an LLM outage can never become a firehose or lose a file.
 
@@ -74,7 +74,7 @@
 - Modify: `scripts/migrate.ts`
 - Test: `tests/schema.test.ts`, `tests/migrate.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to the `describe("schema")` block in `tests/schema.test.ts`:
 
@@ -105,12 +105,12 @@ it("adds content_hash after the schema has created memories (fresh-DB safe)", as
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/schema.test.ts tests/migrate.test.ts`
 Expected: FAIL — no `content_hash`, no `memory_edges`.
 
-- [ ] **Step 3: Add the column to `src/schema.sql`**
+- [x] **Step 3: Add the column to `src/schema.sql`**
 
 In the `memories` CREATE TABLE, add one line after `content text NOT NULL,`:
 
@@ -118,7 +118,7 @@ In the `memories` CREATE TABLE, add one line after `content text NOT NULL,`:
   content_hash text,
 ```
 
-- [ ] **Step 4: Add `memory_edges` to `src/schema.sql`**
+- [x] **Step 4: Add `memory_edges` to `src/schema.sql`**
 
 After the `backfilled_files` block (the FK references require the table to exist first), append:
 
@@ -145,7 +145,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_related_uniq ON memory_edges (fro
 CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_derives_uniq ON memory_edges (from_id, to_packet_id) WHERE kind = 'derives-from';
 ```
 
-- [ ] **Step 5: Add the migration to `scripts/migrate.ts`**
+- [x] **Step 5: Add the migration to `scripts/migrate.ts`**
 
 In `runMigrations`, after the `bio` ALTER:
 
@@ -153,12 +153,12 @@ In `runMigrations`, after the `bio` ALTER:
 await db.query("ALTER TABLE memories ADD COLUMN IF NOT EXISTS content_hash text");
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 Run: `npx vitest run tests/schema.test.ts tests/migrate.test.ts`
 Expected: PASS.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/schema.sql scripts/migrate.ts tests/schema.test.ts tests/migrate.test.ts
@@ -173,7 +173,7 @@ git commit -m "feat(schema): memory_edges table + memories.content_hash (Phase 3
 - Create: `src/edges.ts`
 - Create: `tests/edges.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/edges.test.ts`:
 
@@ -235,12 +235,12 @@ describe("linkStored", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/edges.test.ts`
 Expected: FAIL — `src/edges.ts` does not exist.
 
-- [ ] **Step 3: Create `src/edges.ts`**
+- [x] **Step 3: Create `src/edges.ts`**
 
 ```ts
 import type { Db } from "./db";
@@ -300,12 +300,12 @@ export async function linkStored(db: Db, packetId: string | null, memoryIds: str
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/edges.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/edges.ts tests/edges.test.ts
@@ -321,7 +321,7 @@ git commit -m "feat(edges): linkStored — derives-from + related edge emission"
 - Test: `tests/capture.test.ts`
 - Modify: `web/src/app/api/capture/route.ts`
 
-- [ ] **Step 1: Rewrite `tests/capture.test.ts`**
+- [x] **Step 1: Rewrite `tests/capture.test.ts`**
 
 Replace the whole file with:
 
@@ -459,12 +459,12 @@ describe("captureTurns", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/capture.test.ts`
 Expected: FAIL — old signature/behavior.
 
-- [ ] **Step 3: Rewrite `src/capture.ts`**
+- [x] **Step 3: Rewrite `src/capture.ts`**
 
 Replace the whole file with:
 
@@ -555,12 +555,12 @@ export async function captureTurns(deps: CaptureDeps, input: CaptureInput): Prom
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/capture.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Update `web/src/app/api/capture/route.ts`**
+- [x] **Step 5: Update `web/src/app/api/capture/route.ts`**
 
 Replace the file with (new signature `{ turns }`, `unvalidated` in the response, best-effort `linkStored`):
 
@@ -616,12 +616,12 @@ export async function POST(request: Request) {
 }
 ```
 
-- [ ] **Step 6: Verify web typecheck**
+- [x] **Step 6: Verify web typecheck**
 
 Run: `npm run typecheck`
 Expected: PASS (web tsconfig maps `@kosha/*` to `../src/*`).
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/capture.ts tests/capture.test.ts web/src/app/api/capture/route.ts
@@ -638,7 +638,7 @@ git commit -m "feat(capture): plain-text input, internal chunking, three-way out
 - Modify: `src/decision-deps.ts`
 - Test: `tests/decision-deps.test.ts`, `tests/validator.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `tests/decision-deps.test.ts`, change the import to `import { echoesFetch, fakeFetch } from "./fakes";` and replace the first test:
 
@@ -701,16 +701,16 @@ describe("createFallbackValidator", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/decision-deps.test.ts tests/validator.test.ts`
 Expected: FAIL — `createFallbackValidator` does not exist; unset endpoint still returns `{}`.
 
-- [ ] **Step 3: Export `chatJson` in `src/llm.ts`**
+- [x] **Step 3: Export `chatJson` in `src/llm.ts`**
 
 Change `async function chatJson(` to `export async function chatJson(`. No other change.
 
-- [ ] **Step 4: Add the fallback validator to `src/validator.ts`**
+- [x] **Step 4: Add the fallback validator to `src/validator.ts`**
 
 Change the llm import to `import { chatJson, DURABILITY_CRITERIA, type LlmConfig } from "./llm";` and append:
 
@@ -755,7 +755,7 @@ export function createFallbackValidator(cfg: LlmConfig, fetchImpl: typeof fetch 
 }
 ```
 
-- [ ] **Step 5: Resolve the fallback in `src/decision-deps.ts`**
+- [x] **Step 5: Resolve the fallback in `src/decision-deps.ts`**
 
 Replace the whole file with:
 
@@ -786,12 +786,12 @@ export function createDecisionDeps(cfg: KoshaConfig, fetchImpl?: typeof fetch): 
 }
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 Run: `npx vitest run tests/decision-deps.test.ts tests/validator.test.ts`
 Expected: PASS. Then `npm test` for the full suite (the MCP remember path now validates by default — no web test touches it, but confirm).
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/llm.ts src/validator.ts src/decision-deps.ts tests/decision-deps.test.ts tests/validator.test.ts
@@ -806,7 +806,7 @@ git commit -m "feat(validator): chat-LLM fallback validator; decision layer vali
 - Modify: `src/remember.ts`
 - Test: `tests/remember.test.ts`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Add to `tests/remember.test.ts` (inside the main `describe("remember")`), and add `import { createHash } from "node:crypto";` at the top:
 
@@ -824,12 +824,12 @@ it("stamps content_hash as sha256 of the stored content", async () => {
 
 (`content_hash` is the 6th INSERT column, so existing param-index assertions at 0–4 stay valid.)
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `npx vitest run tests/remember.test.ts`
 Expected: FAIL — `params[5]` is undefined.
 
-- [ ] **Step 3: Update `src/remember.ts`**
+- [x] **Step 3: Update `src/remember.ts`**
 
 Add `import { createHash } from "node:crypto";` at the top, and change the INSERT to:
 
@@ -849,12 +849,12 @@ Add `import { createHash } from "node:crypto";` at the top, and change the INSER
     );
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/remember.test.ts`
 Expected: PASS (all existing tests included).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/remember.ts tests/remember.test.ts
@@ -869,7 +869,7 @@ git commit -m "feat(remember): stamp content_hash on insert"
 - Modify: `scripts/backfill.ts`
 - Test: `tests/backfill.test.ts`
 
-- [ ] **Step 1: Update `tests/backfill.test.ts`**
+- [x] **Step 1: Update `tests/backfill.test.ts`**
 
 Apply these changes to the existing file (unchanged tests stay as-is):
 
@@ -990,12 +990,12 @@ it("links stored insights to the packet and to each other", async () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/backfill.test.ts`
 Expected: FAIL — backfill still uses the old loop.
 
-- [ ] **Step 3: Rewrite `scripts/backfill.ts`**
+- [x] **Step 3: Rewrite `scripts/backfill.ts`**
 
 Imports: remove `chunkText` from the `./session` import, remove `import type { Category } from "../src/types";`, remove `existsSync` from the `node:fs` import, and add:
 
@@ -1147,17 +1147,17 @@ Replace `record` and the per-file loop inside `runBackfill` with:
 
 `main()` is unchanged (its comment about the unset-fallback judge stays accurate; `decision.validate` is now always set via the Task 4 fallback).
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/backfill.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Full suite + typecheck**
+- [x] **Step 5: Full suite + typecheck**
 
 Run: `npm test && npm run typecheck`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add scripts/backfill.ts tests/backfill.test.ts
@@ -1168,18 +1168,18 @@ git commit -m "feat(backfill): migrate onto captureTurns; unvalidated files kept
 
 ### Task 7: Phase verification
 
-- [ ] **Step 1: Full gate**
+- [x] **Step 1: Full gate**
 
 Run: `npm test && npm run typecheck`
 Expected: all green.
 
-- [ ] **Step 2: Confirm phase boundaries held**
+- [x] **Step 2: Confirm phase boundaries held**
 
 - Recall path untouched: `git diff main --stat -- src/recall.ts src/reranker.ts src/decision-judge.ts scripts/audit-recall.ts scripts/bench.ts` → empty.
 - Connectors untouched: `git diff main --stat -- connectors/` → empty.
 - One write path: `grep -rn "INSERT INTO memories" src/ scripts/` → only `src/remember.ts`.
 
-- [ ] **Step 3: Log the phase completion**
+- [x] **Step 3: Log the phase completion**
 
 ```bash
 git log --oneline main..HEAD
