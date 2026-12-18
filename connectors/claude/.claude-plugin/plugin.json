@@ -1,6 +1,6 @@
 {
   "name": "kosha-sync",
-  "version": "0.1.0",
-  "description": "Ships Claude Code sessions to kosha company memory when a session ends.",
+  "version": "0.2.0",
+  "description": "Kosha live memory: auto-injects company memory, captures durable turns, ships sessions.",
   "license": "MIT"
 }
