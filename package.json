@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "migrate": "tsx scripts/migrate.ts",
     "backfill": "tsx scripts/backfill.ts",
-    "backfill:seed": "tsx scripts/seed-backfill-state.ts"
+    "backfill:seed": "tsx scripts/seed-backfill-state.ts",
+    "bench": "tsx scripts/bench.ts"
   },
   "dependencies": {
     "pg": "^8.16.0"

@@ -1,0 +1,264 @@
+/**
+ * A3 bench — retrieval ablation on the synthetic corpus
+ * (tests/fixtures/bench-corpus.json, fictional company).
+ *
+ * Arms are ablations of the FULL pipeline ("full minus X") — fts-only and
+ * vector-only keep the judge; never compare them against the no-judge arm:
+ *   full        vector + FTS + judge rerank
+ *   no-judge    vector + FTS
+ *   fts-only    FTS (embed stub throws; recall degrades to FTS — src/recall.ts)
+ *   vector-only vector (db stub returns [] for FTS queries)
+ *
+ * SAFETY: never points at the live DB. Requires KOSHA_BENCH_DSN (a database
+ * the bench owns and truncates): the name must contain "bench" and every
+ * existing memory must carry the bench provenance marker — checked before
+ * any DDL runs.
+ * Env: KOSHA_BENCH_DSN, KOSHA_ENDPOINT, KOSHA_EMBEDDING_MODEL,
+ * KOSHA_EMBEDDING_DIM required; KOSHA_DECISION_ENDPOINT required (rerank
+ * arms; base includes /v1 — decide() posts <base>/systemone); KOSHA_LLM_MODEL
+ * and KOSHA_JUDGE_MODEL recorded in results when present.
+ *
+ * Usage: npm run bench   (seeds, runs, prints report, writes bench-results/latest.json)
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createDb, vectorLiteral, type Db } from "../src/db";
+import { createEmbedder, type Embedder } from "../src/embed";
+import { createReranker, type Reranker } from "../src/reranker";
+import { recall } from "../src/recall";
+import type { MemoryHit } from "../src/types";
+import { runMigrations } from "./migrate";
+import { mean, noiseRate, percentile, precisionInTopK, recallAtK } from "./bench-metrics";
+
+const K = 5;
+// Floors from the A1 doc's baseline section (spec defaults). Honest limit: on
+// this fixture a vector arm always returns 5 hits, so mean precision@5 cannot
+// exceed ~0.29 (23 relevant labels over 16 queries) without shrinking the
+// window — precision@5 >= 0.90 is reachable only via a score threshold
+// (a Phase 2 knob). Recall targets are reachable by ranking alone.
+const TARGETS = { recallAtK: 0.8, precisionAtK: 0.9, noiseRate: 0.1 };
+
+interface Corpus {
+  entities: { name: string; kind: string; bio: string }[];
+  memories: { id: string; entity: string; category: string; content: string; superseded_by: string | null }[];
+  queries: { query: string; entity?: string; relevant: string[]; noise: string[] }[];
+}
+
+/** Strips the FTS list so recall returns pure vector order (vector-only arm). */
+class StripFtsDb implements Db {
+  constructor(private inner: Db) {}
+  async query<T>(sql: string, params?: unknown[]): Promise<T[]> {
+    if (sql.includes("@@")) return [];
+    return this.inner.query<T>(sql, params);
+  }
+  async transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+    return fn(this);
+  }
+  async close(): Promise<void> {
+    return this.inner.close();
+  }
+}
+
+const brokenEmbed: Embedder = async (): Promise<number[]> => {
+  throw new Error("bench: vector signal disabled for this arm");
+};
+
+/** Refuse to truncate anything that is not provably bench-owned. */
+async function assertBenchDb(db: Db): Promise<void> {
+  const [row] = await db.query<{ name: string }>("SELECT current_database() AS name");
+  if (!row.name.includes("bench")) {
+    throw new Error(`refusing: "${row.name}" is not a bench-owned database (name must include "bench")`);
+  }
+  // Fresh bench DB: no tables yet, nothing to truncate — seed() creates bench-owned rows.
+  const [tbl] = await db.query<{ reg: string | null }>("SELECT to_regclass('public.memories') AS reg");
+  if (!tbl?.reg) return;
+  const machines = await db.query<{ machine: string | null }>(
+    "SELECT DISTINCT provenance->>'machine' AS machine FROM memories",
+  );
+  if (machines.some((m) => m.machine !== "bench")) {
+    throw new Error(`refusing to truncate "${row.name}": it holds non-bench memories`);
+  }
+};
+
+async function seed(db: Db, embed: Embedder, corpus: Corpus): Promise<Map<string, string>> {
+  // backfilled_files references entities; Postgres refuses TRUNCATE without it.
+  await db.query("TRUNCATE memories, backfilled_files, entities");
+  const entityIds = new Map<string, string>();
+  for (const e of corpus.entities) {
+    const [row] = await db.query<{ id: string }>(
+      "INSERT INTO entities (kind, name, bio) VALUES ($1, $2, $3) RETURNING id",
+      [e.kind, e.name, e.bio],
+    );
+    entityIds.set(e.name, row.id);
+  }
+  const uuidToFixture = new Map<string, string>();
+  const provenance = JSON.stringify({
+    session_id: null, machine: "bench", cwd: "/bench", model: null, dedup: "run", validation: "run",
+  });
+  for (const m of corpus.memories.filter((x) => x.superseded_by === null)) {
+    const vec = vectorLiteral(await embed(m.content));
+    const [row] = await db.query<{ id: string }>(
+      `INSERT INTO memories (entity_id, category, content, embedding, provenance)
+       VALUES ($1, $2, $3, $4::vector, $5) RETURNING id`,
+      [entityIds.get(m.entity), m.category, m.content, vec, provenance],
+    );
+    uuidToFixture.set(row.id, m.id);
+  }
+  for (const m of corpus.memories.filter((x) => x.superseded_by !== null)) {
+    const vec = vectorLiteral(await embed(m.content));
+    const [row] = await db.query<{ id: string }>(
+      `INSERT INTO memories (entity_id, category, content, embedding, status, superseded_by, provenance)
+       VALUES ($1, $2, $3, $4::vector, 'superseded', (SELECT id FROM memories WHERE content = $5), $6) RETURNING id`,
+      [entityIds.get(m.entity), m.category, m.content, vec,
+        corpus.memories.find((x) => x.id === m.superseded_by)!.content, provenance],
+    );
+    uuidToFixture.set(row.id, m.id);
+  }
+  return uuidToFixture;
+}
+
+interface ArmSpec { name: string; stripFts?: boolean; noEmbed?: boolean }
+
+interface ArmReport {
+  name: string;
+  recallAtK: number;
+  precisionInTopK: number;
+  noiseRate: number;
+  p50Ms: number;
+  p95Ms: number;
+  embedFailures: number;
+  rerankFailures: number;
+  supersededLeaks: string[];
+}
+
+async function main(): Promise<void> {
+  const env = process.env;
+  const benchDsn = env.KOSHA_BENCH_DSN;
+  if (!benchDsn) throw new Error("KOSHA_BENCH_DSN is required (a bench-owned database; never the live DSN)");
+  const endpoint = env.KOSHA_ENDPOINT;
+  const embeddingModel = env.KOSHA_EMBEDDING_MODEL;
+  const embeddingDim = Number(env.KOSHA_EMBEDDING_DIM);
+  const decisionEndpoint = env.KOSHA_DECISION_ENDPOINT;
+  if (!endpoint) throw new Error("KOSHA_ENDPOINT is required for the bench");
+  if (!embeddingModel) throw new Error("KOSHA_EMBEDDING_MODEL is required for the bench");
+  if (!decisionEndpoint) throw new Error("KOSHA_DECISION_ENDPOINT is required for the bench");
+  if (!Number.isFinite(embeddingDim) || embeddingDim <= 0) throw new Error("KOSHA_EMBEDDING_DIM must be a positive number");
+
+  const corpus: Corpus = JSON.parse(
+    readFileSync(fileURLToPath(new URL("../tests/fixtures/bench-corpus.json", import.meta.url)), "utf8"),
+  );
+  const supersededIds = new Set(corpus.memories.filter((m) => m.superseded_by !== null).map((m) => m.id));
+
+  const db = createDb(benchDsn);
+  // Guard BEFORE any DDL/migrations: a misconfigured DSN must never touch another database.
+  await assertBenchDb(db);
+  // schema.sql's agent_tokens references "user"(id) — a Better Auth table the app
+  // image creates via `auth migrate` before npm run migrate. A bench-owned DB has
+  // no auth migrations; the shim satisfies the FK (the bench never uses agent_tokens).
+  await db.query('CREATE TABLE IF NOT EXISTS "user" (id text PRIMARY KEY)');
+  await runMigrations(db, embeddingDim);
+  const embed = createEmbedder({ endpoint, embeddingModel, embeddingDim });
+  // 60s matches the production service env; the 3s codebase default aborts the
+  // 20-question judge call (~4s) and silently degrades the full arm to RRF order.
+  const rerank: Reranker = createReranker({ decisionEndpoint, decisionTimeoutMs: Number(env.KOSHA_DECISION_TIMEOUT_MS ?? 60000) });
+
+  // recall() swallows embed/rerank failures (FTS-only / RRF-order fallbacks), so
+  // count them per arm: a degraded arm must show in the report, not stay silent.
+  const failures = { embed: 0, rerank: 0 };
+  const countedEmbed: Embedder = async (text) => {
+    try { return await embed(text); } catch (e) { failures.embed++; throw e; }
+  };
+  const countedRerank: Reranker = async (input) => {
+    try { return await rerank(input); } catch (e) { failures.rerank++; throw e; }
+  };
+  // Probe both endpoints once up front: a dead endpoint would otherwise make
+  // every arm quietly degrade while still printing plausible numbers.
+  await countedEmbed("endpoint probe");
+  await countedRerank({ query: "probe", hits: [{ id: "p", text: "probe memory" }] });
+
+  const uuidToFixture = await seed(db, embed, corpus);
+  console.log(`seeded ${corpus.entities.length} entities, ${corpus.memories.length} memories, ${corpus.queries.length} queries`);
+
+  const arms: ArmSpec[] = [
+    { name: "full" },
+    { name: "no-judge" },
+    { name: "fts-only", noEmbed: true },
+    { name: "vector-only", stripFts: true },
+  ];
+  const reports: ArmReport[] = [];
+  for (const arm of arms) {
+    failures.embed = 0;
+    failures.rerank = 0;
+    const armDb = arm.stripFts ? new StripFtsDb(db) : db;
+    const armEmbed = arm.noEmbed ? brokenEmbed : countedEmbed; // fts-only: throws by design, uncounted
+    const armRerank = arm.name === "no-judge" ? undefined : countedRerank;
+    const perQuery: { q: Corpus["queries"][number]; recall: number; precision: number; noise: number; ms: number; hits: MemoryHit[] }[] = [];
+    for (const q of corpus.queries) {
+      const t0 = performance.now();
+      const hits = await recall(
+        { db: armDb, embed: armEmbed, rerank: armRerank },
+        { query: q.query, entity: q.entity, limit: K },
+      );
+      const ms = performance.now() - t0;
+      const top = hits.slice(0, K).map((h) => uuidToFixture.get(h.id) ?? h.id);
+      perQuery.push({
+        q,
+        recall: recallAtK(q.relevant, top, K),
+        precision: precisionInTopK(q.relevant, top, K),
+        noise: noiseRate(q.noise, top, K),
+        ms,
+        hits,
+      });
+    }
+    const leaks = perQuery.flatMap((r) => r.hits.map((h) => uuidToFixture.get(h.id) ?? h.id)).filter((id) => supersededIds.has(id));
+    reports.push({
+      name: arm.name,
+      recallAtK: mean(perQuery.map((r) => r.recall)),
+      precisionInTopK: mean(perQuery.map((r) => r.precision)),
+      noiseRate: mean(perQuery.map((r) => r.noise)),
+      p50Ms: percentile(perQuery.map((r) => r.ms), 50),
+      p95Ms: percentile(perQuery.map((r) => r.ms), 95),
+      embedFailures: failures.embed,
+      rerankFailures: failures.rerank,
+      supersededLeaks: [...new Set(leaks)],
+    });
+  }
+
+  console.log("");
+  console.log(`arm          recall@${K}  precision@${K}  noise     p50(ms)  p95(ms)  failures`);
+  for (const r of reports) {
+    const degraded = r.embedFailures || r.rerankFailures ? ` embed=${r.embedFailures} rerank=${r.rerankFailures} DEGRADED` : "";
+    console.log(
+      `${r.name.padEnd(12)}${r.recallAtK.toFixed(3).padStart(8)}${r.precisionInTopK.toFixed(3).padStart(13)}` +
+      `${r.noiseRate.toFixed(3).padStart(9)}${r.p50Ms.toFixed(0).padStart(9)}${r.p95Ms.toFixed(0).padStart(9)}` +
+      (r.supersededLeaks.length ? `  LEAK: ${r.supersededLeaks.join(",")}` : "") + degraded,
+    );
+  }
+  console.log(`targets      >= ${TARGETS.recallAtK}    >= ${TARGETS.precisionAtK}       <= ${TARGETS.noiseRate}`);
+  console.log("arms are ablations of full (\"full minus X\"); fts-only/vector-only keep the judge");
+  console.log(`pinned: embeddings=${embeddingModel} dim=${embeddingDim} decision=${decisionEndpoint}` +
+    (env.KOSHA_JUDGE_MODEL ? ` judge=${env.KOSHA_JUDGE_MODEL}` : "") +
+    (env.KOSHA_LLM_MODEL ? ` llm=${env.KOSHA_LLM_MODEL}` : ""));
+
+  mkdirSync("bench-results", { recursive: true });
+  writeFileSync("bench-results/latest.json", JSON.stringify({
+    timestamp: new Date().toISOString(),
+    models: {
+      embeddings: embeddingModel,
+      dim: embeddingDim,
+      decisionEndpoint,
+      judge: env.KOSHA_JUDGE_MODEL ?? null,
+      llm: env.KOSHA_LLM_MODEL ?? null,
+    },
+    k: K,
+    targets: TARGETS,
+    arms: reports,
+  }, null, 2));
+
+  await db.close();
+  const leaks = reports.flatMap((r) => r.supersededLeaks);
+  if (leaks.length) throw new Error(`superseded memories leaked into results: ${leaks.join(",")}`);
+  console.log("bench complete (targets are floors; Phase 2 turns them into gates)");
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) void main();

@@ -14,17 +14,20 @@
 
 ---
 
-## Ground truth established during planning (verify, don't re-derive)
+## Ground truth established during planning (verified 2026-12-19 against live systems)
 
-- **Real corpus lives on devserver**, not on this machine: container `company-brain-db` on `zosma@devserver` (tailnet), Postgres user `brain`, database `brain`. Verified 2026-12-18: ~38k memories total across ~6 entities (per-entity counts in the private worksheet; withheld from this public doc). The "~292 backfill-batch memories" are a subset identified by provenance (Task 3 finds the marker).
-- **Confirmed by code reading (verify against live behavior in Task 3):**
-  - The MCP tool path does **not** wire the judge reranker: `web/src/lib/mcp-tools.ts:75` calls `recall({ db, embed }, args)`. The REST path does: `web/src/app/api/recall/route.ts:13-15` passes `rerank`. Since MCP is the primary harness path, "judge rerank off" is a confirmed root-cause candidate.
+- **Real corpus:** container `company-brain-db` on the devserver, Postgres user `brain`, database `brain`. The container publishes its port on the devserver's tailnet address, so the DB is reachable from the machine running this plan — the audit runs **here**, never from a checkout on the devserver (the live `kosha-web.service` runs from one; do not touch its working directory or install anything there).
+- **Confirmed by code reading (re-verify against live behavior in Task 3):**
+  - The MCP tool path does **not** wire the judge reranker: `web/src/lib/mcp-tools.ts` calls `recall({ db, embed }, args)`. The REST path does (`web/src/app/api/recall/route.ts` passes `rerank`). Since MCP is the primary harness path, "judge rerank off" is a confirmed root-cause candidate.
   - No score threshold anywhere in the recall path (`src/recall.ts`).
-  - RRF fusion is equal-weight with k=60 (`src/recall.ts:93`).
-  - Embed failure silently degrades to FTS-only (`src/recall.ts:48-50`).
-- **Pinned model set:** embeddings `embeddinggemma-300m-qat` (ticket-fixed). The bench records model ids from env at run time; never assume — probe endpoints (`curl -s <endpoint>/v1/models`).
+  - RRF fusion is equal-weight with k=60 (`src/rrf.ts`, called from `src/recall.ts:96`).
+  - Embed failure silently degrades to FTS-only (`src/recall.ts:66-80`); rerank failure silently keeps RRF order (`src/recall.ts:104-119`); `decide()` has a process-wide circuit breaker that skips calls after any failure (`src/decision.ts`).
+- **Live model config (probed 2026-12-19):** embeddings `embeddinggemma-2` (dim 768, confirmed answering) at the cachyos llama-swap endpoint; decision endpoint on the drex service — `decide()` posts `<base>/systemone`, so the base **must** include `/v1`. **Pin decision (resolved 2026-12-19):** the spec's original pin `embeddinggemma-300m-qat` was a mistake (no endpoint serves it); the owner confirmed pin `embeddinggemma-2` (dim 768). Spec and ZOS-376 updated. The bench/audit still pin from env at run time and record ids — never assume (probe `curl -s <endpoint>/v1/models`).
+- **Judge endpoint health:** as of 2026-12-19 the decision endpoint did not answer from this machine — verify `drex.service` on cachyos before any rerank arm (AGENTS.md: check that service first when the decision endpoint errors). **Resolved during execution:** `drex.service` started and enabled at boot on cachyos; judge probes now answer (qualitative probe result recorded in `docs/recall-audit.md`: identical score for all 10 hits).
 - **Repo invariants to respect:** no behavior change to `recall`; existing tests unchanged and green; no real-corpus data in any committed file (fixture is fictional; doc uses synthetic examples; worksheet/output files stay in `/tmp`).
 - **Live endpoint note:** the GH-hosted runners cannot reach the tailnet endpoint — that is why the bench job is self-hosted devserver-only. Do not add pull_request triggers (public repo RCE note in the workflow header).
+
+**Branch:** all work happens on `phase-1-recall-audit-bench`, cut from `main` (Task 1 Step 0). Exit criteria diff against `main`.
 
 ## File Structure
 
@@ -41,7 +44,7 @@
 | `.gitignore` | Modify | Ignore `bench-results/` |
 | `.github/workflows/bench.yml` | Create | First CI job: bench on self-hosted devserver, push-main + dispatch only |
 
-Task order rationale: fixture and metrics first (pure, testable, no infra); audit walker + doc next (A1 deliverable, feeds fixture-derivation notes); bench runner after (smoke-tested against the same env); CI last.
+Task order rationale: fixture and metrics first (pure, testable, no infra); audit walker + doc next (A1 deliverable — its findings feed back into the fixture in Task 4 Step 2); bench runner after (smoke-tested against the same env); CI last.
 
 ---
 
@@ -50,6 +53,14 @@ Task order rationale: fixture and metrics first (pure, testable, no infra); audi
 **Files:**
 - Create: `tests/fixtures/bench-corpus.json`
 - Test: `tests/bench-corpus.test.ts`
+
+- [ ] **Step 0: Create the phase branch**
+
+```bash
+git checkout main && git pull --ff-only && git checkout -b phase-1-recall-audit-bench
+```
+
+All commits on this phase land on this branch; the exit criteria diff against `main`.
 
 - [ ] **Step 1: Write the failing integrity test**
 
@@ -116,7 +127,7 @@ Expected: FAIL — `ENOENT` reading `tests/fixtures/bench-corpus.json`.
 
 - [ ] **Step 3: Create the fixture corpus**
 
-Create `tests/fixtures/bench-corpus.json`. Fictional company only — never real corpus content. Traps map to the spec's candidate failure modes: `m06` superseded (must never be returned), `m27`/`m02` same-topic-different-knowledge noise, `m08`/`m22` near-duplicate paraphrases (vector finds, FTS may miss), `m15` lexical-only token `HBN-4412`, `m14` paraphrase of "credentials" (vector-only), `m16`/`m13` topic-overlap noise, `m01` vs `m02` entity/scene traps.
+Create `tests/fixtures/bench-corpus.json`. Fictional company only — never real corpus content. Traps map to the spec's candidate failure modes: `m06` superseded (must never be returned), `m27`/`m02` same-topic-different-knowledge noise, `m09`/`m22` near-duplicate paraphrases (backups kept 30 days; vector finds, FTS may miss), `m15` lexical-only token `HBN-4412`, `m14` paraphrase of "credentials" (vector-only), `m16`/`m13` topic-overlap noise, `m01` vs `m02` entity/scene traps.
 
 ```json
 {
@@ -219,7 +230,7 @@ describe("recallAtK", () => {
 
 describe("precisionInTopK", () => {
   it("divides hits by min(k, returned)", () => {
-    expect(precisionInTopK(["a", "b"], ["a", "b", "x", "y"], 5)).toBeCloseTo(2 / 5);
+    expect(precisionInTopK(["a", "b"], ["a", "b", "x", "y"], 5)).toBeCloseTo(2 / 4);
     expect(precisionInTopK(["a"], ["a", "x"], 5)).toBeCloseTo(1 / 2);
   });
   it("returns 0 when nothing is returned", () => {
@@ -308,7 +319,7 @@ export function mean(values: number[]): number {
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/bench-metrics.test.ts`
-Expected: PASS (9 tests).
+Expected: PASS (11 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -327,62 +338,44 @@ git commit -m "feat: bench metric functions with unit tests (A3 scaffold)"
 - Create: `scripts/audit-recall.ts` (committed; contains no corpus data)
 - Local only (never committed): `/tmp/audit-queries.txt`, `/tmp/audit-out.jsonl`, `/tmp/audit-worksheet.md`
 
-- [ ] **Step 1: Establish corpus access on devserver**
+- [ ] **Step 1: Establish corpus access from this machine**
 
-The corpus is on devserver (see Ground truth). Run all recall walks from a machine that reaches both the DB and the embedding endpoint. Prefer devserver itself:
-
-```bash
-ssh zosma@devserver 'ls -d ~/code/pi-packages/kosha 2>/dev/null || find ~ -maxdepth 3 -name kosha -type d 2>/dev/null | head -3'
-```
-
-If a checkout exists: `git fetch && git checkout feat/memory-quality && npm ci`. If not: `git clone https://github.com/zosmaai/kosha && cd kosha && git checkout feat/memory-quality && npm ci`.
-
-- [ ] **Step 2: Locate the live KOSHA_* env (endpoint + model ids)**
-
-The live deployment wrote the corpus, so its env has the real model ids. Probe in this order, stop at the first that answers:
+The corpus DB publishes its port on the devserver's tailnet address, so run the audit **from this machine**, from this repo's checkout on the phase branch — never from a checkout on devserver itself (the live `kosha-web.service` runs from one; do not touch its working directory or install anything there). Get the live DSN from the service's env file (credentials stay out of every committed file):
 
 ```bash
-# 1. app container env (if the kosha/company-brain app runs on devserver)
-ssh zosma@devserver 'docker ps --format "{{.Names}}" | grep -iE "kosha|company-brain" ; docker inspect <app-container> --format "{{range .Config.Env}}{{println .}}{{end}}" | grep KOSHA_'
-# 2. devserver llama-swap (AGENTS.md: devserver:8001 serves a different model set than cachyos)
-ssh zosma@devserver 'curl -s http://localhost:8001/v1/models | head -c 400'
-# 3. cachyos llama-swap
-curl -s http://100.73.184.79:8001/v1/models | head -c 400
+ssh zosma@devserver 'grep KOSHA_DSN ~/.config/kosha-web.env'
+# Export it here as AUDIT_DSN, rewriting host:port to the tailnet-published one
+# (container `company-brain-db`; find the published port with `docker port` on devserver).
+pg_isready -h <devserver-tailnet> -p <published-port>
 ```
 
-Confirm `embeddinggemma-300m-qat` is among the ids; probe its dimension:
+- [ ] **Step 2: Confirm the live model ids and endpoint health**
+
+Ground truth records the live config (embeddings `embeddinggemma-2`, dim 768, at the cachyos llama-swap endpoint; decision endpoint on the drex service, base includes `/v1`). Verify before walking — never assume ids:
 
 ```bash
-curl -s <endpoint>/v1/embeddings -H 'content-type: application/json' \
-  -d '{"model":"embeddinggemma-300m-qat","input":"dimension probe"}' | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["data"][0]["embedding"]))'
+curl -s <embed-endpoint>/v1/models | python3 -c 'import json,sys; print([m["id"] for m in json.load(sys.stdin)["data"]])'
+# Decision endpoint liveness (decide() posts <base>/systemone; any HTTP code means
+# the service answers; 000 means it is down):
+curl -s -m 8 -o /dev/null -w '%{http_code}\n' -X POST <decision-endpoint>/systemone -H 'content-type: application/json' -d '{}'
 ```
 
-Record: `KOSHA_ENDPOINT`, embedding model id, dim, and the judge/decision ids you find. **If none of these answer, stop and ask the user which endpoint serves the pinned set — never guess model ids.**
+If the decision endpoint is down, check `drex.service` on cachyos (AGENTS.md) — the rerank walk is blocked until it answers. Record: endpoint, embedding model id + dim, decision endpoint, judge model id (confirm from the service config, never assume). **Pin decision (resolved):** the spec's original `embeddinggemma-300m-qat` was a mistake; the owner confirmed `embeddinggemma-2` (dim 768) — spec and ZOS-376 updated. The audit uses the live ids.
 
 - [ ] **Step 3: Profile the corpus (aggregate counts only — safe to record)**
 
 ```bash
-ssh zosma@devserver "docker exec company-brain-db psql -U brain -d brain -tAc \"select status, count(*) from memories group by status\""
-ssh zosma@devserver "docker exec company-brain-db psql -U brain -d brain -tAc \"select category, count(*) from memories where status='active' group by category\""
+psql "$AUDIT_DSN" -tAc "select status, count(*) from memories group by status"
+psql "$AUDIT_DSN" -tAc "select category, count(*) from memories where status='active' group by category"
 # Find the backfill marker for the ~292 backfill-batch memories:
-ssh zosma@devserver "docker exec company-brain-db psql -U brain -d brain -tAc \"select distinct left(coalesce(provenance->>'session_id',''),24) from memories limit 12\""
+psql "$AUDIT_DSN" -tAc "select distinct left(coalesce(provenance->>'session_id',''),24) from memories limit 12"
 ```
 
 From the distinct session_id prefixes, identify the backfill batch (e.g. a `backfill`-like prefix) and count it. Note the count in the worksheet (it should be ≈292 for the backfilled batch; if not, note the actual number — the roadmap figure may be stale).
 
 - [ ] **Step 4: Build the audit query list**
 
-Two sources, combined into `/tmp/audit-queries.txt` (one query per line; optional `entity|query` prefix):
-
-```bash
-# a) Real past recall calls from team sessions on devserver (redact nothing here — file stays in /tmp):
-ssh zosma@devserver 'grep -rhoE "mcp__kosha__recall.{0,200}" ~/.pi/agent/sessions/ 2>/dev/null | grep -oE "\"query\":\"[^\"]+\"" | sort | uniq -c | sort -rn | head -30'
-# If that yields little, also grep other harness session dirs on devserver, then:
-# b) Hand-pick 10-20 queries covering each candidate failure mode (entity scoping, same-topic noise,
-#    paraphrase, lexical-only, superseded staleness). Phrase them generically; they stay in /tmp.
-```
-
-Target 20-40 queries total.
+Hand-pick 20-40 queries into `/tmp/audit-queries.txt` (one per line; optional `entity|query` prefix) covering each candidate failure mode: entity scoping, same-topic noise, paraphrase, lexical-only token, superseded staleness, embedding mismatch. Phrase them generically; the file stays in `/tmp`, never committed. Real past queries live in harness session dirs on devserver — pulling them is optional and they stay in `/tmp` too.
 
 - [ ] **Step 5: Add the audit walker script (committed)**
 
@@ -397,10 +390,12 @@ Create `scripts/audit-recall.ts`:
  * terminal); never commit output, and never copy raw pairs into docs — only
  * aggregated/redacted findings belong in docs/recall-audit.md.
  *
- * Usage: npx tsx scripts/audit-recall.ts <queries-file> [--limit N]
+ * Usage: npx tsx scripts/audit-recall.ts <queries-file> [--limit N] [--dim-check]
  * Queries file: one query per line; optional "entity|query" prefix.
  * Env: standard KOSHA_* config. Omit KOSHA_DECISION_ENDPOINT to walk the
  * production MCP path (which wires no reranker); set it to walk the full path.
+ * --dim-check skips the walk: re-embed a few stored memories and print cosine
+ * similarity against the stored vectors (embedding model/dim mismatch check).
  */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -412,17 +407,37 @@ import { recall } from "../src/recall";
 
 async function main(): Promise<void> {
   const [file, ...rest] = process.argv.slice(2);
-  if (!file) throw new Error("usage: audit-recall.ts <queries-file> [--limit N]");
+  const dimCheck = rest.includes("--dim-check");
+  if (!file && !dimCheck) throw new Error("usage: audit-recall.ts <queries-file> [--limit N] [--dim-check]");
   const flag = rest.indexOf("--limit");
   const limit = flag >= 0 ? Number(rest[flag + 1]) : 10;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error("--limit must be an integer 1-50");
   const cfg = loadConfig(process.cwd());
   const db = createDb(cfg.dsn);
-  const deps = {
-    db,
-    embed: createEmbedder(cfg),
-    rerank: cfg.decisionEndpoint ? createReranker(cfg) : undefined,
-  };
+  const embed = createEmbedder(cfg);
+  const rerank = cfg.decisionEndpoint ? createReranker(cfg) : undefined;
   try {
+    // Probe both endpoints once before walking: recall() swallows embed/rerank
+    // failures silently, and a degraded walk looks like a plausible result.
+    await embed("endpoint probe");
+    if (rerank) await rerank({ query: "probe", hits: [{ id: "p", text: "probe memory" }] });
+
+    if (dimCheck) {
+      const rows = await db.query<{ id: string; content: string }>(
+        "SELECT id, content FROM memories WHERE status = 'active' LIMIT 5",
+      );
+      for (const row of rows) {
+        const fresh = await embed(row.content);
+        const [sim] = await db.query<{ cos: number }>(
+          "SELECT 1 - (embedding <=> $1::vector) AS cos FROM memories WHERE id = $2",
+          [JSON.stringify(fresh), row.id],
+        );
+        console.log(JSON.stringify({ id: row.id, cosine_vs_stored: sim?.cos }));
+      }
+      return;
+    }
+
+    const deps = { db, embed, rerank };
     for (const line of readFileSync(file, "utf8").split("\n")) {
       const trimmed = line.trim();
       if (!trimmed) continue;
@@ -446,32 +461,30 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) void main();
 
 - [ ] **Step 6: Run the walk twice (no-rerank = production MCP path; with rerank = full path)**
 
-From the machine with the repo checkout + env (devserver preferred). DSN: the bench/audit must point at the live DB read-only — `recall` only SELECTs, so a read of `company-brain-db` is safe. Build a DSN from what Step 2 found (container port: `docker port company-brain-db`; if unpublished, use the container IP from `docker inspect company-brain-db`):
+From this machine, repo root, phase branch. The audit points at the live DB read-only — `recall` only SELECTs. The walker probes embed + rerank once and throws on failure, so a dead endpoint stops the run instead of producing a believable degraded walk:
 
 ```bash
 # No-rerank walk (mirrors the shipped MCP path — web/src/lib/mcp-tools.ts wires no reranker):
-KOSHA_DSN='postgresql://brain:<pw>@<host>:<port>/brain' \
-KOSHA_ENDPOINT=<endpoint> KOSHA_EMBEDDING_MODEL=embeddinggemma-300m-qat KOSHA_EMBEDDING_DIM=<dim> \
+KOSHA_DSN="$AUDIT_DSN" KOSHA_ENDPOINT=<endpoint> KOSHA_EMBEDDING_MODEL=<id> KOSHA_EMBEDDING_DIM=<dim> \
   npx tsx scripts/audit-recall.ts /tmp/audit-queries.txt --limit 10 > /tmp/audit-out-norerank.jsonl
-# Full walk (adds the decision-endpoint reranker) — same command plus the decision endpoint:
-KOSHA_DSN='postgresql://brain:<pw>@<host>:<port>/brain' \
-KOSHA_ENDPOINT=<endpoint> KOSHA_EMBEDDING_MODEL=embeddinggemma-300m-qat KOSHA_EMBEDDING_DIM=<dim> \
-KOSHA_DECISION_ENDPOINT=<decision-endpoint> \
+# Full walk (adds the decision-endpoint reranker; base includes /v1):
+KOSHA_DSN="$AUDIT_DSN" KOSHA_ENDPOINT=<endpoint> KOSHA_EMBEDDING_MODEL=<id> KOSHA_EMBEDDING_DIM=<dim> \
+KOSHA_DECISION_ENDPOINT=<decision-endpoint>/v1 \
   npx tsx scripts/audit-recall.ts /tmp/audit-queries.txt --limit 10 > /tmp/audit-out-rerank.jsonl
 ```
 
-Expected: one JSON line per query. If the embedding call fails you will see FTS-only results (recall degrades silently) — note that as evidence for the "embed failure → FTS-only" mode.
+Expected: one JSON line per query. A failing endpoint now throws at the probe — fix it (Ground truth names the suspects) rather than reading the degraded output as a result.
 
 - [ ] **Step 7: Classify hits and compute baseline numbers (worksheet in /tmp)**
 
 For each query, skim the top-10 in both walks and label each hit: `relevant` / `noise-rubric-0..2` (per `src/reranker.ts` rubric) / `wrong-entity` / `stale`. Record in `/tmp/audit-worksheet.md`:
 - Per query: which hits are noise in the no-rerank walk vs the rerank walk (does rerank actually demote?).
-- Rough baseline precision@5 and recall@5 on a 10-20 query sample (aggregate numbers only — these go in the doc).
+- Rough baseline precision@5 and recall@5 on a 10-20 query sample (aggregate numbers only — these go in the doc). Recall@5 cannot be fully labeled on a ~38k corpus: label the union of hits from both walks (the pooled set) and measure each walk's recall against that pool.
 - Any query returning a superseded memory (should be impossible — status filter; if seen, that is a critical finding).
 
 - [ ] **Step 8: Verify the code-level findings against live behavior**
 
-Confirm each Ground-truth finding with evidence from the walks: (a) MCP path wires no reranker — check the live deployment serves this codebase (compare `web/src/lib/mcp-tools.ts` in the checkout with what runs); (b) no score threshold — noise survives at any rank; (c) embed-failure degradation — visible if Step 6 hit it; (d) RRF equal-weight k=60 — code cite. Note which modes the data actually supports vs which are speculative.
+Confirm each Ground-truth finding with evidence: (a) MCP path wires no reranker — check the live deployment serves this codebase (compare `web/src/lib/mcp-tools.ts` in the checkout with what runs); (b) no score threshold — noise survives at any rank; (c) embed-failure degradation — `src/recall.ts:66-80` citation (the audit walker probes instead of walking degraded); (d) RRF equal-weight k=60 — `src/rrf.ts` cite; (e) embedding model/dim mismatch — run `npx tsx scripts/audit-recall.ts --dim-check` (cosine ≈ 1 means stored vectors are comparable with fresh embeddings; low cosine is a prime noise suspect). Note which modes the data actually supports vs which are speculative.
 
 - [ ] **Step 9: Clean up local artifacts note (no deletion required)**
 
@@ -492,7 +505,7 @@ Create `docs/recall-audit.md` with exactly this structure (fill in from `/tmp/au
 # Recall audit — failure modes and root causes (ZOS-375 / Phase 1)
 
 Date: <date> · Corpus: devserver company-brain, <N> memories (<active>/<superseded>),
-entities: <count> · Models: embeddings <id> (dim <d>), decision <endpoint>
+entities: <count> · Models: embeddings <id> (dim <d>), judge <model id> at <decision endpoint>
 
 ## Method
 
@@ -516,8 +529,8 @@ aggregate findings and synthetic examples from the bench fixture.
 |---|---|---|---|---|
 | 1 | Judge rerank off on the primary path | `web/src/lib/mcp-tools.ts:75` calls `recall({ db, embed })` — no reranker; REST path wires one | q1 returns m27/m02 (topic-overlap noise) unfiltered | Wire reranker into MCP recall |
 | 2 | No score threshold | `src/recall.ts` returns all hits regardless of score | … | Threshold |
-| 3 | FTS/vector weighting | RRF equal-weight k=60; lexical-only queries miss paraphrases | q4 (m14 paraphrase) / q5 (m15 token HBN-4412) | Fusion weights |
-| 4 | Silent FTS-only degradation | `src/recall.ts:48-50` swallows embed errors | … | Fail loudly / metric |
+| 3 | FTS/vector weighting | RRF equal-weight k=60 (`src/rrf.ts`); lexical-only queries miss paraphrases | q4 (m14 paraphrase) / q5 (m15 token HBN-4412) | Fusion weights |
+| 4 | Silent FTS-only degradation | `src/recall.ts:66-80` swallows embed errors | … | Fail loudly / metric |
 | 5 | Entity scoping | … (from worksheet) | … | … |
 | 6 | Stale/superseded leakage | Status filter holds in walks (<confirm>) | m06 never returned | — |
 
@@ -536,7 +549,15 @@ Mapping: <mode → fixture ids>.
 - Knobs Phase 2 can turn: <list, tied to modes above>.
 ```
 
-- [ ] **Step 2: Privacy check before committing**
+- [ ] **Step 2: Fold audit findings back into the fixture + targets**
+
+The doc's "Fixture derivation" section must describe something real: add fixture coverage for every failure mode the audit confirmed that `tests/fixtures/bench-corpus.json` does not yet trap (new memories/queries/labels, fictional company only), and check the audit baseline against `TARGETS` — if the doc's baseline section says a default floor is wrong, record the corrected value there (the constant itself lands in Task 5). Re-run the integrity test:
+
+```bash
+npx vitest run tests/bench-corpus.test.ts   # must stay PASS
+```
+
+- [ ] **Step 3: Privacy check before committing**
 
 Take 3 real memory contents from the worksheet and grep the doc for them — every grep must return nothing:
 
@@ -547,10 +568,10 @@ grep -cE "<entity names from the private worksheet>" docs/recall-audit.md    # e
 
 Also confirm no raw query strings from `/tmp/audit-queries.txt` appear verbatim (they are rephrased generically in the doc).
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
-git add docs/recall-audit.md scripts/audit-recall.ts
+git add docs/recall-audit.md scripts/audit-recall.ts tests/fixtures/bench-corpus.json tests/bench-corpus.test.ts
 git commit -m "docs: recall audit — failure modes, root causes, baseline (ZOS-375)"
 ```
 
@@ -581,35 +602,47 @@ bench-results/
 
 Create `scripts/bench.ts`. Arms remove exactly one component from the full pipeline; `src/recall.ts` is untouched (ablations are bench-side):
 
+> **Post-review fix (commit 2f9bad2):** `assertBenchDb` now runs before any DDL with a strict name allowlist (name must contain "bench"); the `KOSHA_DSN` equality guard was removed; the rerank timeout default is 60s. The embedded block below has been synced on the flagged lines — `scripts/bench.ts` is authoritative.
+
 ```ts
 /**
  * A3 bench — retrieval ablation on the synthetic corpus
  * (tests/fixtures/bench-corpus.json, fictional company).
  *
- * Arms (each removes exactly one component from the full pipeline):
+ * Arms are ablations of the FULL pipeline ("full minus X") — fts-only and
+ * vector-only keep the judge; never compare them against the no-judge arm:
  *   full        vector + FTS + judge rerank
  *   no-judge    vector + FTS
  *   fts-only    FTS (embed stub throws; recall degrades to FTS — src/recall.ts)
  *   vector-only vector (db stub returns [] for FTS queries)
  *
  * SAFETY: never points at the live DB. Requires KOSHA_BENCH_DSN (a database
- * the bench owns and truncates); refuses to run if it equals KOSHA_DSN.
+ * the bench owns and truncates): the name must contain "bench" and every
+ * existing memory must carry the bench provenance marker — checked before
+ * any DDL runs.
  * Env: KOSHA_BENCH_DSN, KOSHA_ENDPOINT, KOSHA_EMBEDDING_MODEL,
  * KOSHA_EMBEDDING_DIM required; KOSHA_DECISION_ENDPOINT required (rerank
- * arms); KOSHA_LLM_MODEL recorded in results when present.
+ * arms; base includes /v1 — decide() posts <base>/systemone); KOSHA_LLM_MODEL
+ * and KOSHA_JUDGE_MODEL recorded in results when present.
  *
  * Usage: npm run bench   (seeds, runs, prints report, writes bench-results/latest.json)
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createDb, vectorLiteral, type Db } from "../src/db";
-import type { Embedder } from "../src/embed";
+import { createEmbedder, type Embedder } from "../src/embed";
 import { createReranker, type Reranker } from "../src/reranker";
-import { recall, type MemoryHit } from "../src/recall";
+import { recall } from "../src/recall";
+import type { MemoryHit } from "../src/types";
 import { runMigrations } from "./migrate";
 import { mean, noiseRate, percentile, precisionInTopK, recallAtK } from "./bench-metrics";
 
 const K = 5;
+// Floors from the A1 doc's baseline section (spec defaults). Honest limit: on
+// this fixture a vector arm always returns 5 hits, so mean precision@5 cannot
+// exceed ~0.31 (20 relevant labels over 13 queries) without shrinking the
+// window — precision@5 >= 0.90 is reachable only via a score threshold
+// (a Phase 2 knob). Recall targets are reachable by ranking alone.
 const TARGETS = { recallAtK: 0.8, precisionAtK: 0.9, noiseRate: 0.1 };
 
 interface Corpus {
@@ -637,8 +670,21 @@ const brokenEmbed: Embedder = async (): Promise<number[]> => {
   throw new Error("bench: vector signal disabled for this arm");
 };
 
+/** Refuse to truncate anything that is not provably bench-owned. */
+async function assertBenchDb(db: Db): Promise<void> {
+  const [row] = await db.query<{ name: string }>("SELECT current_database() AS name");
+  if (row.name.includes("bench")) return;
+  const machines = await db.query<{ machine: string | null }>(
+    "SELECT DISTINCT provenance->>'machine' AS machine FROM memories",
+  );
+  if (machines.some((m) => m.machine !== "bench")) {
+    throw new Error(`refusing to truncate "${row.name}": not named *bench* and it holds non-bench memories`);
+  }
+};
+
 async function seed(db: Db, embed: Embedder, corpus: Corpus): Promise<Map<string, string>> {
-  await db.query("TRUNCATE memories, entities");
+  // backfilled_files references entities; Postgres refuses TRUNCATE without it.
+  await db.query("TRUNCATE memories, backfilled_files, entities");
   const entityIds = new Map<string, string>();
   for (const e of corpus.entities) {
     const [row] = await db.query<{ id: string }>(
@@ -682,6 +728,8 @@ interface ArmReport {
   noiseRate: number;
   p50Ms: number;
   p95Ms: number;
+  embedFailures: number;
+  rerankFailures: number;
   supersededLeaks: string[];
 }
 
@@ -694,9 +742,9 @@ async function main(): Promise<void> {
   const embeddingModel = env.KOSHA_EMBEDDING_MODEL;
   const embeddingDim = Number(env.KOSHA_EMBEDDING_DIM);
   const decisionEndpoint = env.KOSHA_DECISION_ENDPOINT;
-  for (const [name, value] of Object.entries({ KOSHA_ENDPOINT: endpoint, KOSHA_EMBEDDING_MODEL: embeddingModel, KOSHA_EMBEDDING_DIM: env.KOSHA_EMBEDDING_DIM, KOSHA_DECISION_ENDPOINT: decisionEndpoint })) {
-    if (!value) throw new Error(`${name} is required for the bench`);
-  }
+  if (!endpoint) throw new Error("KOSHA_ENDPOINT is required for the bench");
+  if (!embeddingModel) throw new Error("KOSHA_EMBEDDING_MODEL is required for the bench");
+  if (!decisionEndpoint) throw new Error("KOSHA_DECISION_ENDPOINT is required for the bench");
   if (!Number.isFinite(embeddingDim) || embeddingDim <= 0) throw new Error("KOSHA_EMBEDDING_DIM must be a positive number");
 
   const corpus: Corpus = JSON.parse(
@@ -705,18 +753,28 @@ async function main(): Promise<void> {
   const supersededIds = new Set(corpus.memories.filter((m) => m.superseded_by !== null).map((m) => m.id));
 
   const db = createDb(benchDsn);
+  // schema.sql's agent_tokens references "user"(id) — a Better Auth table the app
+  // image creates via `auth migrate` before npm run migrate. A bench-owned DB has
+  // no auth migrations; the shim satisfies the FK (the bench never uses agent_tokens).
+  await assertBenchDb(db);
+  await db.query('CREATE TABLE IF NOT EXISTS "user" (id text PRIMARY KEY)');
   await runMigrations(db, embeddingDim);
-  const embed: Embedder = async (text: string) => {
-    const res = await fetch(`${endpoint.replace(/\/$/, "")}/embeddings`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: embeddingModel, input: [text] }),
-    });
-    if (!res.ok) throw new Error(`embedding endpoint ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const json = (await res.json()) as { data: { embedding: number[] }[] };
-    return json.data[0].embedding;
+  const embed = createEmbedder({ endpoint, embeddingModel, embeddingDim });
+  const rerank: Reranker = createReranker({ decisionEndpoint, decisionTimeoutMs: Number(env.KOSHA_DECISION_TIMEOUT_MS ?? 60000) });
+
+  // recall() swallows embed/rerank failures (FTS-only / RRF-order fallbacks), so
+  // count them per arm: a degraded arm must show in the report, not stay silent.
+  const failures = { embed: 0, rerank: 0 };
+  const countedEmbed: Embedder = async (text) => {
+    try { return await embed(text); } catch (e) { failures.embed++; throw e; }
   };
-  const rerank: Reranker = createReranker({ decisionEndpoint, decisionTimeoutMs: Number(env.KOSHA_DECISION_TIMEOUT_MS ?? 3000) });
+  const countedRerank: Reranker = async (input) => {
+    try { return await rerank(input); } catch (e) { failures.rerank++; throw e; }
+  };
+  // Probe both endpoints once up front: a dead endpoint would otherwise make
+  // every arm quietly degrade while still printing plausible numbers.
+  await countedEmbed("endpoint probe");
+  await countedRerank({ query: "probe", hits: [{ id: "p", text: "probe memory" }] });
 
   const uuidToFixture = await seed(db, embed, corpus);
   console.log(`seeded ${corpus.entities.length} entities, ${corpus.memories.length} memories, ${corpus.queries.length} queries`);
@@ -729,13 +787,16 @@ async function main(): Promise<void> {
   ];
   const reports: ArmReport[] = [];
   for (const arm of arms) {
+    failures.embed = 0;
+    failures.rerank = 0;
     const armDb = arm.stripFts ? new StripFtsDb(db) : db;
-    const armEmbed = arm.noEmbed ? brokenEmbed : embed;
+    const armEmbed = arm.noEmbed ? brokenEmbed : countedEmbed; // fts-only: throws by design, uncounted
+    const armRerank = arm.name === "no-judge" ? undefined : countedRerank;
     const perQuery: { q: Corpus["queries"][number]; recall: number; precision: number; noise: number; ms: number; hits: MemoryHit[] }[] = [];
     for (const q of corpus.queries) {
       const t0 = performance.now();
       const hits = await recall(
-        { db: armDb, embed: armEmbed, rerank: arm.name === "no-judge" ? undefined : rerank },
+        { db: armDb, embed: armEmbed, rerank: armRerank },
         { query: q.query, entity: q.entity, limit: K },
       );
       const ms = performance.now() - t0;
@@ -757,27 +818,38 @@ async function main(): Promise<void> {
       noiseRate: mean(perQuery.map((r) => r.noise)),
       p50Ms: percentile(perQuery.map((r) => r.ms), 50),
       p95Ms: percentile(perQuery.map((r) => r.ms), 95),
+      embedFailures: failures.embed,
+      rerankFailures: failures.rerank,
       supersededLeaks: [...new Set(leaks)],
     });
   }
 
   console.log("");
-  console.log(`arm        recall@${K}  precision@${K}  noise     p50(ms)  p95(ms)`);
+  console.log(`arm          recall@${K}  precision@${K}  noise     p50(ms)  p95(ms)  failures`);
   for (const r of reports) {
+    const degraded = r.embedFailures || r.rerankFailures ? ` embed=${r.embedFailures} rerank=${r.rerankFailures} DEGRADED` : "";
     console.log(
       `${r.name.padEnd(12)}${r.recallAtK.toFixed(3).padStart(8)}${r.precisionInTopK.toFixed(3).padStart(13)}` +
       `${r.noiseRate.toFixed(3).padStart(9)}${r.p50Ms.toFixed(0).padStart(9)}${r.p95Ms.toFixed(0).padStart(9)}` +
-      (r.supersededLeaks.length ? `  LEAK: ${r.supersededLeaks.join(",")}` : ""),
+      (r.supersededLeaks.length ? `  LEAK: ${r.supersededLeaks.join(",")}` : "") + degraded,
     );
   }
   console.log(`targets      >= ${TARGETS.recallAtK}    >= ${TARGETS.precisionAtK}       <= ${TARGETS.noiseRate}`);
+  console.log("arms are ablations of full (\"full minus X\"); fts-only/vector-only keep the judge");
   console.log(`pinned: embeddings=${embeddingModel} dim=${embeddingDim} decision=${decisionEndpoint}` +
+    (env.KOSHA_JUDGE_MODEL ? ` judge=${env.KOSHA_JUDGE_MODEL}` : "") +
     (env.KOSHA_LLM_MODEL ? ` llm=${env.KOSHA_LLM_MODEL}` : ""));
 
   mkdirSync("bench-results", { recursive: true });
   writeFileSync("bench-results/latest.json", JSON.stringify({
     timestamp: new Date().toISOString(),
-    models: { embeddings: embeddingModel, dim: embeddingDim, decisionEndpoint, llm: env.KOSHA_LLM_MODEL ?? null },
+    models: {
+      embeddings: embeddingModel,
+      dim: embeddingDim,
+      decisionEndpoint,
+      judge: env.KOSHA_JUDGE_MODEL ?? null,
+      llm: env.KOSHA_LLM_MODEL ?? null,
+    },
     k: K,
     targets: TARGETS,
     arms: reports,
@@ -799,9 +871,9 @@ Note: the superseded-row insert in `seed` resolves `superseded_by` by content ma
 Run: `npm run typecheck && npm test`
 Expected: tsc clean (scripts/ is in tsconfig include); all tests pass including the two new files.
 
-- [ ] **Step 4: Smoke run against a bench database (this machine)**
+- [ ] **Step 4: Smoke run against a bench database**
 
-Create a bench-owned database in the local compose Postgres (never the live one — this box's `kosha-db-1` is empty anyway, but keep the habit):
+Create a bench-owned database in a local Postgres container — never the live one. If `kosha-db-1` runs locally (its port is unpublished; `docker exec` works regardless):
 
 ```bash
 docker exec kosha-db-1 psql -U brain -tAc "select 1 from pg_database where datname='kosha_bench'" | grep -q 1 || docker exec kosha-db-1 createdb -U brain kosha_bench
@@ -809,34 +881,35 @@ docker port kosha-db-1   # published port for the DSN; if empty, use the contain
 docker inspect kosha-db-1 --format '{{range .Config.Env}}{{println .}}{{end}}' | grep POSTGRES_PASSWORD
 ```
 
-Probe the embedding endpoint (Step 2 of Task 3 found the real one; locally cachyos is the candidate):
+Probe the embedding endpoint and use the pinned id (Ground truth: `embeddinggemma-2`, dim 768 — owner-confirmed pin):
 
 ```bash
-curl -s http://100.73.184.79:8001/v1/models | python3 -c 'import json,sys; print([m["id"] for m in json.load(sys.stdin)["data"]])'
+curl -s <embed-endpoint>/v1/models | python3 -c 'import json,sys; print([m["id"] for m in json.load(sys.stdin)["data"]])'
 ```
 
-Then run (fill host/port/password from the probes above; decision endpoint is the system_one backend on cachyos — verify it answers before using):
+Then run (DSN host/port/password from the probes above; the decision endpoint base includes `/v1` and must answer — Ground truth says check `drex.service` if it refuses):
 
 ```bash
 KOSHA_BENCH_DSN='postgresql://brain:<pw>@127.0.0.1:<port>/kosha_bench' \
-KOSHA_ENDPOINT=http://100.73.184.79:8001/v1 \
-KOSHA_EMBEDDING_MODEL=embeddinggemma-300m-qat KOSHA_EMBEDDING_DIM=<probed dim> \
-KOSHA_DECISION_ENDPOINT=http://100.73.184.79:5040 \
+KOSHA_ENDPOINT=<embed-endpoint> \
+KOSHA_EMBEDDING_MODEL=<served-id> KOSHA_EMBEDDING_DIM=<probed dim> \
+KOSHA_DECISION_ENDPOINT=<decision-endpoint>/v1 \
   npm run bench
 ```
 
-Expected: seed line, a 4-arm report table, pinned-model line, `bench-results/latest.json` written, exit 0. Metrics values are expected to miss targets — that is the point of Phase 1; the run must complete and print.
+Expected: seed line, a 4-arm report table, pinned-model line, `bench-results/latest.json` written, exit 0. The precision column is expected to miss 0.90 on non-threshold arms — that is the fixture cap documented in the TARGETS comment, and the point of Phase 1; the run must complete and print.
 
 - [ ] **Step 5: Guard checks**
 
 ```bash
 KOSHA_BENCH_DSN='' npm run bench
 # Expected: clear error "KOSHA_BENCH_DSN is required".
-KOSHA_BENCH_DSN=postgresql://brain:pw@127.0.0.1:5432/kosha_bench \
-KOSHA_DSN=postgresql://brain:pw@127.0.0.1:5432/kosha_bench \
+KOSHA_BENCH_DSN=postgresql://brain:pw@127.0.0.1:5432/brain \
 KOSHA_ENDPOINT=x KOSHA_EMBEDDING_MODEL=x KOSHA_EMBEDDING_DIM=768 KOSHA_DECISION_ENDPOINT=x \
   npm run bench
-# Expected: clear error "KOSHA_BENCH_DSN must not equal KOSHA_DSN".
+# Expected: clear refusal "not a bench-owned database" before any DDL.
+# (Post-review fix 2f9bad2: strict name allowlist; the old KOSHA_DSN equality
+# guard was removed — the name check subsumes it.)
 ```
 
 Confirm `bench-results/` is ignored: `git status --short` must not list it.
@@ -855,22 +928,32 @@ git commit -m "feat: retrieval bench with ablation arms on synthetic corpus (ZOS
 **Files:**
 - Create: `.github/workflows/bench.yml`
 
-- [ ] **Step 1: One-time infra setup (run once; record what you did in the workflow PR description)**
+- [ ] **Step 1: One-time infra setup (run once, BEFORE the workflow merges; record what you did in the workflow PR description)**
+
+With no runner registered, every push to main queues a job that never runs — register first, merge after.
 
 ```bash
-# a) Runner label: confirm the devserver runner's registered labels
-gh api repos/zosmaai/kosha/actions/runners --jq '.runners[] | {name, labels: [.labels[].name]}'
-# If no devserver runner exists, register one on devserver (needs a registration token):
-#   on devserver: gh runner --help   (GitHub CLI ships the runner commands; follow the prompts,
-#   get the token via: gh api repos/zosmaai/kosha/actions/runners/registration-token -q .token)
-# b) Bench database on devserver (separate from the live `brain` database):
+# a) Register a self-hosted runner on devserver. There is no `gh runner` command:
+#    download the actions-runner release archive and run config.sh (or clone the
+#    pattern of the existing nandi-gha-runner containers). Registration token:
+gh api repos/zosmaai/kosha/actions/runners/registration-token -q .token
+#    on devserver:
+#    curl -sL <actions-runner-release-url> | tar xz && cd actions-runner
+#    ./config.sh --url https://github.com/zosmaai/kosha --token <token> \
+#      --name devserver-bench --labels self-hosted,devserver
+#    (run it as a service, or inside a container like the existing runners)
+# b) Public-repo access: a self-hosted runner only picks up public-repo workflows
+#    when its runner group allows public repositories (org Settings → Actions →
+#    Runners → runner group → Public). Verify before relying on the job.
+# c) Bench database on devserver (separate from the live `brain` database):
 ssh zosma@devserver "docker exec company-brain-db psql -U brain -tAc \"select 1 from pg_database where datname='kosha_bench'\" | grep -q 1 || docker exec company-brain-db createdb -U brain kosha_bench"
-# c) DSN reachability from the runner host: the runner runs npm on the devserver host,
-#    so the DSN must be reachable there (published port or container IP — verify with
-#    `docker port company-brain-db` / `docker inspect` and a psql/pg_isready probe).
-# d) Repo secrets (maintainer creates; bench job fails fast without them):
+# d) Reachability FROM INSIDE the runner — the existing devserver runners are
+#    containers, so the host's network view is not the runner's:
+ssh zosma@devserver 'docker exec <runner-container> sh -c "pg_isready -h <db-host> -p <port> && curl -sm5 <embed-endpoint>/v1/models | head -c 120"'
+# e) Repo secrets (maintainer creates; bench job fails fast without them):
 #    KOSHA_BENCH_DSN, KOSHA_ENDPOINT, KOSHA_EMBEDDING_MODEL, KOSHA_EMBEDDING_DIM,
-#    KOSHA_DECISION_ENDPOINT, KOSHA_LLM_MODEL (optional, recorded only).
+#    KOSHA_DECISION_ENDPOINT (base includes /v1), KOSHA_LLM_MODEL + KOSHA_JUDGE_MODEL
+#    (optional, recorded only).
 #    gh secret set KOSHA_BENCH_DSN -R zosmaai/kosha   (etc.)
 ```
 
@@ -911,6 +994,7 @@ jobs:
           KOSHA_EMBEDDING_DIM: ${{ secrets.KOSHA_EMBEDDING_DIM }}
           KOSHA_DECISION_ENDPOINT: ${{ secrets.KOSHA_DECISION_ENDPOINT }}
           KOSHA_LLM_MODEL: ${{ secrets.KOSHA_LLM_MODEL }}
+          KOSHA_JUDGE_MODEL: ${{ secrets.KOSHA_JUDGE_MODEL }}
       - uses: actions/upload-artifact@v4
         with:
           name: bench-results
@@ -942,8 +1026,9 @@ git commit -m "ci: bench job on self-hosted devserver runner (push-main + dispat
 - [ ] `docs/recall-audit.md` committed; privacy grep clean; no real corpus content anywhere in the repo (`git log -p --since=<phase start> | grep` spot-check for worksheet strings).
 - [ ] `npm run bench` completes on the synthetic corpus with the 4-arm report printed (locally or on devserver).
 - [ ] Workflow file committed with push-main + workflow_dispatch triggers only; no pull_request trigger.
+- [ ] Runner registered, runner group allows public repos, and reachable from inside the runner (Task 6 Step 1) — before the workflow merge.
 - [ ] `bench-results/` untracked.
 
 **Phase boundary health:** this phase adds zero runtime behavior change. Existing tests green. The bench is additive tooling. The live system is untouched (audit is read-only; bench uses a separate database). Phase 2 plans the actual recall fix against the documented failure modes and turns the bench targets into gates.
 
-**Out of scope (do not build):** score threshold, fusion-weight changes, reranker wiring into the MCP path, remember-side work — all Phase 2/3. Merging `feat/memory-quality` into main uses /skill:finishing-a-development-branch and is not part of this plan.
+**Out of scope (do not build):** score threshold, fusion-weight changes, reranker wiring into the MCP path, remember-side work — all Phase 2/3. Merging `phase-1-recall-audit-bench` into main uses /skill:finishing-a-development-branch and is not part of this plan.

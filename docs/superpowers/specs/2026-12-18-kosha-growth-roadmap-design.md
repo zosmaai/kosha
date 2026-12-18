@@ -47,7 +47,7 @@ Reproduce the noise complaint as concrete query→result pairs against the real 
 
 ### A3. Benchmark harness (built before A2 so the fix is measured)
 - **Runner: script (`npm run bench`) on a self-hosted devserver runner** — GitHub-hosted runners cannot reach tailnet embedding/judge endpoints. **Trigger restriction (public repo — fork-PR RCE risk on devserver): bench job triggers on push to main and `workflow_dispatch` ONLY. Fork code reaches devserver only when a maintainer pushes the reviewed commit to a branch in the base repo and dispatches the bench on it. If a `pull_request` trigger is ever added, set "require approval for all outside collaborators" (GitHub's default only stops first-time contributors).**
-- **Models: pinned set, recorded in results** (embeddinggemma-300m-qat + the judge model id). Targets are valid only against the pinned set; F2's "reproducible runner" includes model ids + runner spec.
+- **Models: pinned set, recorded in results** (embeddinggemma-2, dim 768 + the judge model id). Targets are valid only against the pinned set; F2's "reproducible runner" includes model ids + runner spec.
 - Ablation arms: full pipeline vs no-judge vs FTS-only vs vector-only. Metrics: recall@k, precision-in-top-k, noise rate (A1 synthetic examples), p50/p95 latency. Must cover link-traversal recall paths once B2 lands (A3 re-run after B2; F2's published numbers come from a run that includes them).
 *Done = bench green on synthetic corpus; target numbers derived from A1 baseline (defaults: precision@5 ≥ 0.90, noise ≤ 0.10, recall@5 ≥ 0.80, against the pinned model set).*
 
