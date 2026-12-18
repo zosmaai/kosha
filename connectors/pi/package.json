@@ -1,10 +1,22 @@
 {
-  "name": "pi-kosha-sync",
+  "name": "@zosmaai/kosha",
   "version": "0.1.0",
-  "description": "Pi extension that syncs session files to kosha",
+  "description": "Pi extension for kosha \u2014 company memory: session sync to your kosha server, fail-open",
   "type": "module",
-  "private": true,
   "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "kosha",
+    "memory",
+    "ai-agents"
+  ],
+  "files": [
+    "src",
+    "sync.mjs"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "pi": {
     "extensions": [
       "./src/index.ts"
@@ -24,6 +36,6 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "postinstall": "mkdir -p node_modules && cd node_modules && ln -sf ../../node_modules/@earendil-works 2>/dev/null; ln -sf ../../node_modules/typebox 2>/dev/null; true"
+    "prepack": "cp ../sync.mjs sync.mjs"
   }
 }

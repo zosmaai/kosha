@@ -1,10 +1,15 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-const ENGINE = join(homedir(), ".config", "kosha", "sync.mjs");
+// Bundled engine ships inside the npm package; the installer copy at
+// ~/.config/kosha/sync.mjs is the fallback for repo-installed setups.
+const PKG_ENGINE = join(dirname(fileURLToPath(import.meta.url)), "..", "sync.mjs");
+const ENGINE = existsSync(PKG_ENGINE) ? PKG_ENGINE : join(homedir(), ".config", "kosha", "sync.mjs");
 
 /** Run the sync engine; resolve "" on any failure (fail-open everywhere). */
 function runEngine(args: string[], stdin?: string): Promise<string> {
