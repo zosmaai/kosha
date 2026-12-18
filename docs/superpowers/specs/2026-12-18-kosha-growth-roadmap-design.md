@@ -72,7 +72,7 @@ Schedule, destination, retention, backup list, restore-to-any-point picker.
 *Done = restore drill: seed → backup → mutate → PITR restore → verify.*
 
 ### E3. Export/import + append-only guarantee
-Full JSONL/markdown export per entity, import path, soft-delete + audit-trail verification (supersede-only, provenance on every row). Restore drill in CI.
+Full JSONL/markdown export per entity, import path, soft-delete + audit-trail verification (supersede-only, provenance on every row). Automates E2's restore drill in CI.
 
 ## Workstream F — Proof
 
