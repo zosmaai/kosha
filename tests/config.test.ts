@@ -88,11 +88,11 @@ describe("loadConfig", () => {
 });
 
 describe("decision layer config", () => {
-  it("defaults the timeout to 3000 and leaves the endpoint unset", () => {
+  it("defaults the timeout to 10000 and leaves the endpoint unset", () => {
     const cwd = project({ "kosha": base });
     const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
     expect(cfg.decisionEndpoint).toBeUndefined();
-    expect(cfg.decisionTimeoutMs).toBe(3000);
+    expect(cfg.decisionTimeoutMs).toBe(10000);
   });
 
   it("reads decision keys from settings and lets env override them", () => {
@@ -120,8 +120,52 @@ describe("decision layer config", () => {
 
   it("falls back to the default timeout when it is invalid or non-positive", () => {
     const cwd = project({ "kosha": { ...base, decisionTimeoutMs: 0 } });
-    expect(loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) }).decisionTimeoutMs).toBe(3000);
+    expect(loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) }).decisionTimeoutMs).toBe(10000);
     const invalid = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_DECISION_TIMEOUT_MS: "abc" });
-    expect(invalid.decisionTimeoutMs).toBe(3000);
+    expect(invalid.decisionTimeoutMs).toBe(10000);
+  });
+});
+
+describe("recall tuning knobs", () => {
+  it("defaults: minScore 2, weights [1,1], rerank unset", () => {
+    const cwd = project({ "kosha": base });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
+    expect(cfg.recallMinScore).toBe(2);
+    expect(cfg.recallFusionWeights).toEqual([1, 1]);
+    expect(cfg.recallRerank).toBeUndefined();
+  });
+
+  it("reads knobs from env", () => {
+    const cwd = project({ "kosha": base });
+    const cfg = loadConfig(cwd, {
+      KOSHA_GLOBAL_SETTINGS: globalSettings({}),
+      KOSHA_RECALL_MIN_SCORE: "3",
+      KOSHA_RECALL_FUSION_WEIGHTS: "1.5,1",
+      KOSHA_RECALL_RERANK: "0",
+    });
+    expect(cfg.recallMinScore).toBe(3);
+    expect(cfg.recallFusionWeights).toEqual([1.5, 1]);
+    expect(cfg.recallRerank).toBe(false);
+  });
+
+  it("reads knobs from settings files", () => {
+    const cwd = project({ "kosha": { ...base, recallMinScore: 1, recallFusionWeights: [2, 1], recallRerank: true } });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
+    expect(cfg.recallMinScore).toBe(1);
+    expect(cfg.recallFusionWeights).toEqual([2, 1]);
+    expect(cfg.recallRerank).toBe(true);
+  });
+
+  it("raises the default decision timeout to 10000 (audit mode 2a: a 20-hit rerank call takes ~4s)", () => {
+    const cwd = project({ "kosha": base });
+    const cfg = loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}) });
+    expect(cfg.decisionTimeoutMs).toBe(10000);
+  });
+
+  it("throws on invalid knob values", () => {
+    const cwd = project({ "kosha": base });
+    expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_RECALL_MIN_SCORE: "9" })).toThrow(/recallMinScore/);
+    expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_RECALL_FUSION_WEIGHTS: "1" })).toThrow(/recallFusionWeights/);
+    expect(() => loadConfig(cwd, { KOSHA_GLOBAL_SETTINGS: globalSettings({}), KOSHA_RECALL_RERANK: "yes" })).toThrow(/recallRerank/);
   });
 });

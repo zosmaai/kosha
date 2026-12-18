@@ -12,6 +12,8 @@ const cfg: KoshaConfig = {
   agentNames: [],
   allowedDomains: [],
   decisionEndpoint: "http://d:5040/v1",
+  recallMinScore: 2,
+  recallFusionWeights: [1, 1],
 };
 
 const score = (value: number) => () => ({ type: "score", score: value, probabilities: [], confidence: 0.9 });
