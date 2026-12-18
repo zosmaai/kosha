@@ -33,7 +33,11 @@
     { "id": "m24", "entity": "oncall-bot", "category": "fact", "content": "oncall-bot escalates unresolved pages to jonas after ten minutes", "superseded_by": null },
     { "id": "m25", "entity": "lin", "category": "fact", "content": "Four enterprise customers are on the portal beta", "superseded_by": null },
     { "id": "m26", "entity": "jonas", "category": "howto", "content": "To add a staging namespace, copy the template in infra/templates", "superseded_by": null },
-    { "id": "m27", "entity": "maya", "category": "fact", "content": "Staging deploys after 14:00 UTC avoid the morning build queue", "superseded_by": null }
+    { "id": "m27", "entity": "maya", "category": "fact", "content": "Staging deploys after 14:00 UTC avoid the morning build queue", "superseded_by": null },
+    { "id": "m28", "entity": "jonas", "category": "fact", "content": "Harborline's deploy_canary_wait flag defaults to 600 seconds", "superseded_by": null },
+    { "id": "m29", "entity": "jonas", "category": "fact", "content": "Harborline's deploy_canary_wait flag defaults to 600 seconds", "superseded_by": null },
+    { "id": "m30", "entity": "maya", "category": "fact", "content": "Harborline's headquarters is in Berlin", "superseded_by": null },
+    { "id": "m31", "entity": "maya", "category": "fact", "content": "Harborline moved its headquarters from Berlin to Lisbon in 2026", "superseded_by": null }
   ],
   "queries": [
     { "query": "when can we deploy to staging?", "relevant": ["m01"], "noise": ["m27", "m02"] },
@@ -48,6 +52,9 @@
     { "query": "what is the on-call rotation?", "relevant": ["m17", "m24"], "noise": ["m05", "m01"] },
     { "query": "what are the API rate limits?", "relevant": ["m20"], "noise": ["m14", "m13"] },
     { "query": "when is the production deploy freeze?", "relevant": ["m02", "m23"], "noise": ["m01", "m27"] },
-    { "query": "what Kubernetes version does staging run?", "relevant": ["m13"], "noise": ["m16", "m26"] }
+    { "query": "what Kubernetes version does staging run?", "relevant": ["m13"], "noise": ["m16", "m26"] },
+    { "query": "what is the deploy_canary_wait default?", "relevant": ["m28"], "noise": ["m29", "m20"] },
+    { "query": "where is Harborline's headquarters?", "relevant": ["m31"], "noise": ["m30"] },
+    { "query": "how do I contact Harborline customer support?", "relevant": ["m21"], "noise": ["m17", "m05"] }
   ]
 }
