@@ -43,4 +43,14 @@ describe("runMigrations", () => {
     await runMigrations(db, 768);
     expect(db.calls.some((c) => c.sql.includes("RENAME TO agent_tokens"))).toBe(false);
   });
+
+  it("adds content_hash after the schema has created memories (fresh-DB safe)", async () => {
+    const db = new FakeDb();
+    await runMigrations(db, 768);
+    const sqls = db.calls.map((c) => c.sql);
+    const create = sqls.findIndex((s) => s.includes("CREATE TABLE IF NOT EXISTS memories"));
+    const alter = sqls.findIndex((s) => s.includes("ADD COLUMN IF NOT EXISTS content_hash"));
+    expect(create).toBeGreaterThan(-1);
+    expect(alter).toBeGreaterThan(create);
+  });
 });
