@@ -39,7 +39,8 @@ async function fetchLinked(db: Db, ids: string[], filters: { sql: string; params
 async function neighborIds(db: Db, seeds: string[]): Promise<string[]> {
   const rows = await db.query<{ from_id: string; to_memory_id: string }>(
     `SELECT from_id, to_memory_id FROM memory_edges
-     WHERE kind = 'related' AND (from_id = ANY($1::uuid[]) OR to_memory_id = ANY($1::uuid[]))`,
+     WHERE kind = 'related' AND (from_id = ANY($1::uuid[]) OR to_memory_id = ANY($1::uuid[]))
+     ORDER BY from_id, to_memory_id`,
     [seeds],
   );
   const seedSet = new Set(seeds);

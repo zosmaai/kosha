@@ -136,6 +136,8 @@ describe("recall", () => {
     expect(results.map((r) => r.id).sort()).toEqual(["a", "c"]);
     const neighbor = db.calls.find((c) => c.sql.includes("m.id = ANY"));
     expect(neighbor?.sql).not.toMatch(/AND\s*$/); // unscoped: no trailing AND
+    const edge = db.calls.find((c) => c.sql.includes("memory_edges"));
+    expect(edge?.sql).toMatch(/ORDER BY/); // deterministic neighbor order regardless of PG plan
   });
 
   it("passes seed ids to the edge query and applies scope filters to neighbors", async () => {
