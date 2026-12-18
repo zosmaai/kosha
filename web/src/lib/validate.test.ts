@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BadInput, parseBio, parseCapture, parseRecall, parseRemember } from "./validate";
+import { BadInput, parseBio, parseCapture, parseRecall, parseRemember, validSince } from "./validate";
 
 describe("parseRemember", () => {
   it("accepts a minimal body", () => {
@@ -83,6 +83,31 @@ describe("parseCapture", () => {
     expect(() => parseCapture({ turns: [turn], provenance: { session_id: "s".repeat(201) } })).toThrow(/200/);
     expect(parseCapture({ turns: [turn] }).provenance.machine).toBe("capture");
     expect(parseCapture({ turns: [turn], provenance: { session_id: null } }).provenance.session_id).toBeNull();
+  });
+
+  it("caps provenance.machine at 200 and falls back to capture", () => {
+    expect(parseCapture({ turns: [turn], provenance: { machine: "m".repeat(201) } }).provenance.machine).toBe("capture");
+    expect(parseCapture({ turns: [turn], provenance: { machine: "pi" } }).provenance.machine).toBe("pi");
+  });
+});
+
+describe("object-body guards", () => {
+  it("rejects non-object bodies instead of throwing TypeError", () => {
+    expect(() => parseBio(null)).toThrow(BadInput);
+    expect(() => parseBio("x")).toThrow(BadInput);
+    expect(() => parseCapture(null)).toThrow(BadInput);
+    expect(() => parseCapture([])).toThrow(BadInput);
+    expect(() => parseRemember(null)).toThrow(BadInput);
+  });
+});
+
+describe("validSince", () => {
+  it("accepts real calendar dates and rejects regex-only fakes", () => {
+    expect(validSince("2026-01-01")).toBe(true);
+    expect(validSince("2024-02-29")).toBe(true);
+    expect(validSince("2026-13-45")).toBe(false);
+    expect(validSince("2026-02-30")).toBe(false);
+    expect(validSince("yesterday")).toBe(false);
   });
 });
 

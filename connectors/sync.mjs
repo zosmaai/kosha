@@ -171,7 +171,7 @@ async function main() {
           // route consumes (spec §1). 60s: distill + validate + embed + judge.
           await api(cfg, "POST", "/api/capture", {
             turns: [{ role: "user", text: prompt }, { role: "assistant", text: reply }],
-            provenance: { machine: prov.machine ?? "claude", session_id: prov.session_id ?? null },
+            provenance: { machine: prov.machine ?? "capture", session_id: prov.session_id ?? null },
           }, 60000);
         } else if (command === "directory") {
           const q = arg("--query");

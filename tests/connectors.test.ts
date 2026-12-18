@@ -143,6 +143,14 @@ describe("live memory commands", () => {
     expect(out).toContain("hi");
   });
 
+  it("capture defaults provenance.machine to capture (matches the route)", () => {
+    const root = sandbox();
+    const out = run(root, ["capture", "--stdin"], {
+      stdin: JSON.stringify({ prompt: "hi", reply: "noted" }),
+    });
+    expect(out).toContain('"machine":"capture"');
+  });
+
   it("capture is silent under KOSHA_SYNC_DISABLE (proof hygiene)", () => {
     const root = sandbox();
     const out = run(root, ["capture", "--stdin"], {
