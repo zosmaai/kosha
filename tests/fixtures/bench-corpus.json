@@ -61,5 +61,10 @@
     { "query": "what is the deploy_canary_wait default?", "relevant": ["m28"], "noise": ["m29", "m20"] },
     { "query": "where is Harborline's headquarters?", "relevant": ["m31"], "noise": ["m30"] },
     { "query": "how do I contact Harborline customer support?", "relevant": ["m21"], "noise": ["m17", "m05"] }
+    ,{ "query": "who signs off lifting a deploy freeze early?", "relevant": ["m23"], "noise": ["m02", "m04"] }
+    ,{ "query": "where do deploy results get posted?", "relevant": ["m05"], "noise": ["m24", "m17"] }
+    ,{ "query": "how do I add a new staging namespace?", "relevant": ["m26"], "noise": ["m13", "m01"] }
+    ,{ "query": "what happened with the portal schedule?", "relevant": ["m18"], "noise": ["m07", "m25"] }
+    ,{ "query": "what hardware does the production postgres cluster run on?", "relevant": ["m19"], "noise": ["m13", "m16"] }
   ]
 }
