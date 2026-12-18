@@ -117,10 +117,13 @@ async function seed(db: Db, embed: Embedder, corpus: Corpus): Promise<Map<string
     );
     uuidToFixture.set(row.id, m.id);
   }
+  // uuidToFixture maps uuid → fixture id; edges reference fixture ids, so invert.
+  const fixtureToUuid = new Map<string, string>();
+  for (const [uuid, fixture] of uuidToFixture) fixtureToUuid.set(fixture, uuid);
   for (const e of corpus.edges) {
     await db.query(
       "INSERT INTO memory_edges (from_id, to_memory_id, kind) VALUES ($1, $2, 'related')",
-      [uuidToFixture.get(e.from), uuidToFixture.get(e.to)],
+      [fixtureToUuid.get(e.from), fixtureToUuid.get(e.to)],
     );
   }
   return uuidToFixture;
