@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { KoshaConfig } from "./config";
 import { vectorLiteral, type Db } from "./db";
 import type { Embedder } from "./embed";
@@ -95,10 +96,17 @@ export async function remember(deps: RememberDeps, input: RememberInput): Promis
 
   return db.transaction(async (tx) => {
     const inserted = await tx.query<{ id: string }>(
-      `INSERT INTO memories (entity_id, category, content, embedding, provenance)
-       VALUES ($1, $2, $3, $4::vector, $5::jsonb)
+      `INSERT INTO memories (entity_id, category, content, embedding, provenance, content_hash)
+       VALUES ($1, $2, $3, $4::vector, $5::jsonb, $6)
        RETURNING id`,
-      [entityId, category, content, vectorLiteral(vector), JSON.stringify(provenance)],
+      [
+        entityId,
+        category,
+        content,
+        vectorLiteral(vector),
+        JSON.stringify(provenance),
+        createHash("sha256").update(content).digest("hex"),
+      ],
     );
     const id = inserted[0].id;
     if (supersedeIds.length === 0) return { action: "inserted" as const, id };
