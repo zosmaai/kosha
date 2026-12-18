@@ -25,9 +25,10 @@
 
 Extracted candidates from connectors/ingest/backfill go through **`captureTurns` (`src/capture.ts`)**: validate → **store nothing on validator absence/failure** (fail-closed) → remember.
 
-**B1 extends `captureTurns` in two ways:**
+**B1 extends `captureTurns` in three ways:**
 1. **Accepts plain text + provenance** (not just `{role, text}` turns), so non-turn sources (Gmail items, Drive docs) use the same path without double-distilling. **Long text is chunked internally** (reuse `chunkText`), so callers never chunk.
 2. **Three-way outcome report:** `stored` / `rejected` (validator ran and said no) / `unvalidated` (validator absent or outage). Backfill marks `unvalidated` files **failed and keeps them for retry** — it must never record an outage file as processed, because `nightly-sweep.sh --cleanup` would delete it (permanent data loss). Today's backfill already keeps validator-throw files; the migration must preserve that.
+3. **Builds the chat-LLM fallback validator** (owner decision above) as part of the validator resolution.
 
 **B1 migrates `scripts/backfill.ts` onto `captureTurns`.**
 
@@ -61,7 +62,7 @@ Implement per root cause: thresholds, weights, query understanding, rerank.
 ### B1. Schema + ingest pipeline
 - **Atomic insights = rows in the existing `memories` table** (categories fact/lesson/howto preserved). No new insight table.
 - **Source packets: reuse the existing `backfilled_files` table** (sha256, session_id, entity) as the provenance record; extend columns as needed. No raw content (firehose invariant).
-- **Link edges:** new table connecting memories. Types: `related`, `derives-from` only — **supersession stays the `memories.superseded_by` column** (single source of truth; no `supersedes` edge type). **Edge creation rule (defined here, because B2's link-chain depends on it):** extraction emits `derives-from` (insight → source packet) for every stored insight, and `related` (insight ↔ insight) between insights extracted from the same source whose embeddings cosine ≥ 0.8.
+- **Link edges:** new table connecting memories, with explicit endpoint columns: `related` is memory→memory; `derives-from` is memory→packet (a `backfilled_files` row). Types: `related`, `derives-from` only — **supersession stays the `memories.superseded_by` column** (single source of truth; no `supersedes` edge type). **Edge creation rule (defined here, because B2's link-chain depends on it):** extraction emits `derives-from` (insight → source packet) for every stored insight, and `related` (insight ↔ insight) between insights extracted from the same source whose embeddings cosine ≥ 0.8.
 - **`captureTurns` extension + backfill migration** (see gated ingest path above).
 - **Topic map: dropped from v1.** Grouping by entity+category duplicates the existing `memories_scope` index and adds nothing as a recall path. Revisit if a real topic signal emerges.
 *Done = a backfilled session produces linked, curated insights in Postgres via `captureTurns` (fail-closed on validator absence; outage files kept for retry), with provenance rows and `derives-from`/`related` edges, no raw content stored.*
@@ -117,9 +118,9 @@ Thresholds, rerank on/off, judge endpoint/model, entity scoping — the A2 knobs
 ### E1. Backup/restore subsystem
 - **Supported deployment: self-hosted Postgres only** (the compose `pgvector/pgvector:0.8.7-pg18-trixie` image). Managed Postgres (RDS/Neon) unsupported in v1 — documented.
 - **Tooling: WAL-G sidecar container** — streams WAL from the separate container over replication (`wal-g wal-receive`); the DB data volume is mounted into the sidecar for base backups. pgBackRest rejected: its `archive_command` needs the binary inside the DB container, breaking the sidecar isolation.
-- **Replication prerequisites (E1 builds these):** `pg_hba` entry for `replication` + an upgrade step for existing installs (pg_hba lives inside the data volume); a dedicated REPLICATION role (not the `brain` superuser); `max_slot_wal_keep_size` so a dead sidecar's slot can't fill the disk.
+- **Replication prerequisites (E1 builds these):** `pg_hba` entry for `replication` + a **documented runbook command** for existing installs (the file lives inside the db data volume, which the app service cannot edit — the runbook step is a manual `docker compose exec` edit + reload); a dedicated REPLICATION role (not the `brain` superuser); `max_slot_wal_keep_size` so a dead sidecar's slot can't fill the disk.
 - **RPO:** state a target (default ≤ 5 min) via `archive_timeout` or a periodic `pg_switch_wal()` — a low-write DB fills 16 MB segments slowly, so the newest data could sit in an unshipped segment otherwise.
-- **Restore mechanism (no Docker socket anywhere):** a **custom `db-restore` image (pgvector + wal-g layer)** pre-declared in compose on another port. Its entrypoint waits for a marker file on a shared volume; on marker: `wal-g backup-fetch` into its volume, write `recovery.signal` + `restore_command` reading WAL the sidecar staged into the same shared volume, then start. PITR works on a whole cluster; it cannot restore into a database inside the live cluster.
+- **Restore mechanism (no Docker socket anywhere):** a **custom `db-restore` image (pgvector + wal-g layer)** pre-declared in compose on another port. Its entrypoint waits for a marker file on a shared volume; on marker: `wal-g backup-fetch` into its volume, write `recovery.signal` + `restore_command` reading WAL the sidecar staged into the same shared volume, then start. **The marker/control API passes `recovery_target_time` (or LSN) for PITR** — staging WAL alone only recovers to end-of-staged-WAL. **Destination creds + master key are handed to `db-restore`** (from the sidecar, which decrypts via D0) — required after DB loss, when the app's store is gone. PITR works on a whole cluster; it cannot restore into a database inside the live cluster.
 - **Sidecar control API:** authenticated (token), reachable on the compose network only; dashboard → sidecar API → stages WAL + marker → db-restore fetches and starts.
 - **Post-restore side instance:** exposed on its port for inspection; export via E3; **cutover is a manual runbook** (dashboard never destroys live data; in-place PITR is runbook-only).
 - Retention policy; PITR targets; documented restore recipe incl. DR (offline master-key + creds copy per D0).
@@ -133,7 +134,7 @@ Schedule, destination, retention, backup list, restore-to-any-point picker (trig
 ### E3. Export/import + append-only guarantee
 - Full JSONL/markdown export per entity; import path.
 - **Import: keep original UUIDs** (re-keying would break `superseded_by` chains); dedupe on (entity, content_hash) among **active** rows only (a superseded memory with identical text must not block a new active one — requires a new `content_hash` column); never update; re-embed on import; provenance preserved. Import does not re-judge (documented exception).
-- **No hard deletes** (contradicts supersede-only): deletions from source systems tombstone via supersession. **Redaction step (admin-only):** a leaked secret or personal data is erased by superseding the memory with a `[redacted]` tombstone — the only erasure mechanism; audit trail verifies provenance on every row. *(Owner's risk decision flagged at spec review: redaction vs accept-no-erasure.)*
+- **No hard deletes** (contradicts supersede-only): deletions from source systems tombstone via supersession. **Redaction step (admin-only):** a leaked secret or personal data is erased from the **active view** by superseding the memory with a `[redacted]` tombstone — recall and the dashboard never surface the original. **Known limitation (honest):** the original content remains in the DB row and in backups until retention expires; this does NOT conflict with append-only (content is never overwritten), and true byte-level erasure would require breaking append-only — explicitly rejected. Audit trail verifies provenance on every row.
 - Automates E2's restore drill in CI.
 *Chain: E1 → E2 → E3.*
 
