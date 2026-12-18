@@ -1,0 +1,26 @@
+name: publish-pi
+
+# Publishes connectors/pi as @zosmaai/kosha to npm on tag push: pi-v0.1.0 etc.
+# Requires repo secret NPM_TOKEN (zosmaai npm automation token, read/write).
+on:
+  push:
+    tags:
+      - "pi-v*"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: typecheck
+        working-directory: connectors/pi
+        run: npm ci && npx tsc --noEmit
+      - name: publish
+        working-directory: connectors/pi
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
