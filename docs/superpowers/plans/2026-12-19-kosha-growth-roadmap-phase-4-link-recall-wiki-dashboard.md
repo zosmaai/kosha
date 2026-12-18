@@ -78,7 +78,7 @@ No migration, no new page, no new route.
 - Modify: `src/recall.ts`
 - Test: `tests/recall.test.ts`
 
-- [ ] **Step 1: Update the test helper and write failing tests**
+- [x] **Step 1: Update the test helper and write failing tests**
 
 In `tests/recall.test.ts`, the existing `dbWith` helper would feed hit-shaped rows into the new edge query. Route edges away explicitly, and add the traversal tests. Replace the helper:
 
@@ -141,12 +141,12 @@ it("keeps fused results when link traversal fails", async () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/recall.test.ts`
 Expected: the three new tests FAIL (no traversal — neighbor `c` never appears; the filter test throws on missing `db.calls` entries or mismatched SQL). Existing tests still pass.
 
-- [ ] **Step 3: Implement traversal in `src/recall.ts`**
+- [x] **Step 3: Implement traversal in `src/recall.ts`**
 
 Add the constants and helpers after `RERANK_POOL`:
 
@@ -242,12 +242,12 @@ async function resolveChains(_db: Db, rows: LinkedRow[], _filters: { sql: string
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/recall.test.ts`
 Expected: all pass, including the six pre-existing tests (the `dbWith` edge routing keeps them unchanged).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/recall.ts tests/recall.test.ts
@@ -262,7 +262,7 @@ git commit -m "feat(recall): fold related-edge neighbors of top hits into fusion
 - Modify: `src/recall.ts` (replace the Task 1 stub)
 - Test: `tests/recall.test.ts`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Add to `describe("recall", ...)`:
 
@@ -321,12 +321,12 @@ it("never mutates edges or memories during traversal", async () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/recall.test.ts`
 Expected: the three new tests FAIL (the Task 1 stub drops superseded rows instead of resolving chains; the cycle test fails because the stub has no cycle guard).
 
-- [ ] **Step 3: Replace the stub with real chain resolution**
+- [x] **Step 3: Replace the stub with real chain resolution**
 
 In `src/recall.ts`, add near the top (after `LINK_SEEDS`):
 
@@ -378,12 +378,12 @@ async function resolveChains(
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/recall.test.ts`
 Expected: all pass. Then run the full root suite: `npx vitest run` — all green.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/recall.ts tests/recall.test.ts
@@ -398,7 +398,7 @@ git commit -m "feat(recall): resolve supersession chains at query time in traver
 - Modify: `web/src/lib/mcp-format.ts`
 - Test: `web/src/lib/mcp-format.test.ts`
 
-- [ ] **Step 1: Update the failing test**
+- [x] **Step 1: Update the failing test**
 
 In `web/src/lib/mcp-format.test.ts`, the `formatRecall` expectation becomes (id inline in the tuple):
 
@@ -416,12 +416,12 @@ In `web/src/lib/mcp-format.test.ts`, the `formatRecall` expectation becomes (id 
   });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npm test -w web -- mcp-format`
 Expected: FAIL — expected string contains `, m1)` which the current format lacks.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `web/src/lib/mcp-format.ts`, `formatRecall`, change the line template:
 
@@ -431,12 +431,12 @@ In `web/src/lib/mcp-format.ts`, `formatRecall`, change the line template:
 
 (The REST `/api/recall` route already returns ids in JSON; this closes the MCP-text gap so agents can cite the memory a hit — including link-chain hits — came from.)
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npm test -w web -- mcp-format`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/lib/mcp-format.ts web/src/lib/mcp-format.test.ts
@@ -452,7 +452,7 @@ git commit -m "feat(recall): cite the memory id in formatted recall results (B2)
 - Modify: `tests/bench-corpus.test.ts`
 - Modify: `scripts/bench.ts`
 
-- [ ] **Step 1: Add edges to the fixture and a failing validation test**
+- [x] **Step 1: Add edges to the fixture and a failing validation test**
 
 In `tests/fixtures/bench-corpus.json`, add an `"edges"` key after `"memories"` (before `"queries"`):
 
@@ -489,7 +489,7 @@ Add the test:
   });
 ```
 
-- [ ] **Step 2: Run the fixture test**
+- [x] **Step 2: Run the fixture test**
 
 Run: `npx vitest run tests/bench-corpus.test.ts`
 Expected: PASS — this test validates the fixture data added in Step 1 (data tasks have no failing-first surface). The implementation gap it exposes is the missing seeding, confirmed next:
@@ -497,7 +497,7 @@ Expected: PASS — this test validates the fixture data added in Step 1 (data ta
 Run: `grep -n "memory_edges" scripts/bench.ts`
 Expected: no output — the bench never seeds edges. Step 3 closes that gap; Task 5's bench run is the end-to-end check.
 
-- [ ] **Step 3: Seed edges in `scripts/bench.ts`**
+- [x] **Step 3: Seed edges in `scripts/bench.ts`**
 
 Extend the `Corpus` interface:
 
@@ -528,12 +528,12 @@ Update the seeded log line in `main()`:
 
 And record coverage in `bench-results/latest.json` — add `edges: corpus.edges.length,` next to `k: K,` in the `writeFileSync` object.
 
-- [ ] **Step 4: Run unit tests**
+- [x] **Step 4: Run unit tests**
 
 Run: `npx vitest run tests/bench-corpus.test.ts tests/bench-metrics.test.ts`
 Expected: PASS (fixture validates; metrics untouched).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tests/fixtures/bench-corpus.json tests/bench-corpus.test.ts scripts/bench.ts
@@ -546,7 +546,7 @@ git commit -m "feat(bench): seed related edges into the A3 corpus (link-path cov
 
 **Files:** none (verification only; `bench-results/` is gitignored).
 
-- [ ] **Step 1: Run the bench**
+- [x] **Step 1: Run the bench**
 
 Per spec §A3, the bench runs on devserver (tailnet endpoints; GitHub-hosted runners cannot reach them). Required env: `KOSHA_BENCH_DSN` (name must contain "bench"), `KOSHA_ENDPOINT`, `KOSHA_EMBEDDING_MODEL=embeddinggemma-2`, `KOSHA_EMBEDDING_DIM=768`, `KOSHA_DECISION_ENDPOINT` (base includes `/v1`), optionally `KOSHA_JUDGE_MODEL` / `KOSHA_LLM_MODEL` (recorded).
 
@@ -558,11 +558,11 @@ npm run bench
 
 Expected: report table with all four arms; **no `LEAK:` markers**; the seeded line shows `3 edges`; recall@5 / noise / precision show **no new regression vs the pre-change baseline** (Context section — capture it before Task 1). Traversal now runs inside every arm's recall calls (seeds > 0 → edge query; the unscoped filter join is conditional, so it cannot silently disable itself).
 
-- [ ] **Step 2: Record actuals**
+- [x] **Step 2: Record actuals**
 
 Paste the arm table and the baseline table into the PR description (bench-results/latest.json is gitignored). The precision@5 column is expected to miss the 0.90 floor on non-threshold arms — that is the documented fixture cap (`docs/recall-audit.md`: "the precision column is expected to miss 0.90 on non-threshold arms"), not a link-path failure; Phase 2 owns the floor and the gate. If recall/noise regress vs baseline: lower `LINK_SEEDS` — the only in-scope knob; the Phase-2 threshold config does not exist on this branch, so do not invent it. If the precision gate itself is required for the phase claim, this worktree must first be rebased onto `phase-2-recall-relevance-fix` (its existing precision failure is the query-understanding gap, not a link-traversal tuning target).
 
-- [ ] **Step 3: Commit (if any fixture/knob adjustment was needed)**
+- [x] **Step 3: Commit (if any fixture/knob adjustment was needed)**
 
 ```bash
 git add -A && git commit -m "fix(bench): <adjustment> after A3 re-run"
@@ -580,7 +580,7 @@ git add -A && git commit -m "fix(bench): <adjustment> after A3 re-run"
 - Modify: `web/src/lib/graph.test.ts`
 - Modify: `web/src/components/graph-card.tsx`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 In `web/src/lib/graph.test.ts`, add to the existing `describe("buildGraphData", ...)` (the file's fixtures: `entities` e1/e2, `memories` m1/m2/m3 where m2 is superseded→m3, and `all = { entity: "", categories: ["fact","lesson","howto"], activeOnly: false }`):
 
@@ -602,12 +602,12 @@ In `web/src/lib/graph.test.ts`, add to the existing `describe("buildGraphData", 
   });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npm test -w web -- graph.test`
 Expected: FAIL — `edges` is not a known property / links never contain `related`.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `web/src/lib/graph.ts` — add the type and the loop (after the supersede-edge loop, before `return`):
 
@@ -665,12 +665,12 @@ In the `graph` useMemo, pass edges (buildGraphData filters by included endpoints
 
 (`graph-canvas.tsx` needs no change: non-supersede links already get default styling.)
 
-- [ ] **Step 4: Run tests + typecheck**
+- [x] **Step 4: Run tests + typecheck**
 
 Run: `npm test -w web -- graph.test && npm run typecheck`
 Expected: PASS; typecheck clean (route + card compile).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/app/api/graph/route.ts web/src/lib/graph.ts web/src/lib/graph.test.ts web/src/components/graph-card.tsx
@@ -686,7 +686,7 @@ git commit -m "feat(web): show related memory edges in the graph (B3)"
 - Create: `web/src/lib/curation.test.ts`
 - Modify: `web/src/app/graph/page.tsx`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Create `web/src/lib/curation.test.ts` (fakePool pattern from `directory.test.ts`):
 
@@ -727,12 +727,12 @@ describe("curationStats", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npm test -w web -- curation`
 Expected: FAIL — module `./curation` does not exist.
 
-- [ ] **Step 3: Implement `web/src/lib/curation.ts`**
+- [x] **Step 3: Implement `web/src/lib/curation.ts`**
 
 ```ts
 import type pg from "pg";
@@ -777,12 +777,12 @@ export async function curationStats(pool: Pick<pg.Pool, "query">) {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npm test -w web -- curation`
 Expected: PASS.
 
-- [ ] **Step 5: Add the panel to `web/src/app/graph/page.tsx`**
+- [x] **Step 5: Add the panel to `web/src/app/graph/page.tsx`**
 
 Import and fetch — add to the imports:
 
@@ -872,12 +872,12 @@ Insert this card between the `mt-4 grid gap-4 lg:grid-cols-3` div (Composition/E
 
 (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `Card`, `CardHeader`, `CardContent`, `CardTitle` are already imported in the page.)
 
-- [ ] **Step 6: Run tests + typecheck**
+- [x] **Step 6: Run tests + typecheck**
 
 Run: `npm test -w web && npm run typecheck`
 Expected: PASS; typecheck clean.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add web/src/lib/curation.ts web/src/lib/curation.test.ts web/src/app/graph/page.tsx
@@ -891,19 +891,19 @@ git commit -m "feat(web): curation panel — superseded chains, orphans, per-sou
 **Files:**
 - Modify: this plan file (checkboxes)
 
-- [ ] **Step 1: Full test suite + typecheck**
+- [x] **Step 1: Full test suite + typecheck**
 
 Run: `npm test && npm run typecheck`
 Expected: all green (root vitest + web vitest + both typechecks).
 
-- [ ] **Step 2: Confirm phase-boundary health**
+- [x] **Step 2: Confirm phase-boundary health**
 
 - No schema/migration changes (`git diff main -- src/schema.sql scripts/migrate.ts` is empty).
 - Recall degrades safely: traversal is wrapped in try/catch; `npx vitest run tests/recall.test.ts` covers the failure path.
 - Dashboard additive: `/api/graph` gained a key; overview page gained a card; no route removed.
 - Bench: `npm run bench` record from Task 5 in the PR description.
 
-- [ ] **Step 3: Mark this plan's steps complete and commit**
+- [x] **Step 3: Mark this plan's steps complete and commit**
 
 Flip every `- [ ]` to `- [x]` in this file, then:
 
