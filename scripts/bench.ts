@@ -66,12 +66,17 @@ const brokenEmbed: Embedder = async (): Promise<number[]> => {
 /** Refuse to truncate anything that is not provably bench-owned. */
 async function assertBenchDb(db: Db): Promise<void> {
   const [row] = await db.query<{ name: string }>("SELECT current_database() AS name");
-  if (row.name.includes("bench")) return;
+  if (!row.name.includes("bench")) {
+    throw new Error(`refusing: "${row.name}" is not a bench-owned database (name must include "bench")`);
+  }
+  // Fresh bench DB: no tables yet, nothing to truncate — seed() creates bench-owned rows.
+  const [tbl] = await db.query<{ reg: string | null }>("SELECT to_regclass('public.memories') AS reg");
+  if (!tbl?.reg) return;
   const machines = await db.query<{ machine: string | null }>(
     "SELECT DISTINCT provenance->>'machine' AS machine FROM memories",
   );
   if (machines.some((m) => m.machine !== "bench")) {
-    throw new Error(`refusing to truncate "${row.name}": not named *bench* and it holds non-bench memories`);
+    throw new Error(`refusing to truncate "${row.name}": it holds non-bench memories`);
   }
 };
 
@@ -130,7 +135,6 @@ async function main(): Promise<void> {
   const env = process.env;
   const benchDsn = env.KOSHA_BENCH_DSN;
   if (!benchDsn) throw new Error("KOSHA_BENCH_DSN is required (a bench-owned database; never the live DSN)");
-  if (env.KOSHA_DSN && benchDsn === env.KOSHA_DSN) throw new Error("KOSHA_BENCH_DSN must not equal KOSHA_DSN (live DB protection)");
   const endpoint = env.KOSHA_ENDPOINT;
   const embeddingModel = env.KOSHA_EMBEDDING_MODEL;
   const embeddingDim = Number(env.KOSHA_EMBEDDING_DIM);
@@ -146,12 +150,13 @@ async function main(): Promise<void> {
   const supersededIds = new Set(corpus.memories.filter((m) => m.superseded_by !== null).map((m) => m.id));
 
   const db = createDb(benchDsn);
+  // Guard BEFORE any DDL/migrations: a misconfigured DSN must never touch another database.
+  await assertBenchDb(db);
   // schema.sql's agent_tokens references "user"(id) — a Better Auth table the app
   // image creates via `auth migrate` before npm run migrate. A bench-owned DB has
   // no auth migrations; the shim satisfies the FK (the bench never uses agent_tokens).
   await db.query('CREATE TABLE IF NOT EXISTS "user" (id text PRIMARY KEY)');
   await runMigrations(db, embeddingDim);
-  await assertBenchDb(db);
   const embed = createEmbedder({ endpoint, embeddingModel, embeddingDim });
   // 60s matches the production service env; the 3s codebase default aborts the
   // 20-question judge call (~4s) and silently degrades the full arm to RRF order.
