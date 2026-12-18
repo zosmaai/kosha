@@ -51,8 +51,8 @@ describe("formatRecall", () => {
     ]);
     expect(text).toBe(
       "2 memories:\n" +
-        "- [fact] (arjun, 2026-12-01) Books close on the 5th.\n  session: s-1\n" +
-        "- [lesson] (pm-agent, 2026-12-01) Do not rebase shared branches.",
+        "- [fact] (arjun, 2026-12-01, m1) Books close on the 5th.\n  session: s-1\n" +
+        "- [lesson] (pm-agent, 2026-12-01, m2) Do not rebase shared branches.",
     );
   });
 });

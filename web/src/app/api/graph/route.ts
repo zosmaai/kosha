@@ -33,7 +33,11 @@ export async function GET(request: Request) {
       query.activeOnly,
       perEntityCap(query.limit, entities.length),
     ]);
-    return json({ entities, memories, generated_at: new Date().toISOString() });
+    // derives-from edges target packets, not memory nodes; the canvas shows related only
+    const edges = await db.query<{ from_id: string; to_memory_id: string }>(
+      "SELECT from_id, to_memory_id FROM memory_edges WHERE kind = 'related'",
+    );
+    return json({ entities, memories, edges, generated_at: new Date().toISOString() });
   } catch (error) {
     return errorResponse(error);
   }

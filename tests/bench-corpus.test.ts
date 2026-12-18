@@ -5,6 +5,7 @@ interface Fixture {
   company: string;
   entities: { name: string; kind: string; bio: string }[];
   memories: { id: string; entity: string; category: string; content: string; superseded_by: string | null }[];
+  edges: { from: string; to: string }[];
   queries: { query: string; entity?: string; relevant: string[]; noise: string[] }[];
 }
 
@@ -46,6 +47,19 @@ describe("bench corpus fixture", () => {
       expect(q.relevant.length).toBeGreaterThan(0);
       for (const id of [...q.relevant, ...q.noise]) expect(ids.has(id)).toBe(true);
       expect(q.relevant.filter((id) => q.noise.includes(id))).toEqual([]);
+    }
+  });
+
+  it("links only known, distinct memories without duplicate pairs", () => {
+    const ids = new Set(corpus.memories.map((m) => m.id));
+    const seen = new Set<string>();
+    for (const e of corpus.edges) {
+      expect(ids.has(e.from)).toBe(true);
+      expect(ids.has(e.to)).toBe(true);
+      expect(e.from).not.toBe(e.to);
+      const pair = [e.from, e.to].sort().join("|");
+      expect(seen.has(pair)).toBe(false);
+      seen.add(pair);
     }
   });
 });

@@ -41,4 +41,20 @@ describe("buildGraphData", () => {
     const { links } = buildGraphData({ entities, memories }, { ...all, activeOnly: true, categories: ["fact", "lesson", "howto"] });
     expect(links.every((l) => l.kind === "belongs")).toBe(true);
   });
+
+  it("adds related links when both endpoints are included", () => {
+    const { links } = buildGraphData(
+      { entities, memories, edges: [{ from_id: "m1", to_memory_id: "m3" }] },
+      all,
+    );
+    expect(links).toContainEqual({ source: "mem:m1", target: "mem:m3", kind: "related" });
+  });
+
+  it("hides related links when an endpoint is filtered out", () => {
+    const { links } = buildGraphData(
+      { entities, memories, edges: [{ from_id: "m2", to_memory_id: "m3" }] },
+      { ...all, activeOnly: true },
+    );
+    expect(links.some((l) => l.kind === "related")).toBe(false);
+  });
 });

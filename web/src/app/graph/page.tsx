@@ -8,6 +8,7 @@ import { Shell } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { curationStats } from "@/lib/curation";
 import { entityColors } from "@/lib/graph";
 import { getPool } from "@/lib/pool";
 import { getUser } from "@/lib/session";
@@ -37,7 +38,7 @@ export default async function OverviewPage() {
   if (!user) redirect("/?callbackURL=/graph");
 
   const pool = getPool();
-  const [{ rows: totals }, { rows: recent }, { rows: entities }, { rows: activity }] = await Promise.all([
+  const [{ rows: totals }, { rows: recent }, { rows: entities }, { rows: activity }, curation] = await Promise.all([
     pool.query<Counts>(
       `SELECT (SELECT count(*) FROM memories WHERE status = 'active')::int AS memories,
               (SELECT count(*) FROM entities)::int AS entities,
@@ -69,6 +70,7 @@ export default async function OverviewPage() {
       `SELECT (created_at AT TIME ZONE 'UTC')::date::text AS d, count(*)::int AS n
          FROM memories WHERE created_at > now() - interval '31 days' GROUP BY 1`,
     ),
+    curationStats(getPool()),
   ]);
 
   const colors = entityColors(entities);
@@ -164,6 +166,70 @@ export default async function OverviewPage() {
         <EntityBreakdown entities={entities} colors={colors} />
         <ActivityBars rows={activity} />
       </div>
+
+      <Card className="mt-4 gap-0 py-0">
+        <CardHeader className="flex items-center justify-between border-b border-border px-4 py-2.5">
+          <CardTitle className="text-[9px] font-medium tracking-[0.2em] text-muted-foreground/80 uppercase">
+            Curation
+          </CardTitle>
+          <span className="text-[10px] text-muted-foreground/60">
+            {curation.orphans.toLocaleString("en")} unlinked · {curation.superseded.length.toLocaleString("en")} superseded
+          </span>
+        </CardHeader>
+        <CardContent className="grid gap-6 px-4 py-5 lg:grid-cols-3">
+          <div>
+            <p className="mb-2 text-[12px] text-muted-foreground">Superseded chains</p>
+            {curation.superseded.length === 0 ? (
+              <p className="text-[12px] text-muted-foreground/70">Nothing superseded yet.</p>
+            ) : (
+              <ul className="flex flex-col gap-1.5">
+                {curation.superseded.map((row) => (
+                  <li key={row.id} className="text-[12px] leading-relaxed">
+                    {row.content.slice(0, 80)}
+                    <span className="ml-1.5 text-muted-foreground/70">
+                      → {row.successor_status ?? "dangling"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div>
+            <p className="mb-2 text-[12px] text-muted-foreground">Orphan insights</p>
+            <p className="font-display text-[24px] leading-none">{curation.orphans.toLocaleString("en")}</p>
+            <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted-foreground/70">
+              Active memories with no related or derives-from links yet.
+            </p>
+          </div>
+          <div>
+            <p className="mb-2 text-[12px] text-muted-foreground">Per-source ingest</p>
+            {curation.sources.length === 0 ? (
+              <p className="text-[12px] text-muted-foreground/70">No backfilled sources yet.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="pl-0 text-[9px] tracking-[0.16em] uppercase">Entity</TableHead>
+                    <TableHead className="text-right text-[9px] tracking-[0.16em] uppercase">Files</TableHead>
+                    <TableHead className="text-right text-[9px] tracking-[0.16em] uppercase">Stored</TableHead>
+                    <TableHead className="pr-0 text-right text-[9px] tracking-[0.16em] uppercase">Failed</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {curation.sources.map((row) => (
+                    <TableRow key={row.entity}>
+                      <TableCell className="pl-0 text-[12px]">{row.entity}</TableCell>
+                      <TableCell className="text-right font-mono text-[11px] tabular-nums">{row.files}</TableCell>
+                      <TableCell className="text-right font-mono text-[11px] tabular-nums">{row.inserted}</TableCell>
+                      <TableCell className="pr-0 text-right font-mono text-[11px] tabular-nums">{row.failed}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       <Card className="mt-4 gap-0 py-0">
         <CardHeader className="flex items-center justify-between border-b border-border px-4 py-2.5">

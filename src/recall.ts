@@ -11,6 +11,86 @@ const SELECT_COLUMNS = `m.id, m.content, m.category, e.name AS entity, m.created
 /** Hits beyond the pool are appended after the reranked ones, in RRF order. */
 export const RERANK_POOL = 20;
 
+/** Link traversal (spec §B2): the top fused hits seed related-edge expansion;
+ *  neighbors rejoin the fusion as a third list so they compete on rank. */
+export const LINK_SEEDS = 5;
+
+/** Supersession chains resolve within this many hops (cycle + runaway guard). */
+const CHAIN_MAX_HOPS = 10;
+
+const LINK_COLUMNS = `${SELECT_COLUMNS}, m.status, m.superseded_by`;
+
+type LinkedRow = MemoryHit & { status: string; superseded_by: string | null };
+
+/** All-status fetch by id under the caller's filters: traversal must see
+ *  superseded rows so chains can be resolved at query time. The filter clause is
+ *  joined conditionally — an unscoped query leaves `filters.sql` empty. */
+async function fetchLinked(db: Db, ids: string[], filters: { sql: string; params: unknown[] }): Promise<LinkedRow[]> {
+  return db.query<LinkedRow>(
+    `SELECT ${LINK_COLUMNS}
+     FROM memories m JOIN entities e ON e.id = m.entity_id
+     WHERE m.id = ANY($1::uuid[])${filters.sql ? ` AND ${filters.sql}` : ""}`,
+    [ids, ...filters.params],
+  );
+}
+
+/** related edges are undirected, stored in canonical order: the neighbor is the
+ *  endpoint that is not a seed. An edge between two seeds yields no neighbor. */
+async function neighborIds(db: Db, seeds: string[]): Promise<string[]> {
+  const rows = await db.query<{ from_id: string; to_memory_id: string }>(
+    `SELECT from_id, to_memory_id FROM memory_edges
+     WHERE kind = 'related' AND (from_id = ANY($1::uuid[]) OR to_memory_id = ANY($1::uuid[]))
+     ORDER BY from_id, to_memory_id`,
+    [seeds],
+  );
+  const seedSet = new Set(seeds);
+  const out: string[] = [];
+  for (const row of rows) {
+    const other = seedSet.has(row.from_id) ? row.to_memory_id : row.from_id;
+    if (!seedSet.has(other) && !out.includes(other)) out.push(other);
+  }
+  return out;
+}
+
+/**
+ * Supersession at query time (spec §B2): follow `superseded_by` chains to the
+ * active truth. Superseded rows are never results and never traversal hubs;
+ * chains are bounded and cycle-safe via `seen`. Reads only — edges and rows are
+ * never mutated (append-only invariant).
+ */
+async function resolveChains(
+  db: Db,
+  rows: LinkedRow[],
+  filters: { sql: string; params: unknown[] },
+): Promise<MemoryHit[]> {
+  const out: MemoryHit[] = [];
+  const seen = new Set<string>();
+  let current = rows;
+  for (let hop = 0; hop < CHAIN_MAX_HOPS; hop += 1) {
+    const pending: string[] = [];
+    for (const row of current) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      if (row.status === "active") {
+        out.push({
+          id: row.id,
+          category: row.category,
+          content: row.content,
+          entity: row.entity,
+          created_at: row.created_at,
+          provenance: row.provenance,
+        });
+      } else if (row.superseded_by !== null) {
+        pending.push(row.superseded_by);
+      }
+    }
+    if (pending.length === 0) break;
+    current = await fetchLinked(db, pending, filters);
+  }
+  // Rows still unresolved at the hop cap (or dangling) are dropped: recall stays bounded.
+  return out;
+}
+
 export interface RecallDeps {
   db: Db;
   embed: Embedder;
@@ -29,8 +109,12 @@ export interface RecallInput {
 }
 
 /** Filters shared by both searches. `startIndex` is the first free $n. */
-function filterClause(startIndex: number, input: Pick<RecallInput, "entity" | "category" | "kind" | "since">) {
-  const parts = ["m.status = 'active'"];
+function filterClause(
+  startIndex: number,
+  input: Pick<RecallInput, "entity" | "category" | "kind" | "since">,
+  activeOnly = true,
+) {
+  const parts = activeOnly ? ["m.status = 'active'"] : [];
   const params: unknown[] = [];
   let index = startIndex;
   if (input.entity) {
@@ -92,6 +176,26 @@ export async function recall(deps: RecallDeps, input: RecallInput): Promise<Memo
 
   const byId = new Map<string, MemoryHit>();
   for (const list of lists) for (const row of list) byId.set(row.id, row);
+
+  // Link traversal (spec §B2): neighbors of the top fused hits rejoin the fusion
+  // as a third list. Additive and best-effort — a failure keeps the fused results.
+  const seeds = reciprocalRankFusion(lists).slice(0, LINK_SEEDS).map((ranked) => ranked.id);
+  if (seeds.length > 0) {
+    try {
+      const linkFilters = filterClause(2, input, false);
+      const ids = await neighborIds(deps.db, seeds);
+      const rows = ids.length > 0 ? await resolveChains(deps.db, await fetchLinked(deps.db, ids, linkFilters), linkFilters) : [];
+      const fresh: MemoryHit[] = [];
+      for (const row of rows) {
+        if (byId.has(row.id)) continue;
+        byId.set(row.id, row);
+        fresh.push(row);
+      }
+      if (fresh.length > 0) lists.push(fresh);
+    } catch {
+      // additive path: missing links must not drop fused results
+    }
+  }
 
   const hits = reciprocalRankFusion(lists)
     .map((ranked) => byId.get(ranked.id))
