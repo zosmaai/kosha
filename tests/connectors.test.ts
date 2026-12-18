@@ -131,6 +131,30 @@ describe("live memory commands", () => {
     expect(out).toContain("kind=human");
   });
 
+  it("recall honors --limit for manual callers and defaults to 5 for injection", () => {
+    const root = sandbox();
+    expect(run(root, ["recall", "--query", "books", "--limit", "20"])).toContain("limit=20");
+    expect(run(root, ["recall", "--query", "books"])).toContain("limit=5");
+  });
+
+  it("recall slices to --limit for manual callers and to 5 by default", async () => {
+    const root = sandbox();
+    const server = createServer((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ results: Array.from({ length: 20 }, (_, i) => ({ content: `fact ${i}`, category: "fact", entity: "arjun", created_at: "2026-01-01" })) }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    writeFileSync(join(root, ".config", "kosha", "sync.json"), JSON.stringify({ koshaUrl: `http://127.0.0.1:${port}`, token: "t" }));
+    const live = async (args: string[]) =>
+      (await execFileAsync(process.execPath, [ENGINE, ...args], { encoding: "utf8", env: { ...process.env, KOSHA_SYNC_HOME: root } })).stdout;
+    const lines = (out: string) => out.split("\n").filter((l) => l.startsWith("- [")).length;
+    expect(lines(await live(["recall", "--query", "books", "--limit", "20"]))).toBe(20);
+    expect(lines(await live(["recall", "--query", "books"]))).toBe(5); // injection path stays capped
+    server.close();
+  });
+
   it("recall fails open with no output when the server is unreachable", () => {
     const root = sandbox();
     // The sandbox sync.json points at http://x.invalid; there is no URL-override
@@ -172,6 +196,25 @@ describe("live memory commands", () => {
     expect(run(root, ["introduce", "--bio", "x"])).toContain("dry-run PATCH /api/directory/self");
   });
 
+  it("introduce prints the directory entry the person just created", async () => {
+    const root = sandbox();
+    const server = createServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      // The PATCH answer carries the caller's entity; the GET is the directory listing.
+      if (req.method === "PATCH") res.end(JSON.stringify({ entity: "Arjun", bio: "platform" }));
+      else res.end(JSON.stringify({ entities: [{ name: "arjun", kind: "human", bio: "platform", memory_count: 3 }] }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    writeFileSync(join(root, ".config", "kosha", "sync.json"), JSON.stringify({ koshaUrl: `http://127.0.0.1:${port}`, token: "t" }));
+    const { stdout } = await execFileAsync(process.execPath, [ENGINE, "introduce", "--bio", "platform"], {
+      encoding: "utf8",
+      env: { ...process.env, KOSHA_SYNC_HOME: root }, // no DRY_RUN: talk to the local fake server
+    });
+    server.close();
+    expect(stdout).toContain("- arjun (human) — platform — 3 memories");
+  });
 });
 
 describe("claude hook state file", () => {

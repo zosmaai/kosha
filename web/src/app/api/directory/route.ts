@@ -2,9 +2,10 @@ import { headers } from "next/headers";
 import { errorResponse, json } from "@/lib/http";
 import { requireAgent } from "@/lib/agent-auth";
 import { getPool } from "@/lib/pool";
-import { listEntities, setBio } from "@/lib/directory";
+import { koshaDeps } from "@/lib/kosha";
+import { entityKind, listEntities, setBio } from "@/lib/directory";
 import { getUser } from "@/lib/session";
-import { parseBio, BadInput } from "@/lib/validate";
+import { parseBio, str, BadInput } from "@/lib/validate";
 import { normalizeName } from "@kosha/entities";
 
 export async function GET(request: Request) {
@@ -24,10 +25,10 @@ export async function PATCH(request: Request) {
   if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
   try {
     const body = (await request.json()) as Record<string, unknown>;
-    const bio = parseBio(body);
-    const entity = normalizeName(String(body.entity ?? ""));
+    const bio = parseBio(body); // guards non-object bodies (400, not TypeError)
+    const entity = normalizeName(str(body.entity, "entity", 200));
     if (!entity) throw new BadInput("entity is required");
-    await setBio(getPool(), entity, bio);
+    await setBio(getPool(), entity, bio, entityKind(entity, koshaDeps().cfg.agentNames));
     return json({ entity, bio });
   } catch (error) {
     return errorResponse(error);

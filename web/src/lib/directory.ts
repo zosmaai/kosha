@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { normalizeName, type EntityKind } from "@kosha/entities";
 
 type Pool = Pick<pg.Pool, "query">;
 
@@ -23,11 +24,17 @@ export async function listEntities(pool: Pool, q = "") {
   return rows;
 }
 
+/** Same inference resolveEntity uses: a configured agent name is an agent, everyone else a human. */
+export function entityKind(entity: string, agentNames: string[]): EntityKind {
+  const normalized = normalizeName(entity);
+  return agentNames.map(normalizeName).includes(normalized) ? "agent" : "human";
+}
+
 /** Upsert: a first-time introducer without an entities row still gets one. */
-export async function setBio(pool: Pool, entity: string, bio: string) {
+export async function setBio(pool: Pool, entity: string, bio: string, kind: EntityKind = "human") {
   await pool.query(
-    `INSERT INTO entities (kind, name, bio) VALUES ('human', $1, $2)
+    `INSERT INTO entities (kind, name, bio) VALUES ($3, $1, $2)
      ON CONFLICT (name) DO UPDATE SET bio = EXCLUDED.bio`,
-    [entity, bio],
+    [entity, bio, kind],
   );
 }

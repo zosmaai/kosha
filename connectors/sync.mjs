@@ -144,14 +144,17 @@ async function main() {
         if (command === "recall") {
           const query = arg("--query");
           if (!query) process.exit(0);
-          const params = new URLSearchParams({ q: query, rerank: "0", limit: arg("--limit") || "5" });
+          // Injection callers pass no --limit → 5 (the injection cap); manual callers may ask for more.
+          const rawLimit = Number(arg("--limit"));
+          const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : 5;
+          const params = new URLSearchParams({ q: query, rerank: "0", limit: String(limit) });
           for (const key of ["entity", "kind", "category", "since"]) {
             const value = arg(`--${key}`);
             if (value) params.set(key, value);
           }
           const data = await api(cfg, "GET", `/api/recall?${params}`);
           if (!data) return;
-          const hits = (data.results ?? []).slice(0, 5);
+          const hits = (data.results ?? []).slice(0, limit);
           if (hits.length === 0) return;
           const lines = hits.map((hit) => {
             const content = hit.content.length > 200 ? `${hit.content.slice(0, 200)}…` : hit.content;
@@ -182,8 +185,17 @@ async function main() {
         } else if (command === "introduce") {
           const bio = arg("--bio");
           if (!bio) process.exit(0);
-          await api(cfg, "PATCH", "/api/directory/self", { bio });
-          if (!process.env.KOSHA_SYNC_DRY_RUN) console.log(`profile updated: ${bio}`);
+          const res = await api(cfg, "PATCH", "/api/directory/self", { bio });
+          if (!res?.entity) return; // dry-run: the dry-run line already printed
+          // Show the directory entry the person just created — what agents will see.
+          try {
+            const dir = await api(cfg, "GET", `/api/directory?q=${encodeURIComponent(res.entity)}`);
+            const list = dir?.entities ?? [];
+            const entry = list.find((e) => String(e.name).toLowerCase() === String(res.entity).toLowerCase()) ?? list[0];
+            console.log(entry ? `- ${entry.name} (${entry.kind})${entry.bio ? ` — ${entry.bio}` : ""} — ${entry.memory_count} memories` : `profile updated: ${bio}`);
+          } catch {
+            console.log(`profile updated: ${bio}`);
+          }
         }
       } catch { /* fail open: the harness never sees a sync error */ }
       return;
