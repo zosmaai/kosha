@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BadInput, parseRecall, parseRemember } from "./validate";
+import { BadInput, parseCapture, parseRecall, parseRemember } from "./validate";
 
 describe("parseRemember", () => {
   it("accepts a minimal body", () => {
@@ -53,5 +53,35 @@ describe("parseRecall", () => {
     expect(parseRecall(new URL("http://x/api/recall?q=a&rerank=1")).rerank).toBe(true);
     expect(parseRecall(new URL("http://x/api/recall?q=a")).rerank).toBeUndefined();
     expect(() => parseRecall(new URL("http://x/api/recall?q=a&rerank=yes"))).toThrow(BadInput);
+  });
+});
+
+describe("parseCapture", () => {
+  const turn = { role: "user", text: "hello" };
+
+  it("accepts a happy-path body", () => {
+    expect(parseCapture({ turns: [turn], provenance: { machine: "pi", session_id: "s1" } })).toEqual({
+      turns: [turn],
+      provenance: { session_id: "s1", machine: "pi" },
+    });
+  });
+
+  it("rejects more than 20 turns and empty turns", () => {
+    expect(() => parseCapture({ turns: Array.from({ length: 21 }, () => turn) })).toThrow(BadInput);
+    expect(() => parseCapture({ turns: [] })).toThrow(BadInput);
+  });
+
+  it("rejects a bad role", () => {
+    expect(() => parseCapture({ turns: [{ role: "system", text: "x" }] })).toThrow(BadInput);
+  });
+
+  it("rejects oversized text", () => {
+    expect(() => parseCapture({ turns: [{ role: "user", text: "x".repeat(4001) }] })).toThrow(/4000/);
+  });
+
+  it("rejects an oversized session_id and defaults machine", () => {
+    expect(() => parseCapture({ turns: [turn], provenance: { session_id: "s".repeat(201) } })).toThrow(/200/);
+    expect(parseCapture({ turns: [turn] }).provenance.machine).toBe("capture");
+    expect(parseCapture({ turns: [turn], provenance: { session_id: null } }).provenance.session_id).toBeNull();
   });
 });

@@ -61,3 +61,28 @@ export function parseRecall(url: URL): { query: string; entity?: string; categor
   if (rerank && rerank !== "0" && rerank !== "1") throw new BadInput("rerank must be 0 or 1");
   return { query, entity, category, kind: kind as "human" | "agent" | undefined, since, rerank: rerank === "1" ? true : rerank === "0" ? false : undefined, limit };
 }
+
+export function parseCapture(body: Record<string, unknown>): {
+  turns: { role: "user" | "assistant"; text: string }[];
+  provenance: { session_id: string | null; machine: string };
+} {
+  const rawTurns = Array.isArray(body.turns) ? body.turns : null;
+  if (!rawTurns || rawTurns.length === 0 || rawTurns.length > 20) throw new BadInput("turns must be 1..20 items");
+  const turns = rawTurns.map((turn, index) => {
+    const item = turn as Record<string, unknown>;
+    if ((item.role !== "user" && item.role !== "assistant") || typeof item.text !== "string") {
+      throw new BadInput(`turns[${index}] must be {role: user|assistant, text: string}`);
+    }
+    // 4000 is the server-side contract cap. Harness adapters (sync.mjs) already
+    // truncate prompt/reply to 4000 before sending, so this never fires for them.
+    if (item.text.length > 4000) throw new BadInput(`turns[${index}].text must be at most 4000 characters`);
+    return { role: item.role as "user" | "assistant", text: item.text };
+  });
+  const provenance = (body.provenance ?? {}) as Record<string, unknown>;
+  const sessionId =
+    provenance.session_id === null || provenance.session_id === undefined
+      ? null
+      : str(provenance.session_id, "provenance.session_id", 200);
+  const machine = typeof provenance.machine === "string" && provenance.machine ? provenance.machine : "capture";
+  return { turns, provenance: { session_id: sessionId, machine } };
+}
