@@ -90,7 +90,9 @@ starved by globally-ranked results. That structure stays.
   `since` (ISO date, `created_at ≥`), and `rerank=0` — hook recalls skip
   reranking (FTS+vector RRF only) so they stay inside the client's timeout
   budget and don't contend with per-turn capture on the single-slot decision
-  model. Interactive MCP recall keeps rerank.
+  model. MCP recall is unreranked today — `mcp-tools.ts` calls
+  `recall({ db, embed }, args)` with no reranker — and stays that way (no
+  behavior change); rerank is interactive-only (the REST route).
 - Filters mirror onto the MCP `recall` tool schema and `parseRecall` (REST).
 - Not added (YAGNI until an agent asks): provenance/machine filters, sort
   options, exact-match mode.
@@ -109,7 +111,10 @@ node sync.mjs introduce --bio "..."                         → PATCH /api/direc
 ```
 
 Adapters extract the turn themselves and pipe JSON to `capture --stdin` —
-`sync.mjs` has no dependencies and does not parse transcripts. **"Last turn"
+`sync.mjs` has no dependencies and does not parse transcripts. It maps
+`{prompt, reply}` onto the `turns` shape `POST /api/capture` consumes (§1),
+truncating each turn to 4000 characters so the route's cap never fires from
+the harness. **"Last turn"
 means the user prompt + the assistant's final text** (no tool output), the
 same text shape the backfill distiller sees. `recall` enforces a 4s timeout
 and fail-open semantics: on any error it prints nothing and exits 0.
