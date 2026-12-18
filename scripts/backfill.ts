@@ -1,4 +1,4 @@
-import { existsSync, globSync, readFileSync, rmSync } from "node:fs";
+import { globSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { basename } from "node:path";
@@ -6,14 +6,12 @@ import { loadConfig, type KoshaConfig } from "../src/config";
 import { createDb, type Db } from "../src/db";
 import { createDecisionDeps } from "../src/decision-deps";
 import { createEmbedder, type Embedder } from "../src/embed";
+import { captureTurns } from "../src/capture";
+import { linkStored } from "../src/edges";
 import { createDistiller, createJudge, type Distiller, type Judge } from "../src/llm";
 import { remember } from "../src/remember";
-import { chunkText, parseClaudeText, parseOpencodeText, parseSessionText } from "../src/session";
-import type { Category } from "../src/types";
+import { parseClaudeText, parseOpencodeText, parseSessionText } from "../src/session";
 import type { Validator } from "../src/validator";
-
-/** One validate() call per this many candidates (spec §B batch cap). */
-const VALIDATE_BATCH = 10;
 
 /** Known transcript parsers; --format is validated against these. */
 const FORMATS = ["pi", "claude", "opencode"] as const;
@@ -73,7 +71,7 @@ export async function runBackfill(
   let entityId = await resolveEntityId();
 
   // Record what a file yielded; tracking is best-effort and never fails the run.
-  // Returns whether the tracking insert actually landed: cleanup only unlinks
+  // Returns the packet id when the tracking insert landed: cleanup only unlinks
   // files whose tracking succeeded, so a failed insert keeps them for retry.
   const record = async (
     file: string,
@@ -81,19 +79,20 @@ export async function runBackfill(
     sessionId: string | null,
     before: BackfillSummary,
     failed: boolean,
-  ): Promise<boolean> => {
-    if (options.dryRun) return false;
+  ): Promise<string | null> => {
+    if (options.dryRun) return null;
     if (!entityId) entityId = await resolveEntityId();
-    if (!entityId) return false;
+    if (!entityId) return null;
     try {
-      await deps.db.query(
+      const rows = await deps.db.query<{ id: string }>(
         `INSERT INTO backfilled_files (entity_id, sha256, path, session_id, inserted, superseded, duplicate, rejected, failed)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (entity_id, sha256) DO UPDATE SET
            path = EXCLUDED.path, session_id = EXCLUDED.session_id,
            inserted = EXCLUDED.inserted, superseded = EXCLUDED.superseded,
            duplicate = EXCLUDED.duplicate, rejected = EXCLUDED.rejected,
-           failed = EXCLUDED.failed, processed_at = now()`,
+           failed = EXCLUDED.failed, processed_at = now()
+         RETURNING id`,
         [
           entityId,
           sha,
@@ -106,12 +105,12 @@ export async function runBackfill(
           failed,
         ],
       );
+      return rows[0]?.id ?? null;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`tracking failed for ${file}: ${message}`);
-      return false;
+      return null;
     }
-    return true;
   };
 
   for (const file of options.files) {
@@ -136,75 +135,71 @@ export async function runBackfill(
       const parse =
         format === "claude" ? parseClaudeText : format === "opencode" ? parseOpencodeText : parseSessionText;
       const doc = parse(content, basename(file, ".jsonl"));
-      const chunks = chunkText(doc.text);
-      if (chunks.length === 0) {
-        log(`skip ${file}: no transcript text`);
-        const tracked = await record(file, sha, doc.sessionId, before, false);
-        if (options.cleanup && !options.dryRun && tracked) rmSync(file, { force: true });
-        continue;
+      // One write path: captureTurns (gated, three-way outcome). It chunks
+      // internally — callers never chunk (spec §B1).
+      const outcome = await captureTurns(
+        {
+          distill: deps.distill,
+          validate: deps.validate,
+          log,
+          remember: (category, candidate) =>
+            options.dryRun
+              ? (log(`[dry-run] ${category}: ${candidate}`),
+                Promise.resolve({ action: "inserted" as const, id: "dry-run" }))
+              : remember(
+                  {
+                    db: deps.db,
+                    cfg: deps.cfg,
+                    embed: deps.embed,
+                    judge: deps.judge,
+                    // captureTurns only calls remember after the validator
+                    // kept the candidate, so the stamp is always "run".
+                    provenance: {
+                      session_id: doc.sessionId,
+                      machine: options.machine,
+                      cwd: doc.cwd,
+                      model: doc.model,
+                      validation: "run",
+                    },
+                  },
+                  { category, content: candidate, entity: options.entity },
+                ),
+        },
+        { text: doc.text },
+      );
+      for (const result of outcome.stored) {
+        if (result.action === "inserted") summary.inserted += 1;
+        else if (result.action === "superseded") summary.superseded += 1;
+        else if (result.action === "duplicate") summary.duplicates += 1;
+        else summary.rejected += 1;
       }
-
-      let chunkFailed = false;
-      for (const chunk of chunks) {
-        const candidates = await deps.distill(chunk);
-        let validated: { keep: boolean; category: Category; probability: number }[] | undefined;
-        if (deps.validate && candidates.length > 0) {
-          try {
-            for (let i = 0; i < candidates.length; i += VALIDATE_BATCH) {
-              const batch = candidates.slice(i, i + VALIDATE_BATCH);
-              const results = await deps.validate(
-                batch.map((candidate) => ({ category: candidate.category, content: candidate.content })),
-              );
-              validated = (validated ?? []).concat(results);
-            }
-          } catch (error) {
-            summary.failed += 1;
-            chunkFailed = true;
-            const message = error instanceof Error ? error.message : String(error);
-            log(`failed ${file}: validate ${message}`);
-            continue;
-          }
-        }
-        for (const [index, candidate] of candidates.entries()) {
-          const verdict = validated?.[index];
-          if (verdict && !verdict.keep) {
-            summary.rejected += 1;
-            log(`[validate] rejected (${verdict.probability.toFixed(2)}): ${candidate.content}`);
-            continue;
-          }
-          const category = (verdict?.category ?? candidate.category) as Category;
-          if (options.dryRun) {
-            log(`[dry-run] ${category}: ${candidate.content}`);
-            summary.inserted += 1;
-            continue;
-          }
-          const result = await remember(
-            {
-              db: deps.db,
-              cfg: deps.cfg,
-              embed: deps.embed,
-              judge: deps.judge,
-              provenance: {
-                session_id: doc.sessionId,
-                machine: options.machine,
-                cwd: doc.cwd,
-                model: doc.model,
-                // The chunk was validated above (spec §A); remember() honours
-                // the caller's stamp instead of overwriting it.
-                validation: deps.validate ? "run" : "skipped",
-              },
-            },
-            { category, content: candidate.content, entity: options.entity },
-          );
-          if (result.action === "inserted") summary.inserted += 1;
-          else if (result.action === "superseded") summary.superseded += 1;
-          else if (result.action === "duplicate") summary.duplicates += 1;
-          else summary.rejected += 1;
+      summary.rejected += outcome.rejected;
+      // Dry-run previews without gating: with no validator every candidate
+      // would have been stored.
+      if (options.dryRun && !deps.validate) summary.inserted += outcome.unvalidated;
+      // An outage file is never recorded processed: --cleanup would delete it
+      // (permanent data loss). It is recorded failed=true — evidence, and the
+      // NOT-failed skip filter keeps it reprocessable.
+      // With a validator configured, unvalidated > 0 means it did not run — an
+      // outage in dry-run too, not just live (dry-run record() is a no-op).
+      const outage = outcome.unvalidated > 0 && (deps.validate !== undefined || !options.dryRun);
+      if (outage) {
+        summary.failed += 1;
+        log(`failed ${file}: validator did not run — kept for retry`);
+      }
+      const packetId = await record(file, sha, doc.sessionId, before, outage);
+      if (!outage) {
+        try {
+          // remember() never returns rejected here (no internal validator on
+          // this path), so every stored result carries an id; narrow for the type.
+          await linkStored(deps.db, packetId, outcome.stored.flatMap((result) => ("id" in result ? [result.id] : [])));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          log(`link failed for ${file}: ${message}`);
         }
       }
-      if (!chunkFailed) log(`ok ${file}: ${doc.sessionId}`);
-      const tracked = await record(file, sha, doc.sessionId, before, chunkFailed);
-      if (options.cleanup && !options.dryRun && tracked && !chunkFailed) rmSync(file, { force: true });
+      if (!outage) log(`ok ${file}: ${doc.sessionId}`);
+      if (options.cleanup && !options.dryRun && packetId && !outage) rmSync(file, { force: true });
     } catch (error) {
       summary.failed += 1;
       const message = error instanceof Error ? error.message : String(error);

@@ -11,4 +11,15 @@ describe("schema", () => {
     expect(schema).toMatch(/CREATE INDEX IF NOT EXISTS agent_tokens_user/);
     expect(schema).not.toMatch(/upload_tokens/);
   });
+
+  it("declares content_hash on memories", () => {
+    expect(schema).toMatch(/content_hash\s+text/);
+  });
+
+  it("declares the link-edge table with kind checks and unique emission guards", () => {
+    expect(schema).toMatch(/CREATE TABLE IF NOT EXISTS memory_edges \(/);
+    expect(schema).toMatch(/kind\s+text NOT NULL CHECK \(kind IN \('related', 'derives-from'\)\)/);
+    expect(schema).toMatch(/memory_edges_related_uniq/);
+    expect(schema).toMatch(/memory_edges_derives_uniq/);
+  });
 });

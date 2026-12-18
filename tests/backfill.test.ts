@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { runBackfill, type BackfillOptions } from "../scripts/backfill";
 import { FakeDb } from "./fakes";
 import type { KoshaConfig } from "../src/config";
+import type { ValidateItem, ValidateResult, Validator } from "../src/validator";
 
 const cfg: KoshaConfig = {
   dsn: "postgres://unused",
@@ -30,6 +31,9 @@ const goodSession = [
   JSON.stringify({ type: "message", message: { role: "user", content: "how do we close books?" } }),
 ].join("\n");
 
+const keepAll: Validator = async (items: ValidateItem[]) =>
+  items.map((): ValidateResult => ({ keep: true, category: "fact", probability: 0.9 }));
+
 function deps(distilled: { category: "fact" | "lesson" | "howto"; content: string }[], overrides: Partial<{ db: FakeDb }> = {}) {
   const db =
     overrides.db ??
@@ -49,21 +53,26 @@ function deps(distilled: { category: "fact" | "lesson" | "howto"; content: strin
 }
 
 describe("runBackfill", () => {
+  it("stores nothing and fails the file when no validator is configured", async () => {
+    const f = sessionFile("s1.jsonl", goodSession);
+    const { db } = deps([{ category: "fact", content: "a" }]);
+    const summary = await runBackfill({ ...deps([{ category: "fact", content: "a" }]), db }, { files: [f], entity: "arjun", dryRun: false, machine: "omarchy" });
+    expect(summary).toEqual({ inserted: 0, superseded: 0, duplicates: 0, rejected: 0, failed: 1, skipped: 0 });
+    expect(db.calls.some((c) => c.sql.includes("INSERT INTO memories"))).toBe(false);
+  });
+
   it("writes distilled memories with session provenance", async () => {
-    const d = deps([{ category: "howto", content: "Close books on the 5th." }]);
-    const summary = await runBackfill(d, {
-      files: [sessionFile("s1.jsonl", goodSession)],
-      entity: "arjun",
-      dryRun: false,
-      machine: "omarchy",
-    });
-    expect(summary).toEqual({ inserted: 1, superseded: 0, duplicates: 0, rejected: 0, failed: 0, skipped: 0 });
-    const insert = d.db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    const f = sessionFile("s1.jsonl", goodSession);
+    const { db } = deps([{ category: "fact", content: "books close on the 5th" }]);
+    const d = { ...deps([{ category: "fact", content: "books close on the 5th" }]), db, validate: keepAll };
+    const summary = await runBackfill(d, { files: [f], entity: "arjun", dryRun: false, machine: "omarchy" });
+    expect(summary.inserted).toBe(1);
+    const insert = db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
     const provenance = JSON.parse(String(insert?.params?.[4]));
     expect(provenance.session_id).toBe("sess-1");
     expect(provenance.machine).toBe("omarchy");
     expect(provenance.cwd).toBe("/work");
-    expect(provenance.validation).toBe("skipped");
+    expect(provenance.validation).toBe("run");
   });
 
   it("stamps validation run when the chunk was validated", async () => {
@@ -105,6 +114,7 @@ describe("runBackfill", () => {
     let call = 0;
     const d = {
       ...deps([{ category: "fact", content: "a" }, { category: "fact", content: "b" }], { db }),
+      validate: keepAll,
       judge: async () =>
         (call++ === 0 ? { action: "duplicate" as const, id: "old" } : { action: "supersede" as const, ids: ["old"] }),
     };
@@ -223,6 +233,45 @@ describe("runBackfill", () => {
     expect(d.db.calls.some((c) => c.sql.includes("INSERT INTO memories"))).toBe(false);
   });
 
+  it("dry-run reports a validator outage instead of hiding it", async () => {
+    const lines: string[] = [];
+    const d = {
+      ...deps([{ category: "fact", content: "a" }]),
+      log: (l: string) => lines.push(l),
+      validate: async () => Promise.reject(new Error("llm down")),
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: true,
+      machine: "omarchy",
+    });
+    expect(summary.failed).toBe(1);
+    expect(lines.some((l) => l.startsWith("ok"))).toBe(false);
+  });
+
+  it("attempts edge linking when packet tracking failed", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
+      if (sql.includes("INSERT INTO backfilled_files")) throw new Error("tracking down");
+      return [];
+    });
+    const d = {
+      ...deps([{ category: "fact", content: "a" }, { category: "fact", content: "b" }], { db }),
+      validate: keepAll,
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary.inserted).toBe(2);
+    expect(db.calls.some((c) => c.sql.includes("SELECT id, embedding"))).toBe(true);
+  });
+
   it("skips files whose hash is already recorded", async () => {
     const lines: string[] = [];
     let distilled = 0;
@@ -257,7 +306,7 @@ describe("runBackfill", () => {
       if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
       return [];
     });
-    const d = deps([{ category: "fact", content: "a" }], { db });
+    const d = { ...deps([{ category: "fact", content: "a" }], { db }), validate: keepAll };
     await runBackfill(d, {
       files: [sessionFile("s1.jsonl", goodSession)],
       entity: "arjun",
@@ -313,7 +362,7 @@ describe("runBackfill", () => {
       "s1.jsonl",
       JSON.stringify({ type: "user", message: { role: "user", content: "how do we close books?" } }),
     );
-    const d = deps([{ category: "howto", content: "Close books on the 5th." }]);
+    const d = { ...deps([{ category: "howto", content: "Close books on the 5th." }]), validate: keepAll };
     const summary = await runBackfill(d, {
       files: [claudeFile],
       entity: "arjun",
@@ -329,7 +378,7 @@ describe("runBackfill", () => {
       "s1.jsonl",
       JSON.stringify({ role: "user", text: "how do we close books?", ts: 1 }),
     );
-    const d = deps([{ category: "howto", content: "Close books on the 5th." }]);
+    const d = { ...deps([{ category: "howto", content: "Close books on the 5th." }]), validate: keepAll };
     const summary = await runBackfill(d, {
       files: [ocFile],
       entity: "arjun",
@@ -365,7 +414,7 @@ describe("runBackfill", () => {
       if (sql.includes("INSERT INTO backfilled_files")) throw new Error("db down");
       return [];
     });
-    const d = deps([{ category: "fact", content: "a" }], { db });
+    const d = { ...deps([{ category: "fact", content: "a" }], { db }), validate: keepAll };
     const summary = await runBackfill(d, {
       files: [f],
       entity: "arjun",
@@ -394,29 +443,72 @@ describe("runBackfill", () => {
   });
 
   it("cleanup unlinks processed files and keeps failed ones", async () => {
-    const okFile = sessionFile("ok.jsonl", goodSession);
-    const badFile = sessionFile("bad.jsonl", goodSession);
-    // The fake cannot see which file is being processed; instead drive failure
-    // through distill throwing on the second file:
+    const ok = sessionFile("ok.jsonl", goodSession);
+    const bad = sessionFile("bad.jsonl", goodSession);
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
+      if (sql.includes("INSERT INTO backfilled_files")) return [{ id: "p1" }];
+      return [];
+    });
     let n = 0;
-    const d2 = {
-      ...deps([{ category: "fact" as const, content: "a" }]),
+    const d = {
+      ...deps([{ category: "fact" as const, content: "a" }], { db }),
+      validate: keepAll,
       distill: async () => {
         n += 1;
         if (n === 2) throw new Error("llm down");
         return [{ category: "fact" as const, content: "a" }];
       },
     };
-    const summary = await runBackfill(d2, {
-      files: [okFile, badFile],
-      entity: "arjun",
-      dryRun: false,
-      machine: "omarchy",
-      cleanup: true,
-    });
+    await runBackfill(d, { files: [ok, bad], entity: "arjun", dryRun: false, machine: "omarchy", cleanup: true });
+    expect(existsSync(ok)).toBe(false);
+    expect(existsSync(bad)).toBe(true);
+  });
+  it("keeps unvalidated files for retry even with cleanup", async () => {
+    const f = sessionFile("s1.jsonl", goodSession);
+    const d = {
+      ...deps([{ category: "fact", content: "a" }]),
+      validate: async () => {
+        throw new Error("llm down");
+      },
+      log: () => {},
+    };
+    const summary = await runBackfill(d, { files: [f], entity: "arjun", dryRun: false, machine: "omarchy", cleanup: true });
     expect(summary.failed).toBe(1);
-    expect(existsSync(okFile)).toBe(false); // processed → deleted
-    expect(existsSync(badFile)).toBe(true); // failed → kept for retry
+    expect(summary.inserted).toBe(0);
+    expect(existsSync(f)).toBe(true);
+  });
+
+  it("links stored insights to the packet and to each other", async () => {
+    let memoryCalls = 0;
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: memoryCalls++ === 0 ? "m1" : "m2" }];
+      if (sql.includes("INSERT INTO backfilled_files")) return [{ id: "p1" }];
+      if (sql.includes("SELECT id, embedding"))
+        return [
+          { id: "m1", embedding: "[1,0]" },
+          { id: "m2", embedding: "[0.9,0.1]" },
+        ];
+      return [];
+    });
+    const d = {
+      ...deps([{ category: "fact", content: "a" }, { category: "fact", content: "b" }], { db }),
+      validate: keepAll,
+    };
+    const summary = await runBackfill(d, { files: [sessionFile("s1.jsonl", goodSession)], entity: "arjun", dryRun: false, machine: "omarchy" });
+    expect(summary.inserted).toBe(2);
+    const edgeCalls = db.calls.filter((c) => c.sql.includes("INSERT INTO memory_edges"));
+    const derives = edgeCalls.filter((c) => c.params?.[2] === "derives-from");
+    const related = edgeCalls.filter((c) => c.params?.[2] === "related");
+    expect(derives.map((c) => c.params)).toEqual([
+      ["m1", "p1", "derives-from"],
+      ["m2", "p1", "derives-from"],
+    ]);
+    expect(related.map((c) => c.params)).toEqual([["m1", "m2", "related"]]);
   });
 });
 

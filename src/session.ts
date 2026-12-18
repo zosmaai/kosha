@@ -103,7 +103,7 @@ export function chunkText(text: string, maxChars = 60_000): string[] {
       for (let i = 0; i < piece.length; i += maxChars) chunks.push(piece.slice(i, i + maxChars));
       continue;
     }
-    if (current.length + piece.length + 2 > maxChars) { chunks.push(current); current = piece; }
+    if (current && current.length + piece.length + 2 > maxChars) { chunks.push(current); current = piece; }
     else current = current ? `${current}\n\n${piece}` : piece;
   }
   if (current) chunks.push(current);

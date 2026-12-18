@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { KoshaConfig } from "../src/config";
 import { DURABILITY_CRITERIA } from "../src/llm";
 import { CATEGORY_DESCRIPTION, CATEGORIES } from "../src/types";
-import { createValidator } from "../src/validator";
-import { echoingFetch } from "./fakes";
+import { createFallbackValidator, createValidator } from "../src/validator";
+import { echoingFetch, fakeFetch } from "./fakes";
 
 const cfg: KoshaConfig = {
   dsn: "postgres://unused",
@@ -69,5 +69,45 @@ describe("createValidator", () => {
     const { impl, requests } = echoingFetch(durable(0.9));
     expect(await createValidator(cfg, impl)([])).toEqual([]);
     expect(requests).toHaveLength(0);
+  });
+});
+
+describe("createFallbackValidator", () => {
+  const chat = (content: string) => fakeFetch({ choices: [{ message: { content } }] });
+
+  it("asks one chat call per batch and gates durability at 0.5", async () => {
+    const { impl, requests } = chat(
+      '{"items":[{"durability":0.9,"category":"howto"},{"durability":0.2,"category":"fact"}]}',
+    );
+    const results = await createFallbackValidator(cfg, impl)([
+      { category: "fact", content: "a" },
+      { category: "fact", content: "b" },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(results).toEqual([
+      { keep: true, category: "howto", probability: 0.9 },
+      { keep: false, category: "fact", probability: 0.2 },
+    ]);
+  });
+
+  it("keeps the caller category when the model invents one", async () => {
+    const { impl } = chat('{"items":[{"durability":0.9,"category":"vibe"}]}');
+    const results = await createFallbackValidator(cfg, impl)([{ category: "lesson", content: "x" }]);
+    expect(results[0].category).toBe("lesson");
+  });
+
+  it("throws on durability outside [0,1] (fail-closed)", async () => {
+    const { impl } = chat('{"items":[{"durability":1.5,"category":"fact"}]}');
+    await expect(createFallbackValidator(cfg, impl)([{ category: "fact", content: "x" }])).rejects.toThrow(/durability/);
+  });
+
+  it("throws when the reply has fewer items than sent (fail-closed)", async () => {
+    const { impl } = chat('{"items":[{"durability":0.9,"category":"fact"}]}');
+    await expect(
+      createFallbackValidator(cfg, impl)([
+        { category: "fact", content: "a" },
+        { category: "fact", content: "b" },
+      ]),
+    ).rejects.toThrow(/count mismatch/);
   });
 });

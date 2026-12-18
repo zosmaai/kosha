@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { KoshaConfig } from "../src/config";
 import type { Verdict } from "../src/llm";
@@ -261,6 +262,16 @@ describe("remember", () => {
     );
     const insert = db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
     expect(JSON.parse(String(insert?.params?.[4])).validation).toBe("run");
+  });
+
+  it("stamps content_hash as sha256 of the stored content", async () => {
+    const db = dbWith({});
+    await remember(
+      { db, cfg, embed, judge: async () => ({ action: "insert" }), provenance },
+      { category: "fact", content: "new fact" },
+    );
+    const insert = db.calls.find((c) => c.sql.includes("INSERT INTO memories"));
+    expect(insert?.params?.[5]).toBe(createHash("sha256").update("new fact").digest("hex"));
   });
 
   it("throws when neither input.entity nor cfg.self is set", async () => {

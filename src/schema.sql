@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS memories (
   entity_id     uuid NOT NULL REFERENCES entities(id),
   category      text NOT NULL CHECK (category IN ('fact', 'lesson', 'howto')),
   content       text NOT NULL,
+  content_hash  text,
   tsv           tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
   embedding     vector(__DIM__) NOT NULL,
   status        text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'superseded')),
@@ -55,6 +56,27 @@ CREATE TABLE IF NOT EXISTS backfilled_files (
   processed_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (entity_id, sha256)
 );
+
+-- Link edges (Phase 3 / B1): related = memory→memory; derives-from =
+-- memory→source packet (backfilled_files row). Supersession stays the
+-- memories.superseded_by column — single source of truth, no supersedes edge.
+CREATE TABLE IF NOT EXISTS memory_edges (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  from_id      uuid NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  to_memory_id uuid REFERENCES memories(id) ON DELETE CASCADE,
+  to_packet_id uuid REFERENCES backfilled_files(id) ON DELETE CASCADE,
+  kind         text NOT NULL CHECK (kind IN ('related', 'derives-from')),
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  CHECK ((to_memory_id IS NULL) <> (to_packet_id IS NULL)),
+  CHECK ((kind = 'related') = (to_memory_id IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS memory_edges_from ON memory_edges (from_id);
+CREATE INDEX IF NOT EXISTS memory_edges_to_memory ON memory_edges (to_memory_id);
+CREATE INDEX IF NOT EXISTS memory_edges_to_packet ON memory_edges (to_packet_id);
+-- Idempotent edge emission: retries must not double-insert.
+CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_related_uniq ON memory_edges (from_id, to_memory_id) WHERE kind = 'related';
+CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_derives_uniq ON memory_edges (from_id, to_packet_id) WHERE kind = 'derives-from';
 
 -- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
 -- Applies to new connections; the kosha user is the database owner and superuser.

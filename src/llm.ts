@@ -73,7 +73,7 @@ function extractJson(text: string): unknown {
   }
 }
 
-async function chatJson(cfg: LlmConfig, system: string, user: string, fetchImpl: typeof fetch): Promise<unknown> {
+export async function chatJson(cfg: LlmConfig, system: string, user: string, fetchImpl: typeof fetch): Promise<unknown> {
   if (!cfg.endpoint || !cfg.llmModel) {
     throw new Error("kosha: distillation needs KOSHA_ENDPOINT and KOSHA_LLM_MODEL");
   }
