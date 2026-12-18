@@ -59,6 +59,8 @@ function registerTools(server: McpServer): void {
         query: z.string().min(1).describe("What you want to know. Natural language; specific terms help."),
         entity: z.string().max(200).optional().describe("Only memories belonging to this person or agent."),
         category: CATEGORY.optional().describe(CATEGORY_DESCRIPTION),
+        kind: z.enum(["human", "agent"]).optional().describe("Only memories of this kind of entity."),
+        since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Only memories created on or after this ISO date."),
         limit: z.number().int().min(1).max(50).optional().describe("Maximum entries. Default 10."),
       }),
     },

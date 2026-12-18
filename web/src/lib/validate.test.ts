@@ -35,4 +35,23 @@ describe("parseRecall", () => {
   it("requires a query", () => {
     expect(() => parseRecall(new URL("http://x/api/recall"))).toThrow(BadInput);
   });
+
+  it("accepts kind and rejects unknown kinds", () => {
+    expect(parseRecall(new URL("http://x/api/recall?q=a&kind=human")).kind).toBe("human");
+    expect(() => parseRecall(new URL("http://x/api/recall?q=a&kind=robot"))).toThrow(BadInput);
+  });
+
+  it("accepts an ISO since and rejects malformed dates", () => {
+    expect(parseRecall(new URL("http://x/api/recall?q=a&since=2026-01-01")).since).toBe("2026-01-01");
+    expect(() => parseRecall(new URL("http://x/api/recall?q=a&since=yesterday"))).toThrow(BadInput);
+    // The regex alone accepts 2026-13-45, which Postgres would reject with a 500.
+    expect(() => parseRecall(new URL("http://x/api/recall?q=a&since=2026-13-45"))).toThrow(BadInput);
+  });
+
+  it("maps the rerank flag", () => {
+    expect(parseRecall(new URL("http://x/api/recall?q=a&rerank=0")).rerank).toBe(false);
+    expect(parseRecall(new URL("http://x/api/recall?q=a&rerank=1")).rerank).toBe(true);
+    expect(parseRecall(new URL("http://x/api/recall?q=a")).rerank).toBeUndefined();
+    expect(() => parseRecall(new URL("http://x/api/recall?q=a&rerank=yes"))).toThrow(BadInput);
+  });
 });

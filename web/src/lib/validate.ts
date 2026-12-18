@@ -42,7 +42,7 @@ export function parseRemember(body: Record<string, unknown>): RememberBody {
   return out;
 }
 
-export function parseRecall(url: URL): { query: string; entity?: string; category?: Category; limit: number } {
+export function parseRecall(url: URL): { query: string; entity?: string; category?: Category; kind?: "human" | "agent"; since?: string; rerank?: boolean; limit: number } {
   const query = (url.searchParams.get("q") ?? "").trim();
   if (!query) throw new BadInput("q is required");
   const rawLimit = Number(url.searchParams.get("limit") ?? 10);
@@ -50,5 +50,14 @@ export function parseRecall(url: URL): { query: string; entity?: string; categor
   const entity = url.searchParams.get("entity")?.trim() || undefined;
   const rawCategory = url.searchParams.get("category");
   const category = rawCategory && CATEGORIES.includes(rawCategory as Category) ? (rawCategory as Category) : undefined;
-  return { query, entity, category, limit };
+  const kind = url.searchParams.get("kind")?.trim();
+  if (kind && kind !== "human" && kind !== "agent") throw new BadInput("kind must be human or agent");
+  const since = url.searchParams.get("since")?.trim() || undefined;
+  // The regex alone accepts 2026-13-45, which Postgres rejects with a 500.
+  if (since && (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(since)))) {
+    throw new BadInput("since must be an ISO date (YYYY-MM-DD)");
+  }
+  const rerank = url.searchParams.get("rerank")?.trim();
+  if (rerank && rerank !== "0" && rerank !== "1") throw new BadInput("rerank must be 0 or 1");
+  return { query, entity, category, kind: kind as "human" | "agent" | undefined, since, rerank: rerank === "1" ? true : rerank === "0" ? false : undefined, limit };
 }
