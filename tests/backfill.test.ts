@@ -233,6 +233,45 @@ describe("runBackfill", () => {
     expect(d.db.calls.some((c) => c.sql.includes("INSERT INTO memories"))).toBe(false);
   });
 
+  it("dry-run reports a validator outage instead of hiding it", async () => {
+    const lines: string[] = [];
+    const d = {
+      ...deps([{ category: "fact", content: "a" }]),
+      log: (l: string) => lines.push(l),
+      validate: async () => Promise.reject(new Error("llm down")),
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: true,
+      machine: "omarchy",
+    });
+    expect(summary.failed).toBe(1);
+    expect(lines.some((l) => l.startsWith("ok"))).toBe(false);
+  });
+
+  it("attempts edge linking when packet tracking failed", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id FROM entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO entities")) return [{ id: "e1" }];
+      if (sql.includes("INSERT INTO memories")) return [{ id: "m1" }];
+      if (sql.includes("INSERT INTO backfilled_files")) throw new Error("tracking down");
+      return [];
+    });
+    const d = {
+      ...deps([{ category: "fact", content: "a" }, { category: "fact", content: "b" }], { db }),
+      validate: keepAll,
+    };
+    const summary = await runBackfill(d, {
+      files: [sessionFile("s1.jsonl", goodSession)],
+      entity: "arjun",
+      dryRun: false,
+      machine: "omarchy",
+    });
+    expect(summary.inserted).toBe(2);
+    expect(db.calls.some((c) => c.sql.includes("SELECT id, embedding"))).toBe(true);
+  });
+
   it("skips files whose hash is already recorded", async () => {
     const lines: string[] = [];
     let distilled = 0;

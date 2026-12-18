@@ -44,11 +44,14 @@ export async function linkStored(db: Db, packetId: string | null, memoryIds: str
   for (let i = 0; i < vecs.length; i += 1) {
     for (let j = i + 1; j < vecs.length; j += 1) {
       if (cosine(vecs[i].vector, vecs[j].vector) < RELATED_MIN_COSINE) continue;
+      // related is undirected: canonical order means one row per unordered pair,
+      // so a reversed sighting later cannot double-emit (B2 traverses one way).
+      const [fromId, toId] = vecs[i].id < vecs[j].id ? [vecs[i].id, vecs[j].id] : [vecs[j].id, vecs[i].id];
       await db.query(
         `INSERT INTO memory_edges (from_id, to_memory_id, kind)
          VALUES ($1, $2, $3)
          ON CONFLICT (from_id, to_memory_id) WHERE kind = 'related' DO NOTHING`,
-        [vecs[i].id, vecs[j].id, "related"],
+        [fromId, toId, "related"],
       );
     }
   }

@@ -42,6 +42,11 @@ describe("chunkText", () => {
   it("hard-splits a single oversized paragraph", () => {
     expect(chunkText("x".repeat(25), 10)).toEqual(["xxxxxxxxxx", "xxxxxxxxxx", "xxxxx"]);
   });
+
+  it("does not emit an empty chunk at the size boundary", () => {
+    expect(chunkText("a".repeat(15), 15)).toEqual(["a".repeat(15)]);
+    expect(chunkText("b".repeat(14), 15)).toEqual(["b".repeat(14)]);
+  });
 });
 
 describe("parseClaudeText", () => {

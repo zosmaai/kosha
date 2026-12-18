@@ -47,6 +47,19 @@ describe("linkStored", () => {
     expect(edges(db)).toHaveLength(1);
   });
 
+  it("emits related pairs in canonical order regardless of row order", async () => {
+    const db = new FakeDb((sql) => {
+      if (sql.includes("SELECT id, embedding")) return [
+        { id: "m2", embedding: "[0.9,0.1]" },
+        { id: "m1", embedding: "[1,0]" },
+      ];
+      return [];
+    });
+    await linkStored(db, null, ["m2", "m1"]);
+    const related = edges(db).filter((c) => c.params?.[2] === "related");
+    expect(related.map((c) => c.params)).toEqual([["m1", "m2", "related"]]);
+  });
+
   it("skips the embedding query for a single memory", async () => {
     const db = new FakeDb();
     await linkStored(db, null, ["m1"]);

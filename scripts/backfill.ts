@@ -180,13 +180,15 @@ export async function runBackfill(
       // An outage file is never recorded processed: --cleanup would delete it
       // (permanent data loss). It is recorded failed=true — evidence, and the
       // NOT-failed skip filter keeps it reprocessable.
-      const outage = !options.dryRun && outcome.unvalidated > 0;
+      // With a validator configured, unvalidated > 0 means it did not run — an
+      // outage in dry-run too, not just live (dry-run record() is a no-op).
+      const outage = outcome.unvalidated > 0 && (deps.validate !== undefined || !options.dryRun);
       if (outage) {
         summary.failed += 1;
         log(`failed ${file}: validator did not run — kept for retry`);
       }
       const packetId = await record(file, sha, doc.sessionId, before, outage);
-      if (packetId && !outage) {
+      if (!outage) {
         try {
           // remember() never returns rejected here (no internal validator on
           // this path), so every stored result carries an id; narrow for the type.
