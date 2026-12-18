@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KoshaConfig } from "../src/config";
 import { createDecisionDeps } from "../src/decision-deps";
-import { echoingFetch } from "./fakes";
+import { echoingFetch, fakeFetch } from "./fakes";
 
 const cfg: KoshaConfig = {
   dsn: "postgres://unused",
@@ -15,8 +15,17 @@ const cfg: KoshaConfig = {
 };
 
 describe("createDecisionDeps", () => {
-  it("disables the whole layer when the endpoint is unset", () => {
-    expect(createDecisionDeps({ ...cfg, decisionEndpoint: undefined })).toEqual({});
+  it("falls back to the chat-LLM validator when the endpoint is unset", async () => {
+    const { impl, requests } = fakeFetch({
+      choices: [{ message: { content: '{"items":[{"durability":0.9,"category":"fact"}]}' } }],
+    });
+    const deps = createDecisionDeps({ ...cfg, decisionEndpoint: undefined }, impl);
+    expect(typeof deps.validate).toBe("function");
+    expect(deps.judge).toBeUndefined();
+    expect(deps.rerank).toBeUndefined();
+    const out = await deps.validate!([{ category: "fact", content: "x" }]);
+    expect(out[0]).toEqual({ keep: true, category: "fact", probability: 0.9 });
+    expect(requests[0].url).toBe("http://llm/v1/chat/completions");
   });
 
   it("builds all three touchpoints and forwards the fetch impl", async () => {
