@@ -44,14 +44,23 @@ They read the `kosha` key in `~/.pi/agent/settings.json` (a relative
 file) or the same names as env vars: `KOSHA_DSN`, `KOSHA_ENDPOINT`,
 `KOSHA_LLM_MODEL`, `KOSHA_EMBEDDING_MODEL`, `KOSHA_EMBEDDING_DIM`,
 `KOSHA_SELF`, `KOSHA_AGENT_NAMES` (comma separated), `KOSHA_DECISION_ENDPOINT`,
-`KOSHA_DECISION_TIMEOUT_MS`.
+`KOSHA_DECISION_TIMEOUT_MS`, `KOSHA_RECALL_MIN_SCORE`,
+`KOSHA_RECALL_FUSION_WEIGHTS`.
 
 `decisionEndpoint` is opt-in: unset (or `""`) disables the decision layer
 (validate / judge / rerank) and everything behaves as before.
-`decisionTimeoutMs` defaults to 3000 and must be a positive number. Memory
+`decisionTimeoutMs` defaults to 10000 and must be a positive number. Memory
 content (the new item and the nearby memories it is compared with) and, on
 recall, the query plus the matching memory text are sent to the decision
 endpoint over plain HTTP.
+
+Recall tuning knobs (both optional; unset = defaults): `recallMinScore`
+(`KOSHA_RECALL_MIN_SCORE`, integer 0–4, default 2) drops reranked candidates
+scoring below the threshold — raising it trades recall for precision. When the
+decision endpoint is off, reranking does not run and the knob is inert.
+`recallFusionWeights` (`KOSHA_RECALL_FUSION_WEIGHTS`, `"vector,fts"`, default
+`"1,1"`) weights the two ranked lists before reciprocal-rank fusion; raising
+one list's weight pulls its hits toward the top of the merged ranking.
 
 List real model ids: `curl -s http://<gpu-host>:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
