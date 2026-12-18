@@ -25,7 +25,7 @@ describe("upload tokens", () => {
     const token = await issueUploadToken(pool as never, "u1");
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const insert = pool.queries[0];
-    expect(insert.sql).toContain("INSERT INTO upload_tokens");
+    expect(insert.sql).toContain("INSERT INTO agent_tokens");
     expect(insert.params[0]).toBe("u1");
     expect(insert.params[1]).toBe(hashUploadToken(token));
     expect(insert.params[1]).not.toBe(token);

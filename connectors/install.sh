@@ -6,7 +6,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KOSHA_URL="${KOSHA_URL:?set KOSHA_URL=https://<server>:8791 — see docs/install.md}"
 TOKEN="${KOSHA_UPLOAD_TOKEN:-}"
-if [ -z "$TOKEN" ] && [ -t 0 ]; then read -rsp "kosha upload token: " TOKEN; echo; fi
+if [ -z "$TOKEN" ] && [ -t 0 ]; then read -rsp "kosha agent token: " TOKEN; echo; fi
 [ -n "$TOKEN" ] || { echo "set KOSHA_UPLOAD_TOKEN or run on a tty" >&2; exit 1; }
 
 # JSON-escape backslash and quote so token/URL can't break the config file.

@@ -9,7 +9,7 @@ opencode). Engine: `connectors/sync.mjs`; installer: `connectors/install.sh`.
 ## Teammate install
 
 1. Get your upload token: ask an admin to run `/setup` on the dashboard, or
-   copy an existing token row from `upload_tokens`.
+   copy an existing token row from `agent_tokens`.
 2. From a repo clone, run:
 
    ```bash
