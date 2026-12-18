@@ -10,9 +10,9 @@
  *   vector-only vector (db stub returns [] for FTS queries)
  *
  * SAFETY: never points at the live DB. Requires KOSHA_BENCH_DSN (a database
- * the bench owns and truncates): refuses unless the database name contains
- * "bench", or every existing memory carries the bench provenance marker, and
- * refuses to run if it equals KOSHA_DSN.
+ * the bench owns and truncates): the name must contain "bench" and every
+ * existing memory must carry the bench provenance marker — checked before
+ * any DDL runs.
  * Env: KOSHA_BENCH_DSN, KOSHA_ENDPOINT, KOSHA_EMBEDDING_MODEL,
  * KOSHA_EMBEDDING_DIM required; KOSHA_DECISION_ENDPOINT required (rerank
  * arms; base includes /v1 — decide() posts <base>/systemone); KOSHA_LLM_MODEL

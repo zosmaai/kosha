@@ -23,7 +23,7 @@
   - RRF fusion is equal-weight with k=60 (`src/rrf.ts`, called from `src/recall.ts:96`).
   - Embed failure silently degrades to FTS-only (`src/recall.ts:66-80`); rerank failure silently keeps RRF order (`src/recall.ts:104-119`); `decide()` has a process-wide circuit breaker that skips calls after any failure (`src/decision.ts`).
 - **Live model config (probed 2026-12-19):** embeddings `embeddinggemma-2` (dim 768, confirmed answering) at the cachyos llama-swap endpoint; decision endpoint on the drex service — `decide()` posts `<base>/systemone`, so the base **must** include `/v1`. **Pin decision (resolved 2026-12-19):** the spec's original pin `embeddinggemma-300m-qat` was a mistake (no endpoint serves it); the owner confirmed pin `embeddinggemma-2` (dim 768). Spec and ZOS-376 updated. The bench/audit still pin from env at run time and record ids — never assume (probe `curl -s <endpoint>/v1/models`).
-- **Judge endpoint health:** as of 2026-12-19 the decision endpoint did not answer from this machine — verify `drex.service` on cachyos before any rerank arm (AGENTS.md: check that service first when the decision endpoint errors). **Resolved during execution:** `drex.service` started and enabled at boot on cachyos; judge probes now answer (live probe scores recorded in `docs/recall-audit.md`).
+- **Judge endpoint health:** as of 2026-12-19 the decision endpoint did not answer from this machine — verify `drex.service` on cachyos before any rerank arm (AGENTS.md: check that service first when the decision endpoint errors). **Resolved during execution:** `drex.service` started and enabled at boot on cachyos; judge probes now answer (qualitative probe result recorded in `docs/recall-audit.md`: identical score for all 10 hits).
 - **Repo invariants to respect:** no behavior change to `recall`; existing tests unchanged and green; no real-corpus data in any committed file (fixture is fictional; doc uses synthetic examples; worksheet/output files stay in `/tmp`).
 - **Live endpoint note:** the GH-hosted runners cannot reach the tailnet endpoint — that is why the bench job is self-hosted devserver-only. Do not add pull_request triggers (public repo RCE note in the workflow header).
 
@@ -602,6 +602,8 @@ bench-results/
 
 Create `scripts/bench.ts`. Arms remove exactly one component from the full pipeline; `src/recall.ts` is untouched (ablations are bench-side):
 
+> **Post-review fix (commit 2f9bad2):** `assertBenchDb` now runs before any DDL with a strict name allowlist (name must contain "bench"); the `KOSHA_DSN` equality guard was removed; the rerank timeout default is 60s. The embedded block below has been synced on the flagged lines — `scripts/bench.ts` is authoritative.
+
 ```ts
 /**
  * A3 bench — retrieval ablation on the synthetic corpus
@@ -615,9 +617,9 @@ Create `scripts/bench.ts`. Arms remove exactly one component from the full pipel
  *   vector-only vector (db stub returns [] for FTS queries)
  *
  * SAFETY: never points at the live DB. Requires KOSHA_BENCH_DSN (a database
- * the bench owns and truncates): refuses unless the database name contains
- * "bench", or every existing memory carries the bench provenance marker, and
- * refuses to run if it equals KOSHA_DSN.
+ * the bench owns and truncates): the name must contain "bench" and every
+ * existing memory must carry the bench provenance marker — checked before
+ * any DDL runs.
  * Env: KOSHA_BENCH_DSN, KOSHA_ENDPOINT, KOSHA_EMBEDDING_MODEL,
  * KOSHA_EMBEDDING_DIM required; KOSHA_DECISION_ENDPOINT required (rerank
  * arms; base includes /v1 — decide() posts <base>/systemone); KOSHA_LLM_MODEL
@@ -754,11 +756,11 @@ async function main(): Promise<void> {
   // schema.sql's agent_tokens references "user"(id) — a Better Auth table the app
   // image creates via `auth migrate` before npm run migrate. A bench-owned DB has
   // no auth migrations; the shim satisfies the FK (the bench never uses agent_tokens).
+  await assertBenchDb(db);
   await db.query('CREATE TABLE IF NOT EXISTS "user" (id text PRIMARY KEY)');
   await runMigrations(db, embeddingDim);
-  await assertBenchDb(db);
   const embed = createEmbedder({ endpoint, embeddingModel, embeddingDim });
-  const rerank: Reranker = createReranker({ decisionEndpoint, decisionTimeoutMs: Number(env.KOSHA_DECISION_TIMEOUT_MS ?? 3000) });
+  const rerank: Reranker = createReranker({ decisionEndpoint, decisionTimeoutMs: Number(env.KOSHA_DECISION_TIMEOUT_MS ?? 60000) });
 
   // recall() swallows embed/rerank failures (FTS-only / RRF-order fallbacks), so
   // count them per arm: a degraded arm must show in the report, not stay silent.
@@ -902,11 +904,12 @@ Expected: seed line, a 4-arm report table, pinned-model line, `bench-results/lat
 ```bash
 KOSHA_BENCH_DSN='' npm run bench
 # Expected: clear error "KOSHA_BENCH_DSN is required".
-KOSHA_BENCH_DSN=postgresql://brain:pw@127.0.0.1:5432/kosha_bench \
-KOSHA_DSN=postgresql://brain:pw@127.0.0.1:5432/kosha_bench \
+KOSHA_BENCH_DSN=postgresql://brain:pw@127.0.0.1:5432/brain \
 KOSHA_ENDPOINT=x KOSHA_EMBEDDING_MODEL=x KOSHA_EMBEDDING_DIM=768 KOSHA_DECISION_ENDPOINT=x \
   npm run bench
-# Expected: clear error "KOSHA_BENCH_DSN must not equal KOSHA_DSN".
+# Expected: clear refusal "not a bench-owned database" before any DDL.
+# (Post-review fix 2f9bad2: strict name allowlist; the old KOSHA_DSN equality
+# guard was removed — the name check subsumes it.)
 ```
 
 Confirm `bench-results/` is ignored: `git status --short` must not list it.
