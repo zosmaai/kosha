@@ -71,6 +71,17 @@ Not on your tailnet? Run your own instance — see
 [docs/install.md](docs/install.md) for tailscale, headless sign-in and the
 session-connector install.
 
+For session sync (transcripts → company memory), install the connector for
+your harness — one step each:
+
+```bash
+# claude code (in a session)
+/plugin install kosha --marketplace zosmaai/kosha
+
+# pi
+pi install npm:@zosmaai/kosha
+```
+
 ## What it stores
 
 Only durable, reusable knowledge — never a transcript firehose. Every memory is
