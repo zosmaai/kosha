@@ -13,14 +13,14 @@ Walked `recall()` (hybrid vector + FTS, RRF k=60, no threshold) against the live
 | no-rerank (MCP path) | n/a † | 0.44 (62/140) | 0.24 @5 · 0.34 @10 |
 | with rerank | identical | identical | identical |
 
-† recall@5 needs exhaustive relevance labels, which a 28-query sample cannot supply. Substitute: a directly-relevant memory appeared in top-3 for 23/28 queries, top-5 for 25/28, top-10 for 26/28 (the two misses: one lexical-token query, one query with no matching memory in the corpus). Rerank arm: the judge returned the same score for every hit on every query — 0/28 reorders (see failure mode 2).
+† recall@5 needs exhaustive relevance labels, which a 28-query sample cannot supply. Substitute: a directly-relevant memory appeared in top-3 for 23/28 queries, top-5 for 25/28, top-10 for 26/28 (the two misses: one lexical-token query, one query with no matching memory in the corpus). Rerank arm: 0/28 reorders — the walk's rerank calls aborted at the 3s default decision timeout (a 20-hit judge call takes ~4s) and recall silently fell back to RRF order; a direct 10-hit probe returned the same score for every hit (see failure mode 2).
 
 ## Failure modes
 
 | # | Mode | Root cause (evidence) | Synthetic example (fixture id) | Phase 2 knob |
 |---|---|---|---|---|
 | 1 | Judge rerank off on the primary path | `web/src/lib/mcp-tools.ts:75` calls `recall({ db, embed })` — no reranker; the REST path wires one | q1 returns m27/m02 (topic-overlap noise) unfiltered | Wire reranker into MCP recall |
-| 2 | Judge cannot discriminate | The decision model returned an identical score for all hits of a real 10-hit set (probe), and 0/28 audit queries reordered — reranking is a no-op even when wired | — (infra, not fixture-trappable) | Calibrate/replace the judge model |
+| 2 | Judge rerank cannot change order | Two mechanisms, both observed: (a) the 3s default decision timeout aborts the 20-question judge call (~4s) and recall() silently falls back to RRF order (audit and bench walks); (b) the judge returned an identical score for all hits of a real 10-hit set (probe) — even a successful rerank never reorders | — (infra, not fixture-trappable) | Calibrate/replace the judge model; raise the decision-timeout default |
 | 3 | No score threshold | `src/recall.ts` returns all hits regardless of score; a query with no matching memory still returned 10 confident-looking hits (audit: 0 relevant, 9 noise + 1 partial in top-10) | q16 (thin coverage: one defensible answer, topical junk returned) | Threshold |
 | 4 | FTS/vector weighting | RRF equal-weight k=60 (`src/rrf.ts`); alphanumeric tokens rank fine (ticket-id and version-string queries put the exact memory top-1), but an underscore-joined raw identifier missed entirely (true memory outside top-10, 10 noise hits); paraphrased answers are found but ranked lexically (policy answer at 4/10 behind token matches) | q5 (m15 token HBN-4412) / q4 (m14 paraphrase) / q14 (m28 underscore token) | Fusion weights / tokenizer |
 | 5 | Silent FTS-only degradation | `src/recall.ts:66-80` swallows embed errors — not observed in this sample: embed and rerank probes passed before the walks, no query degraded | — | Fail loudly / metric |
