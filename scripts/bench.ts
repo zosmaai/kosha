@@ -41,6 +41,7 @@ const TARGETS = { recallAtK: 0.8, precisionAtK: 0.9, noiseRate: 0.1 };
 interface Corpus {
   entities: { name: string; kind: string; bio: string }[];
   memories: { id: string; entity: string; category: string; content: string; superseded_by: string | null }[];
+  edges: { from: string; to: string }[];
   queries: { query: string; entity?: string; relevant: string[]; noise: string[] }[];
 }
 
@@ -82,7 +83,9 @@ async function assertBenchDb(db: Db): Promise<void> {
 
 async function seed(db: Db, embed: Embedder, corpus: Corpus): Promise<Map<string, string>> {
   // backfilled_files references entities; Postgres refuses TRUNCATE without it.
-  await db.query("TRUNCATE memories, backfilled_files, entities");
+  // memory_edges references memories (and backfilled_files): truncating those
+  // tables fails the FK check unless the edges go too.
+  await db.query("TRUNCATE memory_edges, memories, backfilled_files, entities");
   const entityIds = new Map<string, string>();
   for (const e of corpus.entities) {
     const [row] = await db.query<{ id: string }>(
@@ -113,6 +116,12 @@ async function seed(db: Db, embed: Embedder, corpus: Corpus): Promise<Map<string
         corpus.memories.find((x) => x.id === m.superseded_by)!.content, provenance],
     );
     uuidToFixture.set(row.id, m.id);
+  }
+  for (const e of corpus.edges) {
+    await db.query(
+      "INSERT INTO memory_edges (from_id, to_memory_id, kind) VALUES ($1, $2, 'related')",
+      [uuidToFixture.get(e.from), uuidToFixture.get(e.to)],
+    );
   }
   return uuidToFixture;
 }
@@ -177,7 +186,7 @@ async function main(): Promise<void> {
   await countedRerank({ query: "probe", hits: [{ id: "p", text: "probe memory" }] });
 
   const uuidToFixture = await seed(db, embed, corpus);
-  console.log(`seeded ${corpus.entities.length} entities, ${corpus.memories.length} memories, ${corpus.queries.length} queries`);
+  console.log(`seeded ${corpus.entities.length} entities, ${corpus.memories.length} memories, ${corpus.edges.length} edges, ${corpus.queries.length} queries`);
 
   const arms: ArmSpec[] = [
     { name: "full" },
@@ -251,6 +260,7 @@ async function main(): Promise<void> {
       llm: env.KOSHA_LLM_MODEL ?? null,
     },
     k: K,
+    edges: corpus.edges.length,
     targets: TARGETS,
     arms: reports,
   }, null, 2));

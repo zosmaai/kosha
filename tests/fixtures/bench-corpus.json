@@ -39,6 +39,11 @@
     { "id": "m30", "entity": "maya", "category": "fact", "content": "Harborline's headquarters is in Berlin", "superseded_by": null },
     { "id": "m31", "entity": "maya", "category": "fact", "content": "Harborline moved its headquarters from Berlin to Lisbon in 2026", "superseded_by": null }
   ],
+  "edges": [
+    { "from": "m03", "to": "m28" },
+    { "from": "m07", "to": "m08" },
+    { "from": "m17", "to": "m24" }
+  ],
   "queries": [
     { "query": "when can we deploy to staging?", "relevant": ["m01"], "noise": ["m27", "m02"] },
     { "query": "how do I deploy to production safely?", "entity": "jonas", "relevant": ["m03", "m04"], "noise": ["m01", "m16"] },
