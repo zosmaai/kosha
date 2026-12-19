@@ -45,6 +45,13 @@ export async function runMigrations(db: Db, embeddingDim: number): Promise<void>
       );
       console.log("migrated: updated replication role kosha_replicator password");
     }
+    // pg_backup_start/stop and pg_switch_wal are EXECUTE-grantable (not
+    // superuser-only), so backup-push can run as kosha_replicator; pg_monitor
+    // covers wal-g's monitoring reads. Both grants are idempotent.
+    await db.query(
+      "GRANT EXECUTE ON FUNCTION pg_backup_start(text, boolean), pg_backup_stop(boolean), pg_switch_wal() TO kosha_replicator",
+    );
+    await db.query("GRANT pg_monitor TO kosha_replicator");
   } else {
     console.warn(
       "warning: KOSHA_DB_REPLICATION_PASSWORD unset — replication role kosha_replicator not created; WAL-G streaming cannot authenticate",

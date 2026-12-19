@@ -5,7 +5,9 @@ import { pathToFileURL } from "node:url";
 import { createDb } from "../db";
 import { decryptSecret, getSecret, loadSecretsKey } from "../secrets";
 import { buildWalgEnv, parseDestination } from "./env";
-import { stageRestore, type RestoreRequest } from "./restore";
+import { HttpError, stageRestore, type RestoreRequest } from "./restore";
+
+export { HttpError };
 
 export interface ApiDeps {
   db: import("../db").Db;
@@ -15,25 +17,14 @@ export interface ApiDeps {
   pgdata: string;
   /** KOSHA_BACKUP_RETAIN_FULL — delete-retain count after each successful push. */
   retainFull: number;
-  /** Brain-superuser PG* env for backup-push (PG18 restricts pg_backup_start/stop
-   *  to superusers; the replicator role has no database). Prod builds it from
-   *  KOSHA_DSN; tests inject a stub so the superuser path is not exercised. */
-  pushEnv?: Record<string, string>;
   /** wal-g runner; injectable for tests. `env` merges into the spawn env. */
   run: (args: string[], env?: Record<string, string>) => Promise<string>;
   log: (line: string) => void;
 }
 
-/** Validation/config errors surface as 400; wal-g failures as 502. */
-export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
-
 function defaultRun(args: string[], env?: Record<string, string>): Promise<string> {
   return new Promise((resolve, reject) => {
-    // PG*, WALG_* come from the container env; destination/brain env merged by callers.
+    // PG*, WALG_* come from the container env; destination env merged by callers.
     const child = spawn("wal-g", args, { env: { ...process.env, ...env } });
     let out = "";
     let err = "";
@@ -44,17 +35,6 @@ function defaultRun(args: string[], env?: Record<string, string>): Promise<strin
       code === 0 ? resolve(out) : reject(new HttpError(502, `wal-g ${args[0]} exited ${code}: ${(err || out).trim()}`)),
     );
   });
-}
-
-/** Brain-superuser PG* env parsed from KOSHA_DSN (sidecar env). PG18 restricts
- *  pg_backup_start/stop to superusers and the replicator role has no database,
- *  so backup-push must connect as brain. */
-function brainPgEnv(): Record<string, string> {
-  const dsn = process.env.KOSHA_DSN;
-  if (!dsn) throw new Error("KOSHA_DSN missing in sidecar env");
-  const m = dsn.match(/^postgres(?:ql)?:\/\/([^:]+):([^@]+)@([^:/]+):(\d+)\/(\S+)/);
-  if (!m) throw new Error("KOSHA_DSN is not a postgres URL");
-  return { PGHOST: m[3], PGPORT: m[4], PGUSER: m[1], PGPASSWORD: m[2], PGDATABASE: m[5] };
 }
 
 export function parseRestoreBody(text: string): RestoreRequest {
@@ -169,10 +149,11 @@ export function createApiServer(deps: ApiDeps): Server {
       }
       if (req.method === "POST" && path === "/backups") {
         const env = await resolveDestination(deps);
-        // backup-push connects as the brain superuser (not the replicator) and
-        // points at the real PGDATA of the pg18 image. Destination env (WALG_*/
-        // AWS_*) must be merged in too, or wal-g has no storage configured.
-        await deps.run(["backup-push", deps.pgdata], { ...(deps.pushEnv ?? brainPgEnv()), ...env, PGDATA: deps.pgdata });
+        // backup-push runs as kosha_replicator: PG* come from the compose env
+        // (migrate.ts grants pg_backup_start/stop + pg_switch_wal to the role),
+        // and the destination env (WALG_*/AWS_*) must be merged in too, or
+        // wal-g has no storage configured.
+        await deps.run(["backup-push", deps.pgdata], { ...env, PGDATA: deps.pgdata });
         if (deps.retainFull > 0) await deps.run(["delete", "retain", "FULL", String(deps.retainFull), "--confirm"], env);
         return send(200, { ok: true });
       }
@@ -210,7 +191,8 @@ export function createApiServer(deps: ApiDeps): Server {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  // The sidecar image carries no settings files; read the DSN from env directly.
+  // KOSHA_DSN is only for the D0 secrets read (and the RPO keepalive switch);
+  // backup-push itself runs as kosha_replicator via the compose PG* env.
   const dsn = process.env.KOSHA_DSN;
   if (!dsn) throw new Error("KOSHA_DSN missing in backup sidecar env");
   const db = createDb(dsn);

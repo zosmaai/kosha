@@ -2,6 +2,13 @@ import { access, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { nextWalName, walSegmentForLsn } from "./wal";
 
+/** Validation/config errors surface as 400; wal-g failures as 502. */
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export interface RestoreRequest {
   backup?: string;
   recoveryTargetTime?: string;

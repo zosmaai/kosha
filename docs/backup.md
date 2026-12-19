@@ -14,7 +14,7 @@ replication pg_hba entry, and the app's startup migrate creates the role.
 Existing volumes, once (runbook):
 
 ```bash
-# 1. replication role (app restart also runs this via npm run migrate)
+# 1. replication role + pg_backup_* grants (app restart also runs this via npm run migrate)
 KOSHA_DB_REPLICATION_PASSWORD='<pw>' npm run migrate
 # 2. pg_hba entry + reload
 docker compose exec db sh -c 'grep -q "host replication kosha_replicator" "$PGDATA/pg_hba.conf" || echo "host replication kosha_replicator all scram-sha-256" >> "$PGDATA/pg_hba.conf"'

@@ -24,7 +24,6 @@ function deps(overrides: Partial<ApiDeps> = {}): ApiDeps {
     stagingDir: dir,
     pgdata: "/var/lib/postgresql/18/docker",
     retainFull: 7,
-    pushEnv: {},
     run: async (args, env) => {
       calls.push(args);
       envs.push(env);
