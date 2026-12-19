@@ -32,7 +32,10 @@ opencode). Engine: `connectors/sync.mjs`; installer: `connectors/install.sh`.
   `node ~/.config/kosha/sync.mjs backup-all`.
 - **opencode sessions** live in opencode's db, not plain files: opencode
   history is covered only once the opencode plugin is installed and has run
-  (it materializes sessions on the idle/end event).
+  (it materializes sessions on the idle event). Since Phase 5 the same plugin
+  also captures turns **live** (parity with pi/claude): each idle turn is
+  distilled and judge-gated into memory via the engine's `capture --stdin`
+  path, detached — session shipping is unchanged.
 
 ## Server nightly job
 
