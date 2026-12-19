@@ -36,7 +36,8 @@ export async function POST(request: Request) {
       }
     }
     const { db } = koshaDeps();
-    await setSecret(db, loadSecretsKey(), name, value.trim());
+    // Non-google values are opaque credentials: store verbatim (trailing whitespace can be meaningful).
+    await setSecret(db, loadSecretsKey(), name, value);
     return json({ stored: name }, 201);
   } catch (error) {
     return errorResponse(error);

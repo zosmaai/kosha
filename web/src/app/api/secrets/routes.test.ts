@@ -56,8 +56,11 @@ describe("secrets API admin gate + validation", () => {
     expect(setSecret).toHaveBeenCalledWith(expect.anything(), expect.anything(), "google-sa", validKey);
   });
 
-  it("stores plain (non-google) secrets without key validation", async () => {
+  it("stores plain (non-google) secrets verbatim — no trim, no key validation", async () => {
     vi.mocked(getUser).mockResolvedValue(user);
-    expect((await POST(post({ name: "backup-dest", value: "s3://bucket" }))).status).toBe(201);
+    const raw = "s3://bucket/creds\n"; // trailing whitespace is meaningful for opaque credentials
+    expect((await POST(post({ name: "backup-dest", value: raw }))).status).toBe(201);
+    const { setSecret } = await import("@kosha/secrets");
+    expect(setSecret).toHaveBeenCalledWith(expect.anything(), expect.anything(), "backup-dest", raw);
   });
 });
