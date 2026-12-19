@@ -24,6 +24,10 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+// wal-fetch targets are <walDir>/<name>.tmp (atomic fetch); report the name.
+const fetchedNames = (cs: string[][]) =>
+  cs.filter((c) => c[0] === "wal-fetch").map((c) => c[1]!.split("/").pop()!.replace(/\.tmp$/, ""));
+
 function fakeRun() {
   return async (args: string[]): Promise<string> => {
     calls.push(args);
@@ -67,7 +71,7 @@ describe("stageRestore", () => {
     );
     // start segment ...0001: 1 fetched, 2 pre-exists, 3 fetched, 4 miss-probe -> stop.
     expect(result.staged).toBe(3);
-    expect(calls.filter((c) => c[0] === "wal-fetch").map((c) => c[1])).toEqual([
+    expect(fetchedNames(calls)).toEqual([
       "000000010000000000000001",
       "000000010000000000000003",
       "000000010000000000000004", // probe that missed; ends the shipped range
@@ -85,11 +89,25 @@ describe("stageRestore", () => {
       { run, stagingDir: dir, log: () => {} },
     );
     expect(result.staged).toBe(3);
-    expect(calls.filter((c) => c[0] === "wal-fetch").map((c) => c[1])).toEqual([
+    expect(fetchedNames(calls)).toEqual([
       "000000010000000000000001",
       "000000010000000000000002",
       "000000010000000000000003",
       "000000010000000000000004", // probe that missed; ends the shipped range
+    ]);
+  });
+
+  it("wipes staged WAL when the destination changes", async () => {
+    const run = fakeRun();
+    await stageRestore({ backup: "base_000000010000000000000001" }, { WALG_FILE_PREFIX: "/backups/a" }, { run, stagingDir: dir, log: () => {} });
+    calls.length = 0;
+    await stageRestore({ backup: "base_000000010000000000000001" }, { WALG_FILE_PREFIX: "/backups/b" }, { run, stagingDir: dir, log: () => {} });
+    // Everything refetched: the previous destination's WAL was wiped, not reused.
+    expect(fetchedNames(calls)).toEqual([
+      "000000010000000000000001",
+      "000000010000000000000002",
+      "000000010000000000000003",
+      "000000010000000000000004",
     ]);
   });
 

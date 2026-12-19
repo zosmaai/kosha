@@ -1,4 +1,5 @@
-import { access, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { nextWalName, walSegmentForLsn } from "./wal";
 import { formatEnvLines } from "./resolve-env";
@@ -82,20 +83,37 @@ export async function stageRestore(
 
   const startSeg = startSegmentOf(pick);
   const walDir = join(deps.stagingDir, "wal");
+  // Staged WAL belongs to one destination: wipe it when the destination
+  // fingerprint changes, or recovery would replay another destination's WAL.
+  const fpFile = join(walDir, ".dest");
+  const fp = createHash("sha256").update(JSON.stringify(walgEnv)).digest("hex");
+  let knownFp: string | null = null;
+  try {
+    knownFp = await readFile(fpFile, "utf8");
+  } catch {
+    /* first pass: keep whatever is already staged */
+  }
+  if (knownFp !== null && knownFp !== fp) {
+    await rm(walDir, { recursive: true, force: true });
+  }
   await mkdir(walDir, { recursive: true });
 
   // Probe-fetch from the start segment until the first miss (a missing segment
   // ends the shipped range). Segments beyond a recovery target are harmless —
-  // postgres stops at the target.
+  // postgres stops at the target. Fetch to .tmp then rename: a half-written
+  // segment must never be picked up by restore_command.
   let staged = 0;
   for (let name = startSeg; ; name = nextWalName(name)) {
     const dest = join(walDir, name);
     try {
       await access(dest);
     } catch {
+      const tmp = `${dest}.tmp`;
       try {
-        await deps.run(["wal-fetch", name, dest]);
+        await deps.run(["wal-fetch", name, tmp]);
+        await rename(tmp, dest);
       } catch {
+        await rm(tmp, { force: true });
         break; // miss = end of shipped WAL
       }
     }
@@ -110,6 +128,7 @@ export async function stageRestore(
     );
   }
 
+  await writeFile(fpFile, fp);
   await writeFile(join(deps.stagingDir, "walg.env"), formatEnvLines(walgEnv) + "\n");
   if (req.recoveryTargetTime) {
     await writeFile(join(deps.stagingDir, "recovery-target-time"), req.recoveryTargetTime + "\n");
