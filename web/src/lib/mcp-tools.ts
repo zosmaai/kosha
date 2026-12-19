@@ -4,7 +4,7 @@ import { recall } from "@kosha/recall";
 import { remember } from "@kosha/remember";
 import { CATEGORIES, type Category } from "@kosha/types";
 import { z } from "zod";
-import { koshaDeps } from "./kosha";
+import { koshaDeps, runtimeDeps } from "./kosha";
 import { callerFromClaims, rememberTarget } from "./mcp-claims";
 import { failure, formatProfile, formatRemember, safeRecall } from "./mcp-format";
 import { parseRemember, validSince } from "./validate";
@@ -70,8 +70,8 @@ function registerTools(server: McpServer): void {
         callerOf(ctx); // auth only: recall spans the whole kosha, the caller is not a filter.
         // Config and DB failures are recall failures too: degrade, never fail the task.
         return text(
-          await safeRecall(() => {
-            const { db, embed, rerank, recallMinScore, recallWeights } = koshaDeps();
+          await safeRecall(async () => {
+            const { db, embed, rerank, recallMinScore, recallWeights } = await runtimeDeps();
             return recall({ db, embed, rerank, minScore: recallMinScore, weights: recallWeights }, args);
           }),
         );
@@ -129,8 +129,9 @@ function registerTools(server: McpServer): void {
           provenance: { ...args.provenance, machine: args.provenance?.machine ?? "mcp" },
         });
         const target = rememberTarget(caller, input.entity);
+        const deps = await runtimeDeps();
         const result = await remember(
-          { ...koshaDeps(), provenance: { ...input.provenance, by: target.provenanceBy } },
+          { ...deps, provenance: { ...input.provenance, by: target.provenanceBy } },
           { category: input.category, content: input.content, entity: target.entity, kind: input.kind },
         );
         return text(formatRemember(result));

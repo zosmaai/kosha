@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { errorResponse, json } from "@/lib/http";
 import { requireAgent } from "@/lib/agent-auth";
-import { koshaDeps } from "@/lib/kosha";
+import { runtimeDeps } from "@/lib/kosha";
 import { parseCapture } from "@/lib/validate";
 import { captureTurns } from "@kosha/capture";
 import { linkStored } from "@kosha/edges";
@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   if (!caller) return json({ error: "not signed in" }, 401);
   try {
     const { turns, provenance } = parseCapture((await request.json()) as Record<string, unknown>);
-    const deps = koshaDeps();
+    const deps = await runtimeDeps();
     const outcome = await captureTurns(
       {
         distill: deps.distill,
