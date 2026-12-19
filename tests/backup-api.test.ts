@@ -2,9 +2,9 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptSecret } from "../src/secrets";
-import { createApiServer, parseRestoreBody, walSpawnEnv, type ApiDeps } from "../src/backup/api";
+import { backupDue, createApiServer, parseRestoreBody, startBackupScheduler, walSpawnEnv, type ApiDeps } from "../src/backup/api";
 import { FakeDb } from "./fakes";
 
 const KEY = Buffer.from("a".repeat(64), "hex");
@@ -238,5 +238,160 @@ describe("control API", () => {
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error?: string }).error).toMatch(/backup.destination/);
+  });
+});
+
+describe("scheduled backups + retention override (Phase 9 / E2)", () => {
+  // Local-time constructors: cronMatchesWindow compares local fields.
+  it("backupDue: first tick fires; then only on a matching minute", () => {
+    expect(backupDue("0 4 * * *", null, new Date(2026, 11, 20, 3, 59))).toBe(true);
+    expect(backupDue("0 4 * * *", new Date(2026, 11, 20, 3, 59), new Date(2026, 11, 20, 4, 0, 30))).toBe(true);
+    expect(backupDue("0 4 * * *", new Date(2026, 11, 20, 3, 0), new Date(2026, 11, 20, 3, 30))).toBe(false);
+  });
+
+  it("POST /backups prunes with the backup.retention row, not the env default", async () => {
+    await new Promise<void>((r) => server.close(() => r())); // close the beforeEach server first
+    server = createApiServer(
+      deps({
+        db: new FakeDb((sql) =>
+          sql.includes("FROM secrets")
+            ? [{ blob: BLOB }]
+            : sql.includes("FROM settings")
+              ? [{ key: "backup.retention", value: 3 }]
+              : [],
+        ),
+      }),
+    );
+    await new Promise<void>((r) => server.listen(0, r));
+    const addr = server.address();
+    const url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+    const res = await fetch(`${url}/backups`, { method: "POST", headers: { authorization: "Bearer test-token" } });
+    expect(res.status).toBe(200);
+    const prune = calls.find((a) => a[0] === "delete");
+    expect(prune).toEqual(["delete", "retain", "FULL", "3", "--confirm"]);
+  });
+
+  it("POST /backups falls back to the env default on a stale row", async () => {
+    await new Promise<void>((r) => server.close(() => r())); // close the beforeEach server first
+    server = createApiServer(
+      deps({
+        db: new FakeDb((sql) =>
+          sql.includes("FROM secrets")
+            ? [{ blob: BLOB }]
+            : sql.includes("FROM settings")
+              ? [{ key: "backup.retention", value: "lots" }]
+              : [],
+        ),
+      }),
+    );
+    await new Promise<void>((r) => server.listen(0, r));
+    const addr = server.address();
+    const url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+    const res = await fetch(`${url}/backups`, { method: "POST", headers: { authorization: "Bearer test-token" } });
+    expect(res.status).toBe(200);
+    const prune = calls.find((a) => a[0] === "delete");
+    expect(prune).toEqual(["delete", "retain", "FULL", "7", "--confirm"]);
+  });
+
+  it("startBackupScheduler fires once when due, then not again", async () => {
+    vi.useFakeTimers();
+    try {
+      let now = new Date(2026, 11, 20, 3, 59, 0);
+      const db = new FakeDb((sql) =>
+        sql.includes("FROM secrets")
+          ? [{ blob: BLOB }]
+          : sql.includes("FROM settings")
+            ? [{ key: "backup.schedule", value: "0 4 * * *" }]
+            : [],
+      );
+      const d = deps({ db });
+      const stop = startBackupScheduler(d, { intervalMs: 60_000, now: () => now });
+      now = new Date(2026, 11, 20, 4, 0, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick at 04:00: cursor null -> fires
+      now = new Date(2026, 11, 20, 4, 1, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick at 04:01: (04:00, 04:01] -> no match
+      stop();
+      expect(calls.filter((a) => a[0] === "backup-push")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("startBackupScheduler anchors a schedule written after startup — no immediate fire", async () => {
+    vi.useFakeTimers();
+    try {
+      let now = new Date(2026, 11, 20, 3, 59, 0);
+      let schedule: string | null = null; // written by the admin mid-run
+      const db = new FakeDb((sql) =>
+        sql.includes("FROM secrets")
+          ? [{ blob: BLOB }]
+          : sql.includes("FROM settings")
+            ? (schedule === null ? [] : [{ key: "backup.schedule", value: schedule }])
+            : [],
+      );
+      const d = deps({ db });
+      const stop = startBackupScheduler(d, { intervalMs: 60_000, now: () => now });
+      await vi.advanceTimersByTimeAsync(60_000); // tick at 03:59: no schedule row -> nothing
+      schedule = "* * * * *"; // admin writes the schedule after startup
+      now = new Date(2026, 11, 20, 3, 59, 30);
+      await vi.advanceTimersByTimeAsync(60_000); // tick at 03:59:30: anchored -> no immediate fire
+      expect(calls.filter((a) => a[0] === "backup-push")).toHaveLength(0);
+      now = new Date(2026, 11, 20, 4, 0, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick at 04:00: (03:59:30, 04:00] -> 04:00 matches
+      expect(calls.filter((a) => a[0] === "backup-push")).toHaveLength(1);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("startBackupScheduler never fires without a schedule row", async () => {
+    vi.useFakeTimers();
+    try {
+      const d = deps(); // default FakeDb: settings query returns []
+      const stop = startBackupScheduler(d, { intervalMs: 60_000 });
+      await vi.advanceTimersByTimeAsync(180_000);
+      stop();
+      expect(calls.filter((a) => a[0] === "backup-push")).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("startBackupScheduler skips a tick while a push is in flight", async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    try {
+      let now = new Date(2026, 11, 20, 3, 59, 0);
+      const db = new FakeDb((sql) =>
+        sql.includes("FROM secrets")
+          ? [{ blob: BLOB }]
+          : sql.includes("FROM settings")
+            ? [{ key: "backup.schedule", value: "* * * * *" }]
+            : [],
+      );
+      let pushes = 0;
+      const d = deps({
+        db,
+        run: async (args) => {
+          if (args[0] === "backup-push") {
+            pushes += 1;
+            await gate;
+          }
+          return "";
+        },
+      });
+      const stop = startBackupScheduler(d, { intervalMs: 60_000, now: () => now });
+      await vi.advanceTimersByTimeAsync(60_000); // tick 1: fires, awaits gate
+      now = new Date(2026, 11, 20, 4, 0, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick 2: in flight -> skipped
+      expect(pushes).toBe(1);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
