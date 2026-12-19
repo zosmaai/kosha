@@ -180,6 +180,26 @@ describe("stageRestore", () => {
     ]);
   });
 
+  it("wipes pre-staged WAL and refetches when the .dest fingerprint is absent", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(dir, "wal"), { recursive: true });
+    await writeFile(join(dir, "wal", "000000010000000000000001"), "existing");
+    // No .dest = unknown provenance -> the strict wipe counts it as changed.
+    const result = await stageRestore(
+      { backup: "base_000000010000000000000001" },
+      { WALG_FILE_PREFIX: "/backups/kosha" },
+      { run: fakeRun(), stagingDir: dir, log: () => {} },
+    );
+    expect(result.staged).toBe(3);
+    // ...0001 refetched despite pre-existing; probe ...0004 ends the range.
+    expect(fetchedNames(calls)).toEqual([
+      "000000010000000000000001",
+      "000000010000000000000002",
+      "000000010000000000000003",
+      "000000010000000000000004",
+    ]);
+  });
+
   it("wipes staged WAL when the destination changes", async () => {
     const run = fakeRun();
     await stageRestore({ backup: "base_000000010000000000000001" }, { WALG_FILE_PREFIX: "/backups/a" }, { run, stagingDir: dir, log: () => {} });
