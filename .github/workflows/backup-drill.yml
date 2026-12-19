@@ -1,0 +1,60 @@
+name: backup-drill
+
+# E2 Done criterion: the backup drill (seed -> backup -> mutate -> restore ->
+# verify, incl. the dashboard-driven legs) runs on a GitHub-hosted Docker
+# runner. GH-hosted: no tailnet, no repo secrets — every env value below is a
+# dummy for an ephemeral drill stack. Triggers mirror bench.yml (push-to-main +
+# workflow_dispatch); a pull_request trigger would be safe here (no
+# self-hosted runner, no credentials) but is kept out to match the house pattern.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KOSHA_BACKUP_API_TOKEN: drill-token
+      KOSHA_DB_REPLICATION_PASSWORD: drill-repl-password
+      # Dummy 64-hex D0 key — ephemeral CI stack only, never a real secret.
+      KOSHA_SECRETS_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+      # koshaDeps() constructs an embedder at first request, and createEmbedder
+      # requires these. The drill never embeds — the endpoint is never called.
+      KOSHA_ENDPOINT: http://drill-embeddings.invalid
+      KOSHA_EMBEDDING_MODEL: drill-embedding-model
+      KOSHA_ADMIN_EMAILS: drill@kosha.local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build + start stack
+        run: docker compose up -d --build db backup app
+      - name: Wait for app
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8791/ >/dev/null 2>&1 && exit 0
+            sleep 5
+          done
+          docker compose logs app
+          exit 1
+      - name: Store drill destination secret
+        # docs/backup.md §Setup step 3 — the drill's preflight lists backups,
+        # which needs the destination secret; wal-receive also resolves it
+        # per pass (entrypoint loop), so it recovers within ~5s.
+        run: |
+          echo '{"type":"file","prefix":"/backups/kosha-drill"}' > /tmp/dest.json
+          docker compose cp /tmp/dest.json app:/tmp/dest.json
+          docker compose exec -T app npm run sources -- store-key --name backup.destination --file /tmp/dest.json
+      - name: Drill
+        run: bash scripts/backup-drill.sh
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color > /tmp/drill-logs.txt; tail -n 200 /tmp/drill-logs.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: drill-logs
+          path: /tmp/drill-logs.txt
