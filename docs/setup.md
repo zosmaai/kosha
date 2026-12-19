@@ -79,7 +79,9 @@ Admins (`KOSHA_ADMIN_EMAILS`) configure kosha from the dashboard instead of env 
   decision layer). The endpoint is a base URL that includes `/v1` — `decide()`
   appends `/systemone` (`http://host:5040/v1`, not `…/v1/systemone`).
 
-The worker never migrates; a pre-migration tick falls back to file config.
+Run `npm run migrate` before starting the worker: `listSources` selects the
+`schedule` column, so on a pre-migration DB every tick throws and NO sources
+run. The settings lookup itself does fall back to file config.
 
 Secret store (D0): connector and backup credentials are encrypted at rest
 (AES-256-GCM) in the `secrets` table under the `KOSHA_SECRETS_KEY` master key
