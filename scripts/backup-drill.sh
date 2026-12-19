@@ -9,6 +9,15 @@ TOKEN="${KOSHA_BACKUP_API_TOKEN?}"
 DB_PASS="${KOSHA_DB_PASSWORD:-brain}"
 PSQL="docker compose exec -T db psql -U brain -d brain -v ON_ERROR_STOP=1 -tA"
 RESTORE_PSQL="docker compose exec -T db-restore psql -U brain -d brain -v ON_ERROR_STOP=1 -tA"
+# Volume cleanup scoped to THIS compose project — a bare `--filter name=db_restore`
+# would substring-match other projects' volumes host-wide.
+PROJECT=$(docker compose config --format json | grep -o '"name": *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//')
+rm_restore_volume() {
+  docker volume ls -q \
+    --filter "label=com.docker.compose.project=$PROJECT" \
+    --filter "label=com.docker.compose.volume=db_restore" |
+    xargs -r docker volume rm >/dev/null 2>&1 || true
+}
 
 sidecar() { # sidecar '<node fetch expression, resolves to body text>'
   docker compose exec -T backup node --input-type=module -e "$1"
@@ -71,7 +80,7 @@ pass "full restore (seed + mutate visible)"
 
 echo "== drill: PITR leg (target before mutation 3)"
 docker compose rm -sf db-restore >/dev/null 2>&1 || true
-docker volume rm $(docker volume ls -q --filter "name=db_restore") >/dev/null 2>&1 || true
+rm_restore_volume
 TARGET=$($PSQL -c "SELECT now();")
 $PSQL -c "INSERT INTO drill VALUES (3);"
 $PSQL -c "SELECT pg_switch_wal();" >/dev/null
@@ -89,5 +98,5 @@ pass "PITR restore (target honored)"
 
 echo "== drill: cleanup"
 docker compose rm -sf db-restore >/dev/null 2>&1 || true
-docker volume rm $(docker volume ls -q --filter "name=db_restore") >/dev/null 2>&1 || true
+rm_restore_volume
 echo "DRILL PASS"

@@ -30,7 +30,9 @@ Destination shapes (D0 secret `backup.destination`):
 `{"type":"file","prefix":"/backups/kosha"}` or
 `{"type":"s3","prefix":"s3://bucket/kosha","accessKeyId":"...","secretAccessKey":"...","endpoint":"https://...","forcePathStyle":true}`
 (endpoint/forcePathStyle optional). The sidecar mounts the `backups` volume at
-`/backups`; a `file` prefix must live under it.
+`/backups`; a `file` prefix must live under it. After changing the
+`backup.destination` secret run `docker compose restart backup`: wal-receive
+resolves the destination only when it starts.
 
 Required env: `KOSHA_DB_REPLICATION_PASSWORD`, `KOSHA_BACKUP_API_TOKEN`,
 `KOSHA_SECRETS_KEY`. Optional: `KOSHA_BACKUP_RETAIN_FULL` (default 7),
@@ -73,10 +75,15 @@ docker compose exec -T backup node --input-type=module -e "
    staged WAL to the target, **promotes**, and serves on
    `${KOSHA_RESTORE_PORT:-8792}`.
 3. Inspect: `docker compose exec db-restore psql -U brain -d brain …`.
-4. Between restores: `docker compose rm -sf db-restore && docker volume rm
-   $(docker volume ls -q --filter name=db_restore)` (backup-fetch needs an
-   empty datadir). The sidecar clears the marker + target files on every
-   `POST /restore`, so a recreated db-restore never fires on a stale request.
+4. Between restores: `docker compose rm -sf db-restore`, then remove its
+   volume scoped to this compose project (backup-fetch needs an empty
+   datadir): `docker volume ls -q --filter
+   label=com.docker.compose.project=<project> --filter
+   label=com.docker.compose.volume=db_restore | xargs -r docker volume rm`.
+   After the next `POST /restore`, `docker compose up -d db-restore` again —
+   the cleanup removed it. The sidecar clears the marker + target files on
+   every `POST /restore`, so a recreated db-restore never fires on a stale
+   request.
 
 PITR granularity is the **whole cluster** — restoring into the live database
 is not the product (locked decision, roadmap rev 7).
