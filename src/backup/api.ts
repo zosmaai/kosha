@@ -22,8 +22,9 @@ export interface ApiDeps {
   log: (line: string) => void;
 }
 
-/** wal-g children get an allowlisted env (PATH/HOME/TMPDIR + PG*/WALG_*/AWS_*),
- *  never the sidecar's KOSHA_SECRETS_KEY / API token / DSN. */
+/** wal-g children get an allowlisted env (PATH, HOME, TMPDIR, and the PG,
+ *  WALG_, AWS_ families), never the sidecar's KOSHA_SECRETS_KEY / API token
+ *  / DSN. */
 function walSpawnEnv(extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = { ...extra };
   for (const [k, v] of Object.entries(process.env)) {
