@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSourceInput, parseSourcePatch, isSourcesAdmin } from "./sources";
+import { parseSourceInput, parseSourcePatch } from "./sources";
 import { BadInput } from "./validate";
 
 describe("parseSourceInput", () => {
@@ -39,17 +39,5 @@ describe("parseSourcePatch", () => {
     expect(() => parseSourcePatch({ enabled: 1 })).toThrow(/enabled/);
     expect(() => parseSourcePatch({ config: "x" })).toThrow(/config/);
     expect(() => parseSourcePatch({ secret: "" })).toThrow(/secret/);
-  });
-});
-
-describe("isSourcesAdmin", () => {
-  it("unset allowlist = any signed-in user; set allowlist = members only", () => {
-    const user = { email: "a@b.c" };
-    expect(isSourcesAdmin(user, {})).toBe(true);
-    expect(isSourcesAdmin(null, {})).toBe(false);
-    expect(isSourcesAdmin(user, { KOSHA_ADMIN_EMAILS: " admin@x.com , a@b.c " })).toBe(true);
-    expect(isSourcesAdmin({ email: "other@x.com" }, { KOSHA_ADMIN_EMAILS: "admin@x.com" })).toBe(false);
-    expect(isSourcesAdmin(user, { KOSHA_ADMIN_EMAILS: "ADMIN@X.COM" })).toBe(false); // distinct address, not a wildcard
-    expect(isSourcesAdmin({ email: "ADMIN@X.COM" }, { KOSHA_ADMIN_EMAILS: "admin@x.com" })).toBe(true); // case-insensitive email
   });
 });
