@@ -22,10 +22,23 @@ export interface ApiDeps {
   log: (line: string) => void;
 }
 
+/** wal-g children get an allowlisted env (PATH/HOME/TMPDIR + PG*/WALG_*/AWS_*),
+ *  never the sidecar's KOSHA_SECRETS_KEY / API token / DSN. */
+function walSpawnEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = { ...extra };
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    if (k === "PATH" || k === "HOME" || k === "TMPDIR" || k.startsWith("PG") || k.startsWith("WALG_") || k.startsWith("AWS_")) {
+      env[k] ??= v;
+    }
+  }
+  return env;
+}
+
 function defaultRun(args: string[], env?: Record<string, string>): Promise<string> {
   return new Promise((resolve, reject) => {
     // PG*, WALG_* come from the container env; destination env merged by callers.
-    const child = spawn("wal-g", args, { env: { ...process.env, ...env } });
+    const child = spawn("wal-g", args, { env: walSpawnEnv(env) });
     let out = "";
     let err = "";
     child.stdout.on("data", (d: Buffer) => (out += d));
@@ -167,7 +180,7 @@ export function createApiServer(deps: ApiDeps): Server {
         const walgEnv = await resolveDestination(deps, dr);
         const runWithEnv = (args: string[]): Promise<string> =>
           new Promise((resolve, reject) => {
-            const child = spawn("wal-g", args, { env: { ...process.env, ...walgEnv } });
+            const child = spawn("wal-g", args, { env: walSpawnEnv(walgEnv) });
             let out = "";
             let err = "";
             child.stdout.on("data", (d: Buffer) => (out += d));
