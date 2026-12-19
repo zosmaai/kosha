@@ -97,12 +97,39 @@ describe("runSource", () => {
     expect(runCall.params![0]).toContain("retry");
   });
 
-  it("an adapter-level failure (failed>0, no item exception) holds the cursor", async () => {
-    const d = deps([]);
-    const summary = await runSource(d, row, { fake: adapterFor({ items: [], cursor: { seen: 1 }, failed: 1, skipped: 0 }) });
+  it("an adapter section failure (failed>0) still persists the merged cursor", async () => {
+    const d = deps([], {});
+    const summary = await runSource(d, row, {
+      fake: adapterFor({ items: [{ text: "a durable fact", ref: "ref-1" }], cursor: { gmail: { "a@b.c": 1 }, chat: { "spaces/A": "2024-01-01T00:00:00Z" } }, failed: 1, skipped: 0 }),
+    });
+    expect(summary.failed).toBe(1);
+    const updateCall = d.db.calls.find((c) => c.sql.includes("UPDATE sources"))!;
+    expect(updateCall.sql).toContain("cursor = $");
+    expect(updateCall.params![0]).toBe(JSON.stringify({ gmail: { "a@b.c": 1 }, chat: { "spaces/A": "2024-01-01T00:00:00Z" } }));
+    expect(updateCall.params![1]).toContain("adapter section failure");
+  });
+
+  it("an item-level ingest failure holds the merged cursor for retry", async () => {
+    const d = deps([], {});
+    d.embed = async () => {
+      throw new Error("embed down");
+    };
+    const summary = await runSource(d, row, {
+      fake: adapterFor({ items: [{ text: "a durable fact", ref: "ref-1" }], cursor: { seen: 2 }, failed: 0 }),
+    });
     expect(summary.failed).toBe(1);
     const updateCall = d.db.calls.find((c) => c.sql.includes("UPDATE sources"))!;
     expect(updateCall.sql).not.toContain("cursor =");
+    expect(updateCall.params![0]).toContain("cursor held for retry");
+  });
+
+  it("records validator rejects on the packet like backfill does", async () => {
+    const d = deps([], {});
+    d.validate = async (items) => items.map((): ValidateResult => ({ keep: false, category: "fact", probability: 0.2 }));
+    const summary = await runSource(d, row, { fake: adapterFor({ items: [{ text: "candidate", ref: "ref-1" }], cursor: {} }) });
+    expect(summary.rejected).toBe(1);
+    const packet = d.db.calls.find((c) => c.sql.includes("INSERT INTO backfilled_files"))!;
+    expect(packet.params![7]).toBe(1); // rejected column includes outcome.rejected
   });
 
   it("resolves a per-item entity override", async () => {

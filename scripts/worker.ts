@@ -53,6 +53,9 @@ export async function runSource(deps: WorkerDeps, row: SourceRow, adapters: Reco
   const secret = row.secret ? await getSecret(deps.db, (deps.secretsKey ??= loadSecretsKey()), row.secret) : undefined;
   const result = await adapter.collect(row, { db: deps.db, cfg: deps.cfg, log: deps.log, fetchImpl: deps.fetchImpl }, secret);
   const summary: SourceRunSummary = { stored: 0, duplicates: 0, rejected: 0, unvalidated: 0, skipped: result.skipped ?? 0, failed: result.failed ?? 0 };
+  // Adapter section failures hold their own section cursor inside collect();
+  // only item-level failures hold the merged source cursor.
+  let itemFailed = 0;
   const entityCache = new Map<string, string | null>();
   const writePacket = async (
     entityId: string,
@@ -86,6 +89,7 @@ export async function runSource(deps: WorkerDeps, row: SourceRow, adapters: Reco
         // the cursor must hold so the item retries once the entity exists.
         deps.log(`worker: entity "${entity}" not found — holding cursor for ${item.ref}`);
         summary.failed++;
+        itemFailed++;
         continue;
       }
       const sha = item.sha ?? createHash("sha256").update(item.text).digest("hex");
@@ -136,22 +140,23 @@ export async function runSource(deps: WorkerDeps, row: SourceRow, adapters: Reco
         else if (r.action === "duplicate") duplicates++;
         else rejected++;
       }
+      const rejectedTotal = rejected + outcome.rejected; // validator rejects too (backfill parity)
       summary.stored += inserted + superseded;
       summary.duplicates += duplicates;
-      summary.rejected += rejected;
-      summary.rejected += outcome.rejected; // validator rejects (same count as backfill)
+      summary.rejected += rejectedTotal;
       // Validator outage (spec §B1 fail-closed): nothing stored, the packet
       // is recorded failed=true (evidence + retryable via the NOT-failed skip
       // filter), no edges are linked, and the cursor is held.
       if (outcome.unvalidated > 0) {
         summary.failed++;
+        itemFailed++;
         summary.unvalidated += outcome.unvalidated;
         deps.log(`worker: item ${item.ref} unvalidated (${outcome.unvalidated}) — validator outage, kept for retry`);
-        await writePacket(entityId, sha, item.ref, inserted, superseded, duplicates, rejected, true);
+        await writePacket(entityId, sha, item.ref, inserted, superseded, duplicates, rejectedTotal, true);
         continue;
       }
       summary.unvalidated += outcome.unvalidated;
-      const packet = await writePacket(entityId, sha, item.ref, inserted, superseded, duplicates, rejected, false);
+      const packet = await writePacket(entityId, sha, item.ref, inserted, superseded, duplicates, rejectedTotal, false);
       // Best-effort linkage (spec §B1): a lost edge never fails the run.
       try {
         await linkStored(
@@ -165,14 +170,21 @@ export async function runSource(deps: WorkerDeps, row: SourceRow, adapters: Reco
     } catch (error) {
       // No packet was written, so the sha dedupe retries this item next tick.
       summary.failed++;
+      itemFailed++;
       deps.log(`worker: item ${item.ref} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  // Cursor advances only on a clean pass — a held cursor re-lists (deduped)
-  // until the failing item succeeds.
+  // Item-level failures hold the whole source cursor for retry. Adapter
+  // section failures (result.failed > 0) already held their own section
+  // cursors inside collect(), so the merged healthy cursors still persist.
   await setSourceRunState(deps.db, row.id, {
-    ...(summary.failed === 0 ? { cursor: result.cursor } : {}),
-    error: summary.failed > 0 ? `${summary.failed} item(s) failed; cursor held for retry` : null,
+    ...(itemFailed === 0 ? { cursor: result.cursor } : {}),
+    error:
+      itemFailed > 0
+        ? `${summary.failed} item(s) failed; cursor held for retry`
+        : (result.failed ?? 0) > 0
+          ? `${result.failed} adapter section failure(s); healthy cursors saved, failing section held`
+          : null,
   });
   return summary;
 }

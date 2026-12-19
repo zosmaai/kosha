@@ -113,14 +113,18 @@ nightly-sweep/backfill).
 
 ### Ops
 
-- A failed item holds the source cursor for retry (`last_error` says so);
-  re-listing is safe because processed items are sha-skipped. One broken
-  Google scope (e.g. Chat 403) is isolated: healthy scopes still ingest and
-  only the failing section's cursor holds.
+- An item-level failure (fetch, validation outage, remember) holds the whole
+  source cursor for retry (`last_error` says so); re-listing is safe because
+  processed items are sha-skipped. A broken Google scope (e.g. Chat 403) is
+  isolated inside `collect`: healthy scopes still ingest and persist their
+  cursors while only the failing section's cursor holds (`last_error` still
+  notes the section failure).
 - The web sources API (POST/PATCH) is gated by `KOSHA_ADMIN_EMAILS`
-  (comma-separated) when set — sources config grants DWD impersonation over
-  arbitrary mailboxes. Unset = any signed-in user; the CLI `sources` command
-  is the local-admin fallback either way.
+  (comma-separated, case-insensitive; set it in the same `.env` as
+  `KOSHA_DB_PASSWORD` — compose forwards it to the app service): sources config
+  grants DWD impersonation over arbitrary mailboxes. Unset = any signed-in user
+  (single-box default); the CLI `sources` command is the local-admin fallback
+  either way.
 - Worker service in `docker-compose.yml` (`npm run worker`): no port, no
   `/data` volume, never migrates.
 - `sessions` adapter sources drain the nightly staging dir
