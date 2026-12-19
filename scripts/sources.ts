@@ -5,7 +5,7 @@ import { loadConfig } from "../src/config";
 import { createDb } from "../src/db";
 import { normalizeName } from "../src/entities";
 import { parseServiceAccount } from "../src/google";
-import { setSecret, loadSecretsKey } from "../src/secrets";
+import { getSecret, setSecret, loadSecretsKey } from "../src/secrets";
 import { entityExists, findSourceByPrefix, insertSource, listSources, updateSource } from "../src/sources";
 
 export interface CliDeps {
@@ -82,6 +82,12 @@ async function cmdAdd(opts: Record<string, string>, deps: CliDeps): Promise<void
     }
   }
   let secret = opts.secret;
+  if (secret && opts["key-file"] === undefined) {
+    // Same check as the API routes: a typo'd name would otherwise report a
+    // misleading "has no secret" error every worker tick.
+    const stored = await getSecret(deps.db, loadSecretsKey(), secret);
+    if (stored === undefined) throw new Error(`secret "${secret}" not found — store it first (store-key)`);
+  }
   if (opts["key-file"] !== undefined) {
     const name = secret ?? `sources/${adapterKey}/${entity}`;
     const json = readFileSync(opts["key-file"], "utf8");
@@ -115,6 +121,14 @@ async function cmdStoreKey(opts: Record<string, string>, deps: CliDeps): Promise
   const file = opts.file;
   if (!name || !file) throw new Error("usage: sources store-key --name <name> --file <path>");
   const json = readFileSync(file, "utf8");
+  try {
+    JSON.parse(json);
+  } catch {
+    throw new Error(`secret file "${file}" is not valid JSON`);
+  }
+  // shortcut: name heuristic for service-account validation — store-key has
+  // no adapter context; a wrong-shaped key surfaces as worker last_error.
+  if (/google/i.test(name)) parseServiceAccount(json);
   await setSecret(deps.db, loadSecretsKey(), name, json);
   deps.log(`stored secret "${name}"`);
 }

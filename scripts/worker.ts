@@ -139,6 +139,7 @@ export async function runSource(deps: WorkerDeps, row: SourceRow, adapters: Reco
       summary.stored += inserted + superseded;
       summary.duplicates += duplicates;
       summary.rejected += rejected;
+      summary.rejected += outcome.rejected; // validator rejects (same count as backfill)
       // Validator outage (spec §B1 fail-closed): nothing stored, the packet
       // is recorded failed=true (evidence + retryable via the NOT-failed skip
       // filter), no edges are linked, and the cursor is held.

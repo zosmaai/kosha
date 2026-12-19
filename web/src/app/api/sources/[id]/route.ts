@@ -5,10 +5,12 @@ import { getUser } from "@/lib/session";
 import { koshaDeps } from "@/lib/kosha";
 import { getSecret, loadSecretsKey } from "@kosha/secrets";
 import { entityExists, getSource, updateSource, SourceConfigError } from "@kosha/sources";
-import { parseSourcePatch } from "@/lib/sources";
+import { parseSourcePatch, isSourcesAdmin } from "@/lib/sources";
 
 export async function PATCH(request: Request, ctx: { params: Promise<{ id: string }> }) {
-  if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
+  const user = await getUser(await headers());
+  if (!user) return json({ error: "not signed in" }, 401);
+  if (!isSourcesAdmin(user)) return json({ error: "sources admin required (KOSHA_ADMIN_EMAILS)" }, 403);
   const { id } = await ctx.params;
   try {
     const patch = parseSourcePatch(await request.json());

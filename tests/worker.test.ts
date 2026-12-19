@@ -97,6 +97,14 @@ describe("runSource", () => {
     expect(runCall.params![0]).toContain("retry");
   });
 
+  it("an adapter-level failure (failed>0, no item exception) holds the cursor", async () => {
+    const d = deps([]);
+    const summary = await runSource(d, row, { fake: adapterFor({ items: [], cursor: { seen: 1 }, failed: 1, skipped: 0 }) });
+    expect(summary.failed).toBe(1);
+    const updateCall = d.db.calls.find((c) => c.sql.includes("UPDATE sources"))!;
+    expect(updateCall.sql).not.toContain("cursor =");
+  });
+
   it("resolves a per-item entity override", async () => {
     const d = deps([]);
     await runSource(d, row, { fake: adapterFor({ items: [{ text: "t", ref: "r", entity: "someone-else" }], cursor: {} }) });

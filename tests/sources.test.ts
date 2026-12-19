@@ -56,10 +56,13 @@ describe("sources accessors", () => {
   it("findSourceByPrefix uses a LIKE prefix; getSource is exact", async () => {
     const db = new FakeDb(() => [row]);
     await findSourceByPrefix(db, "s1");
-    expect(db.calls[0].sql).toContain("id::text LIKE $1");
+    expect(db.calls[0].sql).toContain("LIKE lower($1)");
     expect(db.calls[0].params).toEqual(["s1%"]);
+    // Wildcards in the prefix are escaped, not interpreted.
+    await findSourceByPrefix(db, "50%_x");
+    expect(db.calls[1].params).toEqual(["50\\%\\_x%"]);
     await getSource(db, "s1");
-    expect(db.calls[1].sql).toContain("WHERE id = $1");
+    expect(db.calls[2].sql).toContain("WHERE id = $1");
   });
 
   it("entityExists checks the entities table by normalized name", async () => {

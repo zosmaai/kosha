@@ -95,6 +95,12 @@ const MAX_PAGES_PER_TICK = 5;
 
 export interface GoogleCursor {
   gmail?: Record<string, number>;
+  /** In-flight Gmail backlog drains: the exact query + continuation token a
+   *  capped tick left off at. Gmail lists newest-first, so a date watermark
+   *  alone re-fetches the newest page forever and never reaches the deeper
+   *  backlog; the next tick resumes with the stored pair (Gmail ties page
+   *  tokens to the request that issued them). Replaced wholesale per tick. */
+  gmailDrains?: Record<string, { q: string; pageToken: string }>;
   drive?: Record<string, string>;
   chat?: Record<string, string>; // space name → last createTime (ISO)
 }
@@ -145,9 +151,10 @@ export async function collectGmail(
   mailboxes: GoogleMailbox[],
   cursor: GoogleCursor,
   deps: CollectDeps,
-): Promise<{ items: SourceItem[]; cursor: Record<string, number>; failed: number; skipped: number }> {
+): Promise<{ items: SourceItem[]; cursor: Record<string, number>; drains: Record<string, { q: string; pageToken: string }>; failed: number; skipped: number }> {
   const items: SourceItem[] = [];
   const next: Record<string, number> = { ...(cursor.gmail ?? {}) };
+  const drains: Record<string, { q: string; pageToken: string }> = { ...(cursor.gmailDrains ?? {}) };
   const now = Math.floor(Date.now() / 1000);
   let failed = 0;
   for (const mb of mailboxes) {
@@ -155,21 +162,49 @@ export async function collectGmail(
     // First run without a query: only mail arriving from now on (no
     // whole-mailbox firehose). First run with a query: run the query once.
     const epoch = prev ?? (mb.query ? null : now);
-    const q = [mb.query, epoch !== null ? `after:${gmailDate(epoch)}` : null].filter(Boolean).join(" ");
+    const dateQ = [mb.query, epoch !== null ? `after:${gmailDate(epoch)}` : null].filter(Boolean).join(" ");
     // Domain-wide delegation: impersonate the named mailbox for its token.
     const token = await serviceAccountToken(sa, [GMAIL_SCOPE], deps.fetchImpl, mb.email);
     let newest = prev ?? 0;
     let oldest = 0; // oldest successfully processed internalDate (0 = none yet)
     let mbFailed = 0;
-    let pageToken: string | undefined;
+    // Gmail lists newest-first, so a date watermark alone re-fetches the
+    // newest page forever and never reaches a deeper backlog: a capped tick
+    // stores {q, pageToken} and the next tick resumes the drain with the
+    // exact same request (Gmail ties page tokens to the request that issued
+    // them, so the stored query must be replayed verbatim).
+    let drain: { q: string; pageToken: string } | undefined = drains[mb.email];
+    let q = drain?.q ?? dateQ;
+    let pageToken: string | undefined = drain?.pageToken;
     let page = 0;
+    let listFailed = false;
     for (; page < MAX_PAGES_PER_TICK; page++) {
-      const res = await googleJson(
-        token,
-        `${GMAIL_API}/users/${encodeURIComponent(mb.email)}/messages`,
-        { q, maxResults: String(PAGE_SIZE), ...(pageToken ? { pageToken } : {}) },
-        deps.fetchImpl,
-      );
+      let res: Record<string, unknown>;
+      try {
+        res = await googleJson(
+          token,
+          `${GMAIL_API}/users/${encodeURIComponent(mb.email)}/messages`,
+          { q, maxResults: String(PAGE_SIZE), ...(pageToken ? { pageToken } : {}) },
+          deps.fetchImpl,
+        );
+      } catch (error) {
+        if (drain && pageToken) {
+          // Continuation token expired/rejected: fall back to the date query.
+          // Re-listing is deduped by packet sha; the drain restarts from the
+          // newest window but still progresses.
+          deps.log(`gmail: ${mb.email} continuation token rejected — falling back to date query`);
+          delete drains[mb.email];
+          drain = undefined;
+          q = dateQ;
+          pageToken = undefined;
+          page--; // retry without the token; do not consume page budget
+          continue;
+        }
+        mbFailed++;
+        listFailed = true;
+        deps.log(`gmail: list failed for ${mb.email}: ${error instanceof Error ? error.message : String(error)}`);
+        break;
+      }
       const messages = (res.messages ?? []) as { id: string }[];
       for (const m of messages) {
         try {
@@ -194,27 +229,34 @@ export async function collectGmail(
           deps.log(`gmail: skip message ${mb.email}/${m.id}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      if (typeof res.nextPageToken !== "string") break;
+      if (typeof res.nextPageToken !== "string") {
+        pageToken = undefined;
+        break;
+      }
       pageToken = res.nextPageToken;
     }
-    const drained = page < MAX_PAGES_PER_TICK;
-    if (mbFailed > 0) {
-      // Hold the cursor: a failed message retries next tick via sha dedupe.
+    const capped = page >= MAX_PAGES_PER_TICK;
+    if (mbFailed > 0 || listFailed) {
+      // Hold the cursor: failed messages/pages retry next tick (an in-flight
+      // drain, if any, is kept so the backlog resume continues).
       failed += mbFailed;
-    } else if (newest > 0) {
-      // Newest-first list: a drained pass moves the cursor to the newest
-      // message; a capped pass moves it to the oldest processed one so the
-      // backlog drains over ticks instead of wedging behind the newest page.
-      next[mb.email] = drained ? newest : oldest > 0 ? oldest : newest;
-    } else if (prev !== null) {
-      next[mb.email] = prev;
-    } else if (!mb.query) {
-      next[mb.email] = now;
+    } else if (capped && pageToken) {
+      drains[mb.email] = { q, pageToken }; // resume the exact request next tick
+      next[mb.email] = oldest > 0 ? oldest : newest; // provisional watermark (token-death fallback)
+    } else {
+      delete drains[mb.email];
+      if (newest > 0) {
+        next[mb.email] = newest;
+      } else if (prev !== null) {
+        next[mb.email] = prev;
+      } else if (!mb.query) {
+        next[mb.email] = now;
+      }
     }
     // else: first run, query, nothing found — leave the cursor absent so the
     // query is retried next tick.
   }
-  return { items, cursor: next, failed, skipped: 0 };
+  return { items, cursor: next, drains, failed, skipped: 0 };
 }
 
 export async function collectDrive(
@@ -230,27 +272,42 @@ export async function collectDrive(
   let failed = 0;
   for (const folder of folders) {
     const prev = typeof next[folder.id] === "string" ? next[folder.id] : null;
+    // `>=` (not `>`): files sharing the cursor timestamp must be re-listed
+    // (sha-deduped) instead of silently skipped past a page cap. Drive lists
+    // ascending (orderBy default), so a capped pass still drains on the next
+    // tick without a continuation token.
+    // shortcut: files sharing the cursor timestamp beyond the page cap still
+    // wedge under stable ordering; a (timestamp, id) pair cursor if it bites.
     const q =
-      `'${folder.id}' in parents and trashed = false` + (prev ? ` and modifiedTime > '${prev}'` : "");
+      `'${folder.id}' in parents and trashed = false` + (prev ? ` and modifiedTime >= '${prev}'` : "");
     let newest = prev ?? "";
     let folderFailed = 0;
     let pageToken: string | undefined;
+    let listFailed = false;
     for (let page = 0; page < MAX_PAGES_PER_TICK; page++) {
-      const res = await googleJson(
-        token,
-        `${DRIVE_API}/files`,
-        {
-          q,
-          corpora: "allDrives",
-          includeItemsFromAllDrives: "true",
-          supportsAllDrives: "true",
-          orderBy: "modifiedTime",
-          pageSize: String(PAGE_SIZE),
-          fields: "nextPageToken,files(id,name,mimeType,modifiedTime)",
-          ...(pageToken ? { pageToken } : {}),
-        },
-        deps.fetchImpl,
-      );
+      let res: Record<string, unknown>;
+      try {
+        res = await googleJson(
+          token,
+          `${DRIVE_API}/files`,
+          {
+            q,
+            corpora: "allDrives",
+            includeItemsFromAllDrives: "true",
+            supportsAllDrives: "true",
+            orderBy: "modifiedTime",
+            pageSize: String(PAGE_SIZE),
+            fields: "nextPageToken,files(id,name,mimeType,modifiedTime)",
+            ...(pageToken ? { pageToken } : {}),
+          },
+          deps.fetchImpl,
+        );
+      } catch (error) {
+        folderFailed++;
+        listFailed = true;
+        deps.log(`drive: list failed for folder ${folder.id}: ${error instanceof Error ? error.message : String(error)}`);
+        break;
+      }
       const files = (res.files ?? []) as { id: string; name: string; mimeType: string; modifiedTime: string }[];
       for (const file of files) {
         try {
@@ -282,7 +339,7 @@ export async function collectDrive(
       if (typeof res.nextPageToken !== "string") break;
       pageToken = res.nextPageToken;
     }
-    // A failed export holds the folder cursor (retry next tick); an
+    // A failed export or list holds the folder cursor (retry next tick); an
     // intentional skip never does.
     if (folderFailed === 0 && newest) next[folder.id] = newest;
     failed += folderFailed;
@@ -295,12 +352,23 @@ export async function collectChat(
   spaces: { name: string }[],
   cursor: GoogleCursor,
   deps: CollectDeps,
+  subject?: string, // DWD impersonation: Chat access comes from a member user
 ): Promise<{ items: SourceItem[]; cursor: Record<string, string>; failed: number; skipped: number }> {
   const items: SourceItem[] = [];
   const next: Record<string, string> = { ...(cursor.chat ?? {}) };
-  const token = await serviceAccountToken(sa, CHAT_SCOPES, deps.fetchImpl);
-  const res = await googleJson(token, `${CHAT_API}/spaces`, { pageSize: "200" }, deps.fetchImpl);
-  const available = new Set(((res.spaces ?? []) as { name: string }[]).map((s) => s.name));
+  const token = await serviceAccountToken(sa, CHAT_SCOPES, deps.fetchImpl, subject);
+  // spaces.list paginates; a configured space beyond page 1 must still be found.
+  const available = new Set<string>();
+  let spToken: string | undefined;
+  for (let page = 0; page < MAX_PAGES_PER_TICK; page++) {
+    const res = await googleJson(token, `${CHAT_API}/spaces`, { pageSize: "200", ...(spToken ? { pageToken: spToken } : {}) }, deps.fetchImpl);
+    for (const s of (res.spaces ?? []) as { name: string }[]) available.add(s.name);
+    if (typeof res.nextPageToken !== "string") break;
+    spToken = res.nextPageToken;
+    if (page === MAX_PAGES_PER_TICK - 1) {
+      deps.log(`chat: spaces.list capped at ${MAX_PAGES_PER_TICK} pages — spaces beyond page ${MAX_PAGES_PER_TICK} may be skipped`);
+    }
+  }
   let skipped = 0;
   for (const space of spaces) {
     if (!available.has(space.name)) {
@@ -310,12 +378,14 @@ export async function collectChat(
     }
     const prev = typeof next[space.name] === "string" ? next[space.name] : null;
     // Server-side incremental: createTime filter + ascending order, so the
-    // cursor is an ISO timestamp and message names stay opaque.
+    // cursor is an ISO timestamp and message names stay opaque. `>=` (not
+    // `>`) so messages sharing the cursor timestamp are re-listed
+    // (sha-deduped) instead of silently skipped.
     const params: Record<string, string> = {
       pageSize: String(PAGE_SIZE),
       orderBy: "createTime asc",
       fields: "nextPageToken,messages(name,text,argumentText,createTime)",
-      ...(prev ? { filter: `createTime > "${prev}"` } : {}),
+      ...(prev ? { filter: `createTime >= "${prev}"` } : {}),
     };
     let newest = prev ?? "";
     let pageToken: string | undefined;
@@ -346,7 +416,12 @@ export const googleAdapter: Adapter = {
   type: "google",
   parseConfig(raw: unknown): Record<string, unknown> {
     const config = parseGoogleConfig(raw);
-    return { mailboxes: config.mailboxes, folders: config.folders, spaces: config.spaces };
+    return {
+      mailboxes: config.mailboxes,
+      folders: config.folders,
+      spaces: config.spaces,
+      ...(config.chatSubject ? { chatSubject: config.chatSubject } : {}),
+    };
   },
   async collect(row: SourceRow, deps: AdapterDeps, secret?: string): Promise<CollectResult> {
     if (!secret) {
@@ -361,40 +436,48 @@ export const googleAdapter: Adapter = {
     const items: SourceItem[] = [];
     let skipped = 0;
     let failed = 0;
-    const gmailCursor: Record<string, number> = {};
-    const driveCursor: Record<string, string> = {};
-    const chatCursor: Record<string, string> = {};
+    // One broken scope must not discard healthy ones or starve them: isolate
+    // each section; a throwing section keeps its previous cursor (held).
+    const next: Record<string, unknown> = { ...cursor };
     if (config.mailboxes.length > 0) {
-      const r = await collectGmail(sa, config.mailboxes, cursor, collectDeps);
-      items.push(...r.items);
-      skipped += r.skipped;
-      failed += r.failed;
-      Object.assign(gmailCursor, r.cursor);
+      try {
+        const r = await collectGmail(sa, config.mailboxes, cursor, collectDeps);
+        items.push(...r.items);
+        skipped += r.skipped;
+        failed += r.failed;
+        next.gmail = r.cursor;
+        if (Object.keys(r.drains).length > 0) next.gmailDrains = r.drains;
+        else delete next.gmailDrains;
+      } catch (error) {
+        failed++;
+        deps.log(`google: gmail section failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     if (config.folders.length > 0) {
-      const r = await collectDrive(sa, config.folders, cursor, collectDeps);
-      items.push(...r.items);
-      skipped += r.skipped;
-      failed += r.failed;
-      Object.assign(driveCursor, r.cursor);
+      try {
+        const r = await collectDrive(sa, config.folders, cursor, collectDeps);
+        items.push(...r.items);
+        skipped += r.skipped;
+        failed += r.failed;
+        next.drive = r.cursor;
+      } catch (error) {
+        failed++;
+        deps.log(`google: drive section failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     if (config.spaces.length > 0) {
-      const r = await collectChat(sa, config.spaces, cursor, collectDeps);
-      items.push(...r.items);
-      skipped += r.skipped;
-      failed += r.failed;
-      Object.assign(chatCursor, r.cursor);
+      try {
+        const r = await collectChat(sa, config.spaces, cursor, collectDeps, config.chatSubject);
+        items.push(...r.items);
+        skipped += r.skipped;
+        failed += r.failed;
+        next.chat = r.cursor;
+      } catch (error) {
+        failed++;
+        deps.log(`google: chat section failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
-    return {
-      items,
-      cursor: {
-        ...(Object.keys(gmailCursor).length ? { gmail: { ...(cursor.gmail ?? {}), ...gmailCursor } } : {}),
-        ...(Object.keys(driveCursor).length ? { drive: { ...(cursor.drive ?? {}), ...driveCursor } } : {}),
-        ...(Object.keys(chatCursor).length ? { chat: { ...(cursor.chat ?? {}), ...chatCursor } } : {}),
-      },
-      skipped,
-      failed,
-    };
+    return { items, cursor: next, skipped, failed };
   },
   entityRefs(config: Record<string, unknown>): string[] {
     return parseGoogleConfig(config).mailboxes.map((m) => m.entity).filter((e): e is string => Boolean(e));
@@ -414,6 +497,10 @@ export interface GoogleConfig {
   mailboxes: GoogleMailbox[];
   folders: { id: string }[];
   spaces: { name: string }[];
+  /** DWD impersonation subject for Chat: the user whose space membership
+   *  grants access (a bare service account is not a member of any space).
+   *  Gmail impersonates per-mailbox; Drive access comes from folder sharing. */
+  chatSubject?: string;
 }
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -441,7 +528,10 @@ export function parseGoogleConfig(raw: unknown): GoogleConfig {
     throw new SourceConfigError("google config must be a JSON object");
   }
   const obj = raw as Record<string, unknown>;
-  rejectUnknownKeys(obj, "root", ["mailboxes", "folders", "spaces"]);
+  rejectUnknownKeys(obj, "root", ["mailboxes", "folders", "spaces", "chatSubject"]);
+  if (obj.chatSubject !== undefined && (typeof obj.chatSubject !== "string" || !EMAIL_RE.test(obj.chatSubject))) {
+    throw new SourceConfigError("google config: chatSubject must be an email address");
+  }
   const mailboxes: GoogleMailbox[] = objectList(obj.mailboxes, "mailboxes").map((m, i) => {
     rejectUnknownKeys(m, `mailboxes[${i}]`, ["email", "entity", "query"]);
     const email = m.email;
@@ -474,5 +564,10 @@ export function parseGoogleConfig(raw: unknown): GoogleConfig {
     }
     return { name: s.name };
   });
-  return { mailboxes, folders, spaces };
+  return {
+    mailboxes,
+    folders,
+    spaces,
+    ...(obj.chatSubject ? { chatSubject: (obj.chatSubject as string).toLowerCase() } : {}),
+  };
 }

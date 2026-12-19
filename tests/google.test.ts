@@ -89,6 +89,11 @@ describe("parseGoogleConfig", () => {
     expect(parseGoogleConfig({})).toEqual({ mailboxes: [], folders: [], spaces: [] });
   });
 
+  it("accepts and lowercases a chat impersonation subject", () => {
+    expect(parseGoogleConfig({ chatSubject: "Someone@Corp.com" })).toMatchObject({ chatSubject: "someone@corp.com" });
+    expect(() => parseGoogleConfig({ chatSubject: "not-an-email" })).toThrow(/chatSubject/);
+  });
+
   it("rejects unknown keys and malformed entries loudly", () => {
     expect(() => parseGoogleConfig([])).toThrow(SourceConfigError);
     expect(() => parseGoogleConfig({ domains: ["corp.com"] })).toThrow(/unknown key "domains"/);
@@ -247,9 +252,55 @@ describe("collectGmail", () => {
     expect(pages).toBe(5);
     expect(result.items).toHaveLength(5);
     expect(result.failed).toBe(0);
-    // Capped: the cursor lands on the oldest processed message so the next
-    // tick continues down the backlog instead of wedging behind the newest page.
+    // Capped: the cursor lands on the oldest processed message (provisional
+    // watermark for the token-death fallback) and the continuation is stored
+    // so the next tick resumes the drain instead of re-fetching the newest page.
     expect(result.cursor["a@b.c"]).toBe(1660000000);
+    expect(result.drains["a@b.c"]?.pageToken).toBe("p6");
+  });
+
+  it("resumes a capped backlog with the stored page token and drains without gaps", async () => {
+    // 600 messages, 100 per page, 5-page cap: tick 1 ingests the newest 500
+    // and stores the continuation; tick 2 resumes the exact same request
+    // (same q + stored token) and ingests the remaining 100.
+    const tsMs = (i: number) => String((1700000000 - i) * 1000); // m1 newest … m600 oldest
+    const listIds = (start: number, count: number) => Array.from({ length: count }, (_, k) => ({ id: `m${start + k}` }));
+    let listCalls = 0;
+    const { impl, urls } = routingFetch([
+      tokenRoute,
+      ["messages?", (url) => {
+        listCalls++;
+        // Only tick 2's resumed request carries the stored token (p6).
+        return url.searchParams.get("pageToken") === "p6"
+          ? response({ messages: listIds(501, 100) })
+          : response({ messages: listIds((listCalls - 1) * 100 + 1, 100), nextPageToken: `p${listCalls + 1}` });
+      }],
+      ["format=full", (url) => {
+        const i = Number(url.pathname.split("/").pop()!.slice(1));
+        return response({ ...message, internalDate: tsMs(i) });
+      }],
+    ]);
+    const deps = { fetchImpl: impl, log: () => {} };
+    const tick1 = await collectGmail(sa, [{ email: "a@b.c" }], {}, deps);
+    expect(tick1.items).toHaveLength(500);
+    expect(tick1.drains["a@b.c"]?.pageToken).toBe("p6");
+    // Tick 2 resumes the stored drain: same query, stored token, the rest.
+    const tick2 = await collectGmail(
+      sa,
+      [{ email: "a@b.c" }],
+      { gmail: tick1.cursor, gmailDrains: tick1.drains } satisfies GoogleCursor,
+      deps,
+    );
+    expect(tick2.items).toHaveLength(100);
+    const refs = new Set([...tick1.items, ...tick2.items].map((i) => i.ref));
+    expect(refs.size).toBe(600); // no gaps, no duplicates
+    expect(tick2.drains["a@b.c"]).toBeUndefined(); // drained
+    // Nothing newer than the provisional watermark arrived: it holds.
+    expect(tick2.cursor["a@b.c"]).toBe(tick1.cursor["a@b.c"]);
+    // The drain resumes with the exact query that issued the token.
+    const qs = urls.filter((u) => u.includes("/messages?")).map((u) => new URL(u).searchParams.get("q"));
+    expect(qs).toHaveLength(6); // 5 pages + 1 resumed page
+    expect(qs[5]).toBe(qs[0]);
   });
 
   it("a per-message fetch failure counts as failed and holds the cursor", async () => {
@@ -305,7 +356,7 @@ describe("collectDrive", () => {
     const { impl } = routingFetch([
       tokenRoute,
       ["/files?", (url) => {
-        expect(url.searchParams.get("q")).toContain("modifiedTime > '2024-01-01T00:00:00Z'");
+        expect(url.searchParams.get("q")).toContain("modifiedTime >= '2024-01-01T00:00:00Z'");
         return response({ files: [{ id: "f3", name: "notes.txt", mimeType: "text/plain", modifiedTime: "2024-02-01T00:00:00Z" }] });
       }],
       ["alt=media", () => response(undefined, { text: "plain body" })],
@@ -353,13 +404,13 @@ describe("collectChat", () => {
     expect(result.cursor).toEqual({ "spaces/AAAA": "2024-01-02T00:00:00Z" });
   });
 
-  it("filters server-side at the ISO cursor (createTime > prev, asc order)", async () => {
+  it("filters server-side at the ISO cursor (createTime >= prev, asc order)", async () => {
     const { impl } = routingFetch([
       tokenRoute,
       ["/spaces?", () => response({ spaces: [space] })],
       ["/messages?", (url) => {
         expect(url.searchParams.get("orderBy")).toBe("createTime asc");
-        expect(url.searchParams.get("filter")).toBe('createTime > "2024-01-01T00:00:00Z"');
+        expect(url.searchParams.get("filter")).toBe('createTime >= "2024-01-01T00:00:00Z"');
         return response({ messages: [msg("spaces/AAAA/messages/BBB", "2024-01-02T00:00:00Z", "new"), msg("spaces/AAAA/messages/CCC", "2024-01-03T00:00:00Z", "")] });
       }],
     ]);
@@ -380,11 +431,35 @@ describe("collectChat", () => {
     expect(result.items).toHaveLength(0);
     expect(logged.join("\n")).toContain("spaces/GONE");
   });
+
+  it("impersonates the chatSubject and paginates spaces.list to find configured spaces", async () => {
+    // Token body carries sub=subject; the configured space lives on page 2.
+    const bodies: URLSearchParams[] = [];
+    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.host === "oauth2.googleapis.com") {
+        bodies.push(init?.body as URLSearchParams);
+        return response({ access_token: "tok" });
+      }
+      if (url.toString().includes("/spaces?")) {
+        return url.searchParams.has("pageToken")
+          ? response({ spaces: [space] })
+          : response({ spaces: [{ name: "spaces/OTHER" }], nextPageToken: "sp2" });
+      }
+      if (url.toString().includes("/messages?")) return response({ messages: [msg("spaces/AAAA/messages/AAA", "2024-01-01T00:00:00Z", "hi")] });
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+    const result = await collectChat(sa, [space], {}, { fetchImpl: impl, log: () => {} }, "someone@corp.com");
+    expect(decodeJwt(bodies[0].get("assertion")!).claims.sub).toBe("someone@corp.com");
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].ref).toBe("spaces/AAAA/messages/AAA");
+  });
 });
 
 describe("googleAdapter", () => {
   const row = { id: "s1", adapter: "google", entity: "someone", config: {}, secret: "google-sa", enabled: true, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
   const keyJson = JSON.stringify({ client_email: "bot@corp.iam.gserviceaccount.com", private_key: sa.privateKey });
+  const message = { internalDate: "1700000000000", snippet: "s", payload: { headers: [], parts: [] } };
 
   it("requires a stored secret name", async () => {
     await expect(
@@ -406,5 +481,28 @@ describe("googleAdapter", () => {
     );
     expect(result.items).toEqual([]);
     expect(result.cursor).toMatchObject({ gmail: { "a@b.c": expect.any(Number) } });
+  });
+
+  it("isolates a failing scope: healthy items survive, broken section's cursor holds", async () => {
+    const { impl } = routingFetch([
+      tokenRoute,
+      ["/messages?", () => response({ messages: [{ id: "m1" }] })],
+      ["format=full", () => response(message)],
+      ["/files?", () => response({ files: [] })],
+      ["/spaces?", () => response(undefined, { status: 403 })],
+    ]);
+    const result = await googleAdapter.collect(
+      {
+        ...row,
+        config: { mailboxes: [{ email: "a@b.c" }], folders: [{ id: "f" }], spaces: [{ name: "spaces/A" }] },
+        cursor: { chat: { "spaces/A": "2024-01-01T00:00:00Z" } } satisfies GoogleCursor,
+      },
+      { db: null as never, cfg: null as never, log: () => {}, fetchImpl: impl },
+      keyJson,
+    );
+    expect(result.items).toHaveLength(1); // gmail item survived the chat 403
+    expect(result.failed).toBe(1); // the chat section failure is surfaced
+    expect(result.cursor.chat).toEqual({ "spaces/A": "2024-01-01T00:00:00Z" }); // held, not advanced
+    expect(result.cursor.gmail).toMatchObject({ "a@b.c": expect.any(Number) }); // healthy section advanced
   });
 });

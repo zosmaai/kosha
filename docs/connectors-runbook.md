@@ -70,8 +70,9 @@ nightly-sweep/backfill).
    `.../chat.messages.readonly`.
 2. **Grant the service account access to the scoped resources** — delegation
    alone is not access. Share each configured Drive folder/shared drive with
-   the service account's email, and add it to each named Chat space (or
-   configure an impersonated subject with access). Without this, Drive lists
+   the service account's email. For Chat, a bare service account is not a
+   member of any space: set `chatSubject` in the source config to a user with
+   access (the token impersonates that user). Without this, Drive lists
    nothing / returns forbidden and spaces are skipped as "not visible".
 3. Store the key encrypted at rest (D0; needs `KOSHA_SECRETS_KEY`):
 
@@ -87,8 +88,11 @@ nightly-sweep/backfill).
    ```
 
    Per-mailbox `entity` overrides the source entity for that mailbox's items.
-5. `npm run sources -- list` shows cursors and last errors; `enable`/`disable`
-   toggle (disabling is the delete — config rows are never hard-deleted).
+5. `npm run sources -- list` shows configured sources and last errors;
+   `enable`/`disable` toggle (disabling is the delete — config rows are never
+   hard-deleted). Cursors are per-row state, not listed.
+6. Upgrading an existing database: run `npm run migrate` once — the additive
+   `sources` table is applied by the app, never by the worker.
 
 ### First-run semantics
 
@@ -99,15 +103,24 @@ nightly-sweep/backfill).
   shared-drive root can be supplied as a folder `id`.
 - **Chat spaces:** all messages in the named space ingest once; message-time
   cursor afterwards.
-- Per tick, each list call is capped (5 pages × 100) and drained
-  **oldest-first**; a page whose items fail holds the cursor so that page
-  re-lists next tick (deduped by packet sha), instead of silently skipping
-  older mail behind a newer cursor.
+- Per tick, each list call is capped (5 pages × 100). Gmail lists
+  **newest-first**, so a capped tick stores the exact query + continuation
+  page token and the next tick resumes the drain with them (a date watermark
+  alone would re-fetch the newest page forever); Drive lists oldest-first,
+  so a capped tick drains naturally on the next tick. A page whose items
+  fail holds the cursor so that page re-lists next tick (deduped by packet
+  sha), instead of silently skipping older mail behind a newer cursor.
 
 ### Ops
 
 - A failed item holds the source cursor for retry (`last_error` says so);
-  re-listing is safe because processed items are sha-skipped.
+  re-listing is safe because processed items are sha-skipped. One broken
+  Google scope (e.g. Chat 403) is isolated: healthy scopes still ingest and
+  only the failing section's cursor holds.
+- The web sources API (POST/PATCH) is gated by `KOSHA_ADMIN_EMAILS`
+  (comma-separated) when set — sources config grants DWD impersonation over
+  arbitrary mailboxes. Unset = any signed-in user; the CLI `sources` command
+  is the local-admin fallback either way.
 - Worker service in `docker-compose.yml` (`npm run worker`): no port, no
   `/data` volume, never migrates.
 - `sessions` adapter sources drain the nightly staging dir

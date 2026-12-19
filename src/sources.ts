@@ -85,9 +85,13 @@ export async function setSourceRunState(
 }
 
 export async function findSourceByPrefix(db: Db, prefix: string): Promise<SourceRow[]> {
-  return db.query<SourceRow>(`SELECT ${COLUMNS} FROM sources WHERE id::text LIKE $1 ORDER BY created_at`, [
-    `${prefix}%`,
-  ]);
+  // Escape LIKE wildcards so `enable %` cannot match every row; ids are
+  // lowercase uuids, so match case-insensitively.
+  const escaped = prefix.replace(/[\\%_]/g, (c) => `\\${c}`);
+  return db.query<SourceRow>(
+    `SELECT ${COLUMNS} FROM sources WHERE lower(id::text) LIKE lower($1) ESCAPE '\\' ORDER BY created_at`,
+    [`${escaped}%`],
+  );
 }
 
 export async function getSource(db: Db, id: string): Promise<SourceRow | null> {

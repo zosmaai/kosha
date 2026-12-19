@@ -5,7 +5,7 @@ import { getUser } from "@/lib/session";
 import { koshaDeps } from "@/lib/kosha";
 import { getSecret, loadSecretsKey } from "@kosha/secrets";
 import { entityExists, insertSource, listSources, SourceConfigError } from "@kosha/sources";
-import { parseSourceInput } from "@/lib/sources";
+import { parseSourceInput, isSourcesAdmin } from "@/lib/sources";
 
 export async function GET() {
   if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
@@ -18,7 +18,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!(await getUser(await headers()))) return json({ error: "not signed in" }, 401);
+  const user = await getUser(await headers());
+  if (!user) return json({ error: "not signed in" }, 401);
+  if (!isSourcesAdmin(user)) return json({ error: "sources admin required (KOSHA_ADMIN_EMAILS)" }, 403);
   try {
     const input = parseSourceInput(await request.json());
     const adapter = ADAPTERS[input.adapter];
