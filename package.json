@@ -17,7 +17,9 @@
     "migrate": "tsx scripts/migrate.ts",
     "backfill": "tsx scripts/backfill.ts",
     "backfill:seed": "tsx scripts/seed-backfill-state.ts",
-    "bench": "tsx scripts/bench.ts"
+    "bench": "tsx scripts/bench.ts",
+    "worker": "tsx scripts/worker.ts",
+    "sources": "tsx scripts/sources.ts"
   },
   "dependencies": {
     "pg": "^8.16.0"

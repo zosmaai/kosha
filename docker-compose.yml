@@ -26,8 +26,33 @@ services:
       KOSHA_EMBEDDING_MODEL: ${KOSHA_EMBEDDING_MODEL:-}
       KOSHA_EMBEDDING_DIM: ${KOSHA_EMBEDDING_DIM:-768}
       KOSHA_ALLOWED_DOMAINS: ${KOSHA_ALLOWED_DOMAINS:-}
+      KOSHA_SECRETS_KEY: ${KOSHA_SECRETS_KEY:-}
+      KOSHA_DECISION_ENDPOINT: ${KOSHA_DECISION_ENDPOINT:-}
+      KOSHA_DECISION_TIMEOUT_MS: ${KOSHA_DECISION_TIMEOUT_MS:-}
+      KOSHA_ADMIN_EMAILS: ${KOSHA_ADMIN_EMAILS:-}
     ports:
       - "${KOSHA_PORT:-8791}:8791"
+  worker:
+    build: .
+    restart: unless-stopped # a transient DB blip must not kill the loop for good
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
+      KOSHA_ENDPOINT: ${KOSHA_ENDPOINT:-}
+      KOSHA_LLM_MODEL: ${KOSHA_LLM_MODEL:-}
+      KOSHA_EMBEDDING_MODEL: ${KOSHA_EMBEDDING_MODEL:-}
+      KOSHA_EMBEDDING_DIM: ${KOSHA_EMBEDDING_DIM:-768}
+      KOSHA_SECRETS_KEY: ${KOSHA_SECRETS_KEY:-}
+      KOSHA_DECISION_ENDPOINT: ${KOSHA_DECISION_ENDPOINT:-}
+      KOSHA_DECISION_TIMEOUT_MS: ${KOSHA_DECISION_TIMEOUT_MS:-}
+      KOSHA_WORKER_INTERVAL_MS: ${KOSHA_WORKER_INTERVAL_MS:-300000}
+      # Empty when unset — sessionsAdapter falls back to the default dir, and
+      # compose workers should not configure `sessions` sources without also
+      # mounting that directory into the container.
+      KOSHA_STAGING_DIR: ${KOSHA_STAGING_DIR:-}
+    command: ["sh", "-c", "npm run worker"]
 volumes:
   db:
   secrets:
