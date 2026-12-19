@@ -84,6 +84,8 @@ export function SettingsForm() {
   }
 
   if (!defaults) {
+    // A failed GET leaves defaults null forever — surface the error instead of "Loading settings…".
+    if (error) return <p className="text-[13px] text-destructive">{error}</p>;
     return <p className="text-[13px] text-muted-foreground">Loading settings…</p>;
   }
 
