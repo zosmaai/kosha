@@ -98,6 +98,30 @@ docker compose exec -T backup node --input-type=module -e "
 PITR granularity is the **whole cluster** — restoring into the live database
 is not the product (locked decision, roadmap rev 7).
 
+## Dashboard (Phase 9 / E2)
+
+The web dashboard owns backup configuration over `/api/backup`:
+
+- `GET /api/backup` — any signed-in caller: schedule, retention, whether a
+  destination is set, and the sidecar's backup list (the list degrades to
+  `backupsError` when the sidecar is unreachable; settings stay readable).
+- `PUT /api/backup` — admins only (`KOSHA_ADMIN_EMAILS`): patch
+  `backup.schedule` / `backup.retention` settings rows (null deletes a row)
+  and/or replace the `backup.destination` secret. The sidecar re-reads the
+  rows each minute (RPO tick); schedule changes take effect from the next
+  matching minute — no restart. The scheduler anchors a freshly-seen cron
+  expression at first sighting, so enabling one never fires an instant
+  catch-up backup.
+- `POST /api/backup` — admins: trigger `wal-g push` now through the sidecar.
+- `POST /api/backup/restore` — admins: stage a restore-to-any-point
+  (`recoveryTargetTime`) through the sidecar. This NEVER touches live data:
+  it writes a marker into `backup-staging`; starting the restored instance
+  (`docker compose up -d db-restore`) and cutover stay manual runbook steps.
+
+The dashboard reaches the sidecar over the compose network only
+(`KOSHA_BACKUP_API_URL`, default `http://backup:8793`, bearer
+`KOSHA_BACKUP_API_TOKEN`); an empty token makes the routes answer 503.
+
 ## Disaster recovery
 
 Normal path: the sidecar decrypts `backup.destination` via D0. If the DB is
@@ -127,13 +151,18 @@ The sidecar decrypts the blob with that key and proceeds as normal.
 ## Drill
 
 `scripts/backup-drill.sh` (seed → backup → mutate → restore → verify, plus a
-PITR leg) is the E1 Done criterion. Run it per §Setup with the stack up;
-expected output ends with `DRILL PASS`.
+PITR leg) is the E1 Done criterion; its dashboard legs (settings, backup-now,
+PITR trigger via `/api/backup*`) are the E2 Done criterion. Run it per §Setup
+with the stack up; expected output ends with `DRILL PASS`.
 
 Warning: the drill overwrites the `backup.destination` secret (to a
 `/backups/kosha-drill` file prefix) and creates a `drill` table in the target
 database. Run it against a scratch stack, not a live deployment, or restore
 the real destination secret afterwards.
+
+CI: `.github/workflows/backup-drill.yml` runs the same drill on a
+GitHub-hosted Docker runner (push-to-main + workflow_dispatch, dummies only —
+no tailnet, no secrets).
 
 ## Limits
 
@@ -143,3 +172,5 @@ the real destination secret afterwards.
 - The sidecar reads the db volume read-only; if a future WAL-G release needs
   write access to PGDATA during backup-push, revisit the mount (drill covers
   the current behavior).
+- The dashboard's restore picker stages a separate instance — never the live
+database; cutover stays a manual runbook step.

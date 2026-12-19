@@ -93,3 +93,9 @@ This is machine/deployment detail, not design — design lives in
   stored via `npm run sources -- store-key`. DR: offline master key + blob
   as `{"dr":{…}}` override. Runbook + drill: docs/backup.md,
   scripts/backup-drill.sh.
+- Phase 9 / E2 (ZOS-388): dashboard backup settings — `/backup` page +
+  `/api/backup{,/restore}` (schedule/retention rows, destination secret,
+  backup-now, PITR staging) + sidecar scheduler loop (settings re-read each
+  RPO tick, row overrides env, retention row overrides WALG_RETAIN_FULL).
+  Restore picker stages only — never touches live data. GH-hosted drill CI:
+  .github/workflows/backup-drill.yml. Branch phase-9-dashboard-backup-settings.
