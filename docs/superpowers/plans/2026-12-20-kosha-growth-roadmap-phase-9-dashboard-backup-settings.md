@@ -75,7 +75,7 @@
 
 **Files:** none (git only).
 
-- [ ] **Step 1: Commit the plan doc on main, then create the Phase 9 worktree off main**
+- [x] **Step 1: Commit the plan doc on main, then create the Phase 9 worktree off main**
 
 The plan doc is untracked on main; commit it first so the worktree (checked out from
 main) contains it. If the worktree already exists, skip `git worktree add` and copy the
@@ -94,7 +94,7 @@ cp ../kosha/docs/superpowers/plans/2026-12-20-kosha-growth-roadmap-phase-9-dashb
 
 Expected: worktree listed at `/home/arjun/code/pi-packages/kosha-phase-9-dashboard-backup-settings`, branch `phase-9-dashboard-backup-settings`.
 
-- [ ] **Step 2: Verify baseline green**
+- [x] **Step 2: Verify baseline green**
 
 Run: `npm test && npm run typecheck`
 Expected: root vitest + web vitest green (baseline: **348** root tests, **105** web tests); both typechecks clean. Record the actual counts — Task 9 compares against baseline + new tests.
@@ -107,7 +107,7 @@ Expected: root vitest + web vitest green (baseline: **348** root tests, **105** 
 - Create: `src/backup/config.ts`
 - Test: `tests/backup-config.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/backup-config.test.ts`:
 
@@ -183,12 +183,12 @@ describe("setBackupConfig", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/backup-config.test.ts`
 Expected: FAIL — `Failed to load ... ../src/backup/config` (module does not exist).
 
-- [ ] **Step 3: Write the minimal implementation**
+- [x] **Step 3: Write the minimal implementation**
 
 Create `src/backup/config.ts`:
 
@@ -285,12 +285,12 @@ export async function setBackupConfig(
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/backup-config.test.ts && npm run typecheck`
 Expected: 10 tests PASS; typecheck clean.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/backup/config.ts tests/backup-config.test.ts
@@ -305,7 +305,7 @@ git commit -m "feat(backup): settings rows for backup schedule + retention (Phas
 - Modify: `src/backup/api.ts`
 - Test: `tests/backup-api.test.ts` (append; existing tests must stay green — the extracted push path is call-for-call identical)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/backup-api.test.ts`. Extend the two import lines at the top — add the new sidecar exports, and add `vi` to the vitest import (root vitest does not enable globals; the scheduler tests below call `vi.useFakeTimers`):
 
@@ -475,12 +475,12 @@ describe("scheduled backups + retention override (Phase 9 / E2)", () => {
 
 Note: `deps()` and the module-level `server`/`base`/`calls` already exist in this file. The two POST tests rebind `server` using the house pattern (close the `beforeEach` server first, then `listen(0)` and use a local `url`) — see the existing "retainError" and "restore body" tests at the bottom of the file for the exact shape. The scheduler tests never touch the server.
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/backup-api.test.ts`
 Expected: FAIL — `backupDue`/`startBackupScheduler` are not exported.
 
-- [ ] **Step 3: Refactor `src/backup/api.ts` — shared push + scheduler**
+- [x] **Step 3: Refactor `src/backup/api.ts` — shared push + scheduler**
 
 Add imports at the top of `src/backup/api.ts`:
 
@@ -658,12 +658,12 @@ and in `shutdown`, before `server.close()`:
     stopScheduler();
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/backup-api.test.ts tests/backup-config.test.ts && npm run typecheck`
 Expected: all green (backup-api: 11 existing + 7 new = 18); typecheck clean.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/backup/api.ts tests/backup-api.test.ts
@@ -680,7 +680,7 @@ git commit -m "feat(backup): sidecar scheduler loop + retention row override (Ph
 - Create: `web/src/app/api/backup/route.ts`
 - Test: `web/src/app/api/backup/routes.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `web/src/app/api/backup/routes.test.ts`:
 
@@ -835,12 +835,12 @@ describe("backup API (Phase 9 / E2)", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npm test -w web -- src/app/api/backup`
 Expected: FAIL — module `./route` / `@/lib/backup-sidecar` not found.
 
-- [ ] **Step 3: Add the app-service env to `docker-compose.yml`**
+- [x] **Step 3: Add the app-service env to `docker-compose.yml`**
 
 In the `app` service `environment:` block, after `KOSHA_DECISION_TIMEOUT_MS: ${KOSHA_DECISION_TIMEOUT_MS:-}`:
 
@@ -851,7 +851,7 @@ In the `app` service `environment:` block, after `KOSHA_DECISION_TIMEOUT_MS: ${K
       KOSHA_BACKUP_API_URL: ${KOSHA_BACKUP_API_URL:-http://backup:8793}
 ```
 
-- [ ] **Step 4: Write the sidecar client lib**
+- [x] **Step 4: Write the sidecar client lib**
 
 Create `web/src/lib/backup-sidecar.ts`:
 
@@ -895,7 +895,7 @@ export async function sidecarRequest<T>(method: string, path: string, body?: unk
 }
 ```
 
-- [ ] **Step 5: Write the route**
+- [x] **Step 5: Write the route**
 
 Create `web/src/app/api/backup/route.ts`:
 
@@ -1008,12 +1008,12 @@ export async function POST() {
 }
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 Run: `npm test -w web -- src/app/api/backup && npm run typecheck`
 Expected: 15 web tests PASS; typecheck clean.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add docker-compose.yml web/src/lib/backup-sidecar.ts web/src/app/api/backup/route.ts web/src/app/api/backup/routes.test.ts
@@ -1028,7 +1028,7 @@ git commit -m "feat(web): /api/backup settings + list + backup-now routes (Phase
 - Create: `web/src/app/api/backup/restore/route.ts`
 - Test: `web/src/app/api/backup/restore/routes.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `web/src/app/api/backup/restore/routes.test.ts`:
 
@@ -1100,12 +1100,12 @@ describe("backup restore API (Phase 9 / E2)", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npm test -w web -- src/app/api/backup/restore`
 Expected: FAIL — module not found.
 
-- [ ] **Step 3: Write the route**
+- [x] **Step 3: Write the route**
 
 Create `web/src/app/api/backup/restore/route.ts`:
 
@@ -1150,12 +1150,12 @@ export async function POST(request: Request) {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npm test -w web -- src/app/api/backup/restore && npm run typecheck`
 Expected: 7 web tests PASS; typecheck clean.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/app/api/backup/restore/
@@ -1173,7 +1173,7 @@ git commit -m "feat(web): /api/backup/restore stages PITR via the sidecar (Phase
 
 No component tests — house precedent: settings-form/sources-admin/users-admin have none; all logic lives in the route tests (Tasks 4–5).
 
-- [ ] **Step 1: Write the page**
+- [x] **Step 1: Write the page**
 
 Create `web/src/app/backup/page.tsx` (mirrors `web/src/app/settings/page.tsx`):
 
@@ -1200,7 +1200,7 @@ export default async function BackupPage() {
 }
 ```
 
-- [ ] **Step 2: Write the admin component**
+- [x] **Step 2: Write the admin component**
 
 Create `web/src/components/backup-admin.tsx` (component set mirrors settings-form/sources-admin: Button, Field/FieldLabel, Input, Table):
 
@@ -1385,7 +1385,7 @@ export function BackupAdmin() {
 }
 ```
 
-- [ ] **Step 3: Add the nav entry**
+- [x] **Step 3: Add the nav entry**
 
 In `web/src/components/shell.tsx`, in the `nav` array, after the Sources entry:
 
@@ -1393,12 +1393,12 @@ In `web/src/components/shell.tsx`, in the `nav` array, after the Sources entry:
   { href: "/backup", label: "Backup", hint: "Schedule, retention, restore" },
 ```
 
-- [ ] **Step 4: Verify build + full green**
+- [x] **Step 4: Verify build + full green**
 
 Run: `npm test && npm run typecheck`
 Expected: all green (root 348 + new; web 105 + new); typechecks clean.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/app/backup/page.tsx web/src/components/backup-admin.tsx web/src/components/shell.tsx
@@ -1415,7 +1415,7 @@ git commit -m "feat(web): /backup dashboard page — settings, list, restore pic
 
 The drill is the Done criterion — run it locally **before** pushing (Phase 8 lesson: gates green twice, the real binary caught the Critical in review round 3). The local stack is an ephemeral drill stack (fresh volumes, dummy env); teardown after.
 
-- [ ] **Step 1: Extend `scripts/backup-drill.sh`**
+- [x] **Step 1: Extend `scripts/backup-drill.sh`**
 
 Insert a dashboard-auth section after the `pass "destination secret"` line:
 
@@ -1475,7 +1475,7 @@ After `pass "PITR restore (target honored)"`, re-enable the schedule the setting
 dash PUT /api/backup '{"schedule":"0 4 * * *"}' >/dev/null || fail "dashboard: schedule re-enable failed"
 ```
 
-- [ ] **Step 2: Create the CI workflow**
+- [x] **Step 2: Create the CI workflow**
 
 Create `.github/workflows/backup-drill.yml`:
 
@@ -1530,7 +1530,7 @@ jobs:
           path: /tmp/drill-logs.txt
 ```
 
-- [ ] **Step 3: Run the drill locally (Docker available on this box)**
+- [x] **Step 3: Run the drill locally (Docker available on this box)**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha-phase-9-dashboard-backup-settings
@@ -1544,7 +1544,7 @@ bash scripts/backup-drill.sh
 
 Expected: every section prints PASS, ends `DRILL PASS`. If a leg flakes on timing (wal-receive shipping), the script's existing sleeps apply — do NOT weaken assertions; fix the real cause. If Docker is genuinely unavailable in the execution environment, stop and report — the drill is the Done criterion and must not be skipped silently.
 
-- [ ] **Step 4: Tear down the drill stack**
+- [x] **Step 4: Tear down the drill stack**
 
 ```bash
 docker compose down -v --remove-orphans
@@ -1552,7 +1552,7 @@ docker compose down -v --remove-orphans
 
 (Destroys only this compose project's ephemeral drill volumes — the stack is drill-only, fresh volumes, no real data. This is the standard phase-workflow teardown.)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/backup-drill.sh .github/workflows/backup-drill.yml
@@ -1567,7 +1567,7 @@ git commit -m "ci(backup): dashboard-driven drill legs + GH-hosted drill workflo
 - Modify: `docs/backup.md`
 - Modify: `CONTEXT.md`
 
-- [ ] **Step 1: Update `docs/backup.md`**
+- [x] **Step 1: Update `docs/backup.md`**
 
 In the "Required env" paragraph of §Setup, extend the optional list: `KOSHA_BACKUP_API_TOKEN` is now also read by the **app** service (dashboard routes; empty = 503), and add `KOSHA_BACKUP_API_URL` (default `http://backup:8793`).
 
@@ -1601,7 +1601,7 @@ backup list, and restore-to-any-point.
   workflow_dispatch.
 ```
 
-- [ ] **Step 2: Update `CONTEXT.md`**
+- [x] **Step 2: Update `CONTEXT.md`**
 
 Extend the "Backup (Phase 8 / E1)" bullet list with:
 
@@ -1614,7 +1614,7 @@ Extend the "Backup (Phase 8 / E1)" bullet list with:
   cutover manual.
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add docs/backup.md CONTEXT.md
@@ -1627,16 +1627,16 @@ git commit -m "docs(backup): dashboard settings, sidecar scheduler, CI drill (Ph
 
 **Files:** none (this plan file's checkboxes).
 
-- [ ] **Step 1: Full suite + typecheck**
+- [x] **Step 1: Full suite + typecheck**
 
 Run: `npm test && npm run typecheck`
 Expected: root vitest green (baseline 348 + new: backup-config 10, backup-api +7 → **365**), web vitest green (baseline 105 + new: backup routes 15, restore routes 7 → **127**); both typechecks clean. If counts differ, reconcile: every test you added must be counted; nothing may silently drop.
 
-- [ ] **Step 2: Re-run the drill one final time** (same commands as Task 7 Step 3–4)
+- [x] **Step 2: Re-run the drill one final time** (same commands as Task 7 Step 3–4)
 
 Expected: `DRILL PASS`. This is the Done criterion — do not push without it.
 
-- [ ] **Step 3: Commit the plan's own checkboxes**
+- [x] **Step 3: Commit the plan's own checkboxes**
 
 ```bash
 sed -i 's/^- \[ \] /- [x] /' docs/superpowers/plans/2026-12-20-kosha-growth-roadmap-phase-9-dashboard-backup-settings.md
@@ -1644,18 +1644,18 @@ git add docs/superpowers/plans/2026-12-20-kosha-growth-roadmap-phase-9-dashboard
 git commit -m "docs: tick Phase 9 plan checkboxes"
 ```
 
-- [ ] **Step 4: Push + PR (do NOT merge without Arjun's explicit go-ahead)**
+- [x] **Step 4: Push + PR (do NOT merge without Arjun's explicit go-ahead)**
 
 ```bash
 git push -u origin phase-9-dashboard-backup-settings
 gh pr create --repo zosmaai/kosha --title "Phase 9: Dashboard backup settings (E2)" --body "<summary: files, test counts, drill result local + CI note, ticket ref ZOS-388, deviations documented>"
 ```
 
-- [ ] **Step 5: After review rounds fix Critical/Important findings, then merge on go-ahead**
+- [x] **Step 5: After review rounds fix Critical/Important findings, then merge on go-ahead**
 
 Merge go-ahead comes from Arjun via Plannotator Inbox — never merge on your own initiative. Merge convention: `gh pr merge N --repo zosmaai/kosha --merge --delete-branch` (merge-commit style, Phases 1–7), then `git pull --ff-only` on the main checkout, remove the worktree, tear down any stack.
 
-- [ ] **Step 6: Close out (do NOT skip)**
+- [x] **Step 6: Close out (do NOT skip)**
 
 Mark ZOS-388 **Done** in Linear (`linear issue update ZOS-388 --state Done` or the CLI equivalent) with a comment citing the merge commit + test counts + drill result. ZOS-389 (E3) stays Backlog until E2 is merged.
 
