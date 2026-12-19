@@ -71,3 +71,22 @@ This is machine/deployment detail, not design — design lives in
   as processed; failed distillations stay and retry.
 - State/logs are written under `~/.local/state/` (the in-flight run used
   `~/.local/state/pi-company-brain/` before the rename).
+
+## Backup (Phase 8 / E1)
+
+- Sidecar isolation: `backup` service (docker/backup-sidecar) streams WAL via
+  `wal-g wal-receive` (replication role `kosha_replicator`, never brain);
+  control API on port 8793, compose-network only, bearer
+  `KOSHA_BACKUP_API_TOKEN`. db volume mounted read-only.
+- `db-restore` service restores whole-cluster to any point (marker + handoff
+  in `backup-staging` volume), promotes, serves on `${KOSHA_RESTORE_PORT:-8792}`.
+  Cutover is manual: docs/backup.md.
+- Volumes: `backups` (destination; `file` prefix must be under /backups),
+  `backup-staging` (sidecar rw, db-restore ro), `db_restore`.
+- Env: `KOSHA_DB_REPLICATION_PASSWORD` (migrate creates the role; pg_hba via
+  docker/db-init on fresh volumes, runbook otherwise), `KOSHA_BACKUP_API_TOKEN`,
+  `KOSHA_BACKUP_RETAIN_FULL` (7), `KOSHA_BACKUP_RPO_MS` (300000).
+- Destination secret: D0 `backup.destination` (`{"type":"file"|"s3",…}`),
+  stored via `npm run sources -- store-key`. DR: offline master key + blob
+  as `{"dr":{…}}` override. Runbook + drill: docs/backup.md,
+  scripts/backup-drill.sh.
