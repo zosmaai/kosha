@@ -77,6 +77,8 @@ services:
       PGPORT: "5432"
       PGUSER: kosha_replicator
       PGPASSWORD: ${KOSHA_DB_REPLICATION_PASSWORD:-}
+      # libpq defaults database to the username; wal-receive needs a valid one.
+      PGDATABASE: postgres
       # pg18 image default PGDATA (backup-push targets this directory).
       PGDATA: /var/lib/postgresql/18/docker
       WALG_SLOTNAME: walg

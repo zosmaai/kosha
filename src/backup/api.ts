@@ -170,8 +170,9 @@ export function createApiServer(deps: ApiDeps): Server {
       if (req.method === "POST" && path === "/backups") {
         const env = await resolveDestination(deps);
         // backup-push connects as the brain superuser (not the replicator) and
-        // points at the real PGDATA of the pg18 image.
-        await deps.run(["backup-push", deps.pgdata], { ...(deps.pushEnv ?? brainPgEnv()), PGDATA: deps.pgdata });
+        // points at the real PGDATA of the pg18 image. Destination env (WALG_*/
+        // AWS_*) must be merged in too, or wal-g has no storage configured.
+        await deps.run(["backup-push", deps.pgdata], { ...(deps.pushEnv ?? brainPgEnv()), ...env, PGDATA: deps.pgdata });
         if (deps.retainFull > 0) await deps.run(["delete", "retain", "FULL", String(deps.retainFull), "--confirm"], env);
         return send(200, { ok: true });
       }

@@ -12,6 +12,7 @@ const BLOB = encryptSecret(KEY, JSON.stringify({ type: "file", prefix: "/backups
 
 let dir: string;
 let calls: string[][];
+let envs: (Record<string, string> | undefined)[];
 let server: ReturnType<typeof createApiServer>;
 let base: string;
 
@@ -24,8 +25,9 @@ function deps(overrides: Partial<ApiDeps> = {}): ApiDeps {
     pgdata: "/var/lib/postgresql/18/docker",
     retainFull: 7,
     pushEnv: {},
-    run: async (args) => {
+    run: async (args, env) => {
       calls.push(args);
+      envs.push(env);
       if (args[0] === "backup-list") {
         return args.includes("--detail")
           ? JSON.stringify([{ backup_name: "base_x", time: "2026-12-20T00:00:00Z", start_lsn: "0/1000000" }])
@@ -49,6 +51,7 @@ function deps(overrides: Partial<ApiDeps> = {}): ApiDeps {
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "kosha-api-"));
   calls = [];
+  envs = [];
   server = createApiServer(deps());
   await new Promise<void>((r) => server.listen(0, r));
   const addr = server.address();
@@ -97,6 +100,9 @@ describe("control API", () => {
     expect(res.status).toBe(200);
     expect(calls.map((c) => c[0])).toEqual(["backup-push", "delete"]);
     expect(calls[1]).toEqual(["delete", "retain", "FULL", "7", "--confirm"]);
+    // backup-push must receive the destination env, not just the brain PG* env.
+    expect(envs[0]?.WALG_FILE_PREFIX).toBe("/backups/kosha");
+    expect(envs[0]?.PGDATA).toBe("/var/lib/postgresql/18/docker");
   });
 
   it("POST /restore stages and writes the marker (secret decrypted via D0)", async () => {
