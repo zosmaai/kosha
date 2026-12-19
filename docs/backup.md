@@ -65,7 +65,7 @@ via `docker compose exec backup node …` (token-gated):
 
 ```bash
 docker compose exec -T backup node --input-type=module -e "
-  const r = await fetch('http://localhost:8793/backups', { method: 'POST', headers: { authorization: 'Bearer '"$KOSHA_BACKUP_API_TOKEN"' } });
+  const r = await fetch('http://localhost:8793/backups', { method: 'POST', headers: { authorization: 'Bearer ' + process.env.KOSHA_BACKUP_API_TOKEN } });
   console.log(r.status, await r.text());"
 # GET /backups lists backups; POST /restore body: {} | {"backup":"base_..."} |
 # {"recoveryTargetTime":"<ISO>"} | {"recoveryTargetLsn":"0/16B6C40"}
