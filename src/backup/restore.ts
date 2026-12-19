@@ -100,6 +100,14 @@ export async function stageRestore(
     }
     staged++;
   }
+  if (staged === 0) {
+    // The start segment is not in the destination: recovery would die on the
+    // WAL gap. Fail before writing walg.env/backup-name/marker.
+    throw new HttpError(
+      502,
+      `no WAL available for backup ${pick.backup_name} from segment ${startSeg} — WAL gap; take a fresh base backup`,
+    );
+  }
 
   const envLines = Object.entries(walgEnv)
     .map(([k, v]) => `${k}='${v.replace(/'/g, "'\\''")}'`)

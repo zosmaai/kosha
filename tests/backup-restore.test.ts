@@ -40,21 +40,19 @@ function fakeRun() {
 }
 
 describe("stageRestore", () => {
-  it("picks the latest backup by time; nothing qualifies when its start segment is past the shipped range", async () => {
+  it("throws 502 when the latest backup's start segment is past the shipped range", async () => {
     const run = fakeRun();
-    const result = await stageRestore(
-      {},
-      { WALG_FILE_PREFIX: "/backups/kosha" },
-      { run, stagingDir: dir, log: () => {} },
-    );
     // latest by time = base_...0005; its start segment ...0005 is not shipped.
-    expect(result.backup).toBe("base_000000010000000000000005");
-    expect(result.staged).toBe(0);
+    await expect(
+      stageRestore({}, { WALG_FILE_PREFIX: "/backups/kosha" }, { run, stagingDir: dir, log: () => {} }),
+    ).rejects.toThrow(
+      /no WAL available for backup base_000000010000000000000005 from segment 000000010000000000000005 — WAL gap/,
+    );
     expect(calls.map((c) => c[0])).toEqual(["backup-list", "wal-fetch"]);
-    const marker = JSON.parse(await readFile(join(dir, "restore-request.json"), "utf8"));
-    expect(marker.backup).toBe("base_000000010000000000000005");
-    expect(await readFile(join(dir, "walg.env"), "utf8")).toContain("WALG_FILE_PREFIX='/backups/kosha'");
-    expect(await readFile(join(dir, "backup-name"), "utf8")).toContain("base_000000010000000000000005");
+    // Nothing is written: no marker, no walg.env, no backup-name.
+    await expect(readFile(join(dir, "restore-request.json"), "utf8")).rejects.toThrow();
+    await expect(readFile(join(dir, "walg.env"), "utf8")).rejects.toThrow();
+    await expect(readFile(join(dir, "backup-name"), "utf8")).rejects.toThrow();
   });
 
   it("fetches missing segments from the start and skips ones already staged", async () => {
