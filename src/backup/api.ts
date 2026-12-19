@@ -22,6 +22,22 @@ export interface ApiDeps {
   log: (line: string) => void;
 }
 
+/** Env vars passed through to wal-g children verbatim (Go's
+ *  http.ProxyFromEnvironment / crypto/x509 honor both cases). */
+const PASSTHROUGH_VARS = new Set([
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "HTTP_PROXY",
+  "http_proxy",
+  "HTTPS_PROXY",
+  "https_proxy",
+  "NO_PROXY",
+  "no_proxy",
+]);
+
 /** wal-g children get an allowlisted env (PATH, HOME, TMPDIR, TLS/proxy vars,
  *  and the PG, WALG_, AWS_ families), never the sidecar's KOSHA_SECRETS_KEY /
  *  API token / DSN. Exported for tests. */
@@ -30,12 +46,7 @@ export function walSpawnEnv(extra: Record<string, string> = {}): Record<string, 
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
     if (
-      k === "PATH" ||
-      k === "HOME" ||
-      k === "TMPDIR" ||
-      k === "SSL_CERT_FILE" ||
-      k === "HTTPS_PROXY" ||
-      k === "NO_PROXY" ||
+      PASSTHROUGH_VARS.has(k) ||
       k.startsWith("PG") ||
       k.startsWith("WALG_") ||
       k.startsWith("AWS_")

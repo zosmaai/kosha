@@ -84,8 +84,13 @@ describe("walSpawnEnv", () => {
       set("HOME", "/root");
       set("TMPDIR", "/tmp");
       set("SSL_CERT_FILE", "/certs/ca.pem");
+      set("SSL_CERT_DIR", "/certs/dir");
+      set("HTTP_PROXY", "http://proxy:3128");
+      set("http_proxy", "http://proxy:3128");
       set("HTTPS_PROXY", "http://proxy:3128");
+      set("https_proxy", "http://proxy:3128");
       set("NO_PROXY", "localhost");
+      set("no_proxy", "localhost");
       // extra (destination) env wins over process env.
       const env = walSpawnEnv({ WALG_FILE_PREFIX: "/backups/override" });
       expect(env.WALG_FILE_PREFIX).toBe("/backups/override");
@@ -95,8 +100,13 @@ describe("walSpawnEnv", () => {
       expect(env.HOME).toBe("/root");
       expect(env.TMPDIR).toBe("/tmp");
       expect(env.SSL_CERT_FILE).toBe("/certs/ca.pem");
+      expect(env.SSL_CERT_DIR).toBe("/certs/dir");
+      expect(env.HTTP_PROXY).toBe("http://proxy:3128");
+      expect(env.http_proxy).toBe("http://proxy:3128");
       expect(env.HTTPS_PROXY).toBe("http://proxy:3128");
+      expect(env.https_proxy).toBe("http://proxy:3128");
       expect(env.NO_PROXY).toBe("localhost");
+      expect(env.no_proxy).toBe("localhost");
       expect(env.KOSHA_SECRETS_KEY).toBeUndefined();
       expect(env.KOSHA_BACKUP_API_TOKEN).toBeUndefined();
       expect(env.KOSHA_DSN).toBeUndefined();
@@ -185,6 +195,10 @@ describe("control API", () => {
     expect(marker.backup).toBe("base_x");
     const env = await readFile(join(dir, "walg.env"), "utf8");
     expect(env).toContain("WALG_FILE_PREFIX='/backups/kosha'");
+    // Every wal-g call must receive the destination env (WALG_*), not just the
+    // sidecar's own — a regression back to `run: deps.run` would drop it.
+    expect(envs.length).toBeGreaterThan(0);
+    expect(envs.every((e) => e?.WALG_FILE_PREFIX === "/backups/kosha")).toBe(true);
   });
 
   it("POST /restore with a DR override decrypts the offline blob", async () => {
