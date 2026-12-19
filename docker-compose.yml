@@ -94,16 +94,18 @@ services:
       - backup-staging:/staging
   # Whole-cluster restore target (Phase 8 / E1): idle until the sidecar writes
   # a marker into backup-staging; then fetches the base backup, replays staged
-  # WAL to the target, promotes, and serves on its own port for inspection.
-  # Cutover is a manual runbook (docs/backup.md).
+  # WAL to the target, promotes, and serves on localhost for inspection.
+  # Cutover is a manual runbook (docs/backup.md). Profile-gated: start it
+  # explicitly with `docker compose up -d db-restore`.
   db-restore:
     build:
       context: .
       dockerfile: docker/db-restore/Dockerfile
+    profiles: ["restore"]
     environment:
       PGDATA: /var/lib/postgresql/data
     ports:
-      - "${KOSHA_RESTORE_PORT:-8792}:5432"
+      - "127.0.0.1:${KOSHA_RESTORE_PORT:-8792}:5432" # inspection only, never public
     volumes:
       - db_restore:/var/lib/postgresql
       - backups:/backups:ro

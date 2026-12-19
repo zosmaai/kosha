@@ -2,9 +2,10 @@
 
 WAL-G sidecar (`backup` service) streams WAL over a replication connection;
 a token-gated control API triggers on-demand base backups and PITR staging;
-`db-restore` restores a whole cluster to any point and exposes it on port
-8792 for inspection. Cutover is manual (§Cutover). The dashboard (Phase 9)
-must never trigger anything that destroys live data.
+`db-restore` restores a whole cluster to any point and exposes it on
+127.0.0.1:8792 (compose profile `restore`) for inspection. Cutover is manual
+(§Cutover). The dashboard (Phase 9) must never trigger anything that destroys
+live data.
 
 ## Setup
 
@@ -73,7 +74,7 @@ docker compose exec -T backup node --input-type=module -e "
    writes the marker last.
 2. `db-restore` (idle until the marker) fetches the base backup, replays
    staged WAL to the target, **promotes**, and serves on
-   `${KOSHA_RESTORE_PORT:-8792}`.
+   `127.0.0.1:${KOSHA_RESTORE_PORT:-8792}`.
 3. Inspect: `docker compose exec db-restore psql -U brain -d brain …`.
 4. Between restores: `docker compose rm -sf db-restore`, then remove its
    volume scoped to this compose project (backup-fetch needs an empty
