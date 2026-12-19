@@ -48,7 +48,11 @@ no-op) — WAL never goes through archive_command.
 
 `max_slot_wal_keep_size=2GB` bounds slot retention: if the sidecar is down
 long enough that the `walg` slot is invalidated, the replication stream has a
-**WAL gap** — take a fresh base backup (`POST /backups`) after fixing it.
+**WAL gap**. wal-g only creates the slot when it does not exist, so an
+invalidated slot still exists and wal-receive exits forever — recovery, in
+order: on the live db run `SELECT pg_drop_replication_slot('walg');`, confirm
+streaming resumed in `docker compose logs backup`, then `POST /backups` for a
+fresh base backup and verify with a restore.
 
 Retention: after every successful `POST /backups`, the sidecar runs
 `wal-g delete retain FULL <KOSHA_BACKUP_RETAIN_FULL> --confirm`. Bucket
