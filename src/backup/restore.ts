@@ -45,6 +45,16 @@ function startSegmentOf(entry: BackupListEntry): string {
   throw new Error(`backup "${entry.backup_name}" has no usable start LSN`);
 }
 
+/** Per-request handoff files db-restore reads. Cleared at the top of every
+ *  staging pass and by POST /restore before body validation, so a request
+ *  that fails half-way never leaves a stale marker for a recreated
+ *  db-restore to fire on. */
+const HANDOFF_FILES = ["restore-request.json", "restore-request.json.tmp", "recovery-target-time", "recovery-target-lsn", "backup-name"];
+
+export async function clearHandoffFiles(stagingDir: string): Promise<void> {
+  await Promise.all(HANDOFF_FILES.map((f) => rm(join(stagingDir, f), { force: true })));
+}
+
 /**
  * Stage everything db-restore needs into the shared volume, marker last:
  * WAL from the backup's start segment (probe-fetch until the first miss —
@@ -57,6 +67,7 @@ export async function stageRestore(
   walgEnv: Record<string, string>,
   deps: StageDeps,
 ): Promise<{ backup: string; staged: number }> {
+  await clearHandoffFiles(deps.stagingDir);
   const listing = JSON.parse(await deps.run(["backup-list", "--detail", "--json"])) as BackupListEntry[];
   if (!Array.isArray(listing) || listing.length === 0) {
     throw new Error("no backups in destination — run a backup first (POST /backups)");
@@ -71,10 +82,6 @@ export async function stageRestore(
   const startSeg = startSegmentOf(pick);
   const walDir = join(deps.stagingDir, "wal");
   await mkdir(walDir, { recursive: true });
-
-  for (const f of ["restore-request.json", "restore-request.json.tmp", "recovery-target-time", "recovery-target-lsn", "backup-name"]) {
-    await rm(join(deps.stagingDir, f), { force: true });
-  }
 
   // Probe-fetch from the start segment until the first miss (a missing segment
   // ends the shipped range). Segments beyond a recovery target are harmless —

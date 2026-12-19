@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { createDb } from "../db";
 import { decryptSecret, getSecret, loadSecretsKey } from "../secrets";
 import { buildWalgEnv, parseDestination } from "./env";
-import { HttpError, stageRestore, type RestoreRequest } from "./restore";
+import { clearHandoffFiles, HttpError, stageRestore, type RestoreRequest } from "./restore";
 
 export { HttpError };
 
@@ -158,6 +158,9 @@ export function createApiServer(deps: ApiDeps): Server {
         return send(200, { ok: true });
       }
       if (req.method === "POST" && path === "/restore") {
+        // Clear handoff files before validation: a request that fails here
+        // must not leave a stale marker for a recreated db-restore to fire on.
+        await clearHandoffFiles(deps.stagingDir);
         const text = await readBody(req);
         const parsed = parseRestoreBody(text);
         const dr = parseDrOverride(text);

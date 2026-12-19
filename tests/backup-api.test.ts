@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -128,6 +128,17 @@ describe("control API", () => {
     });
     expect(res.status).toBe(200);
     expect(await readFile(join(dir, "walg.env"), "utf8")).toContain("WALG_FILE_PREFIX='/backups/kosha'");
+  });
+
+  it("POST /restore clears stale handoff files before validating the body", async () => {
+    await writeFile(join(dir, "restore-request.json"), JSON.stringify({ backup: "old" }));
+    const res = await fetch(`${base}/restore`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+      body: "nope", // invalid JSON -> 400 after the clear
+    });
+    expect(res.status).toBe(400);
+    await expect(readFile(join(dir, "restore-request.json"), "utf8")).rejects.toThrow();
   });
 
   it("POST /restore fails 400 when backup.destination is unset", async () => {
