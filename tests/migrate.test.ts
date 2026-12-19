@@ -53,4 +53,14 @@ describe("runMigrations", () => {
     expect(create).toBeGreaterThan(-1);
     expect(alter).toBeGreaterThan(create);
   });
+
+  it("adds the sources.schedule column after the schema has created sources (fresh-DB safe)", async () => {
+    const db = new FakeDb();
+    await runMigrations(db, 768);
+    const sqls = db.calls.map((c) => c.sql);
+    const create = sqls.findIndex((s) => s.includes("CREATE TABLE IF NOT EXISTS sources"));
+    const alter = sqls.findIndex((s) => s.includes("ADD COLUMN IF NOT EXISTS schedule"));
+    expect(create).toBeGreaterThan(-1);
+    expect(alter).toBeGreaterThan(create);
+  });
 });

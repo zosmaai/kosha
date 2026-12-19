@@ -1,4 +1,5 @@
 import type { Db } from "./db";
+import { DEFAULT_SCHEDULE, type SourceSchedule } from "./schedule";
 
 /** Config-validation error for source rows (bad adapter config shape). */
 export class SourceConfigError extends Error {}
@@ -10,29 +11,42 @@ export interface SourceRow {
   config: Record<string, unknown>;
   secret: string | null;
   enabled: boolean;
+  schedule: SourceSchedule;
   cursor: Record<string, unknown>;
   last_run_at: string | null;
   last_error: string | null;
 }
 
-const COLUMNS = "id, adapter, entity, config, secret, enabled, cursor, last_run_at, last_error";
+const COLUMNS = "id, adapter, entity, config, secret, enabled, schedule, cursor, last_run_at, last_error";
 
 export async function listSources(db: Db, enabledOnly = false): Promise<SourceRow[]> {
   const rows = await db.query<SourceRow>(
     `SELECT ${COLUMNS} FROM sources ${enabledOnly ? "WHERE enabled" : ""} ORDER BY adapter, entity`,
   );
-  return rows.map((row) => ({ ...row, config: row.config ?? {}, cursor: row.cursor ?? {} }));
+  return rows.map((row) => ({
+    ...row,
+    schedule: (row.schedule as SourceSchedule | undefined) ?? DEFAULT_SCHEDULE,
+    config: row.config ?? {},
+    cursor: row.cursor ?? {},
+  }));
 }
 
 export async function insertSource(
   db: Db,
-  input: { adapter: string; entity: string; config: Record<string, unknown>; secret?: string; enabled?: boolean },
+  input: { adapter: string; entity: string; config: Record<string, unknown>; secret?: string; enabled?: boolean; schedule?: SourceSchedule },
 ): Promise<SourceRow> {
   const rows = await db.query<SourceRow>(
-    `INSERT INTO sources (adapter, entity, config, secret, enabled)
-     VALUES ($1, $2, $3::jsonb, $4, $5)
+    `INSERT INTO sources (adapter, entity, config, secret, enabled, schedule)
+     VALUES ($1, $2, $3::jsonb, $4, $5, $6::jsonb)
      RETURNING ${COLUMNS}`,
-    [input.adapter, input.entity, JSON.stringify(input.config), input.secret ?? null, input.enabled ?? false],
+    [
+      input.adapter,
+      input.entity,
+      JSON.stringify(input.config),
+      input.secret ?? null,
+      input.enabled ?? false,
+      JSON.stringify(input.schedule ?? DEFAULT_SCHEDULE),
+    ],
   );
   return rows[0];
 }
@@ -40,13 +54,17 @@ export async function insertSource(
 export async function updateSource(
   db: Db,
   id: string,
-  patch: { config?: Record<string, unknown>; secret?: string | null; enabled?: boolean },
+  patch: { config?: Record<string, unknown>; secret?: string | null; enabled?: boolean; schedule?: SourceSchedule },
 ): Promise<SourceRow | null> {
   const sets: string[] = ["updated_at = now()"];
   const params: unknown[] = [];
   if (patch.config !== undefined) {
     params.push(JSON.stringify(patch.config));
     sets.push(`config = $${params.length}::jsonb`);
+  }
+  if (patch.schedule !== undefined) {
+    params.push(JSON.stringify(patch.schedule));
+    sets.push(`schedule = $${params.length}::jsonb`);
   }
   if (patch.secret !== undefined) {
     params.push(patch.secret);
