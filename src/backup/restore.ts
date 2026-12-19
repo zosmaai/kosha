@@ -1,6 +1,7 @@
 import { access, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { nextWalName, walSegmentForLsn } from "./wal";
+import { formatEnvLines } from "./resolve-env";
 
 /** Validation/config errors surface as 400; wal-g failures as 502. */
 export class HttpError extends Error {
@@ -73,7 +74,7 @@ export async function stageRestore(
     throw new Error("no backups in destination — run a backup first (POST /backups)");
   }
   // backup-list ordering is not guaranteed; pick the entry with the max time.
-  const sorted = [...listing].sort((a, b) => a.time.localeCompare(b.time));
+  const sorted = [...listing].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const pick = req.backup
     ? listing.find((b) => b.backup_name === req.backup)
     : sorted[sorted.length - 1];
@@ -109,10 +110,7 @@ export async function stageRestore(
     );
   }
 
-  const envLines = Object.entries(walgEnv)
-    .map(([k, v]) => `${k}='${v.replace(/'/g, "'\\''")}'`)
-    .join("\n");
-  await writeFile(join(deps.stagingDir, "walg.env"), envLines + "\n");
+  await writeFile(join(deps.stagingDir, "walg.env"), formatEnvLines(walgEnv) + "\n");
   if (req.recoveryTargetTime) {
     await writeFile(join(deps.stagingDir, "recovery-target-time"), req.recoveryTargetTime + "\n");
   }
