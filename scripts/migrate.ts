@@ -25,6 +25,31 @@ export async function runMigrations(db: Db, embeddingDim: number): Promise<void>
   await db.query(
     `ALTER TABLE sources ADD COLUMN IF NOT EXISTS schedule jsonb NOT NULL DEFAULT '{"mode":"on-change"}'::jsonb`,
   );
+  // Replication role for the backup sidecar (Phase 8 / E1): WAL-G streams WAL
+  // over a dedicated REPLICATION connection, never the brain superuser.
+  // Idempotent: duplicate_object (42710) means the role already exists.
+  // Password comes from env only; quotes are doubled, never interpolated raw.
+  const replicationPassword = process.env.KOSHA_DB_REPLICATION_PASSWORD;
+  if (replicationPassword) {
+    try {
+      await db.query(
+        `CREATE ROLE kosha_replicator LOGIN REPLICATION PASSWORD '${replicationPassword.replace(/'/g, "''")}'`,
+      );
+      console.log("migrated: created replication role kosha_replicator");
+    } catch (err) {
+      if ((err as { code?: string }).code !== "42710") throw err;
+      // Role exists: keep its password in sync with the env (CREATE ROLE ...
+      // PASSWORD is ignored on 42710, so a changed env would never apply).
+      await db.query(
+        `ALTER ROLE kosha_replicator WITH LOGIN REPLICATION PASSWORD '${replicationPassword.replace(/'/g, "''")}'`,
+      );
+      console.log("migrated: updated replication role kosha_replicator password");
+    }
+  } else {
+    console.warn(
+      "warning: KOSHA_DB_REPLICATION_PASSWORD unset — replication role kosha_replicator not created; WAL-G streaming cannot authenticate",
+    );
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

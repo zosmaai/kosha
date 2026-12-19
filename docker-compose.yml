@@ -1,12 +1,18 @@
 services:
   db:
     image: pgvector/pgvector:0.8.7-pg18-trixie
+    # max_slot_wal_keep_size bounds how long a dead sidecar's slot retains WAL
+    # before it is invalidated (invalidation => WAL gap => take a fresh base
+    # backup; docs/backup.md). RPO is carried by the sidecar keepalive loop,
+    # not archive_timeout (a no-op with archive_mode=off).
+    command: ["postgres", "-c", "wal_level=replica", "-c", "max_slot_wal_keep_size=2GB"]
     environment:
       POSTGRES_USER: brain
       POSTGRES_PASSWORD: ${KOSHA_DB_PASSWORD:-brain}
       POSTGRES_DB: brain
     volumes:
       - db:/var/lib/postgresql
+      - ./docker/db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U brain -d brain"]
       interval: 2s
@@ -21,6 +27,7 @@ services:
         condition: service_healthy
     environment:
       KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
+      KOSHA_DB_REPLICATION_PASSWORD: ${KOSHA_DB_REPLICATION_PASSWORD:-}
       KOSHA_ENDPOINT: ${KOSHA_ENDPOINT:-}
       KOSHA_LLM_MODEL: ${KOSHA_LLM_MODEL:-}
       KOSHA_EMBEDDING_MODEL: ${KOSHA_EMBEDDING_MODEL:-}
@@ -40,6 +47,7 @@ services:
         condition: service_healthy
     environment:
       KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
+      KOSHA_DB_REPLICATION_PASSWORD: ${KOSHA_DB_REPLICATION_PASSWORD:-}
       KOSHA_ENDPOINT: ${KOSHA_ENDPOINT:-}
       KOSHA_LLM_MODEL: ${KOSHA_LLM_MODEL:-}
       KOSHA_EMBEDDING_MODEL: ${KOSHA_EMBEDDING_MODEL:-}

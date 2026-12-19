@@ -63,4 +63,59 @@ describe("runMigrations", () => {
     expect(create).toBeGreaterThan(-1);
     expect(alter).toBeGreaterThan(create);
   });
+
+  describe("replication role (Phase 8 / E1)", () => {
+    const KEY = "KOSHA_DB_REPLICATION_PASSWORD";
+
+    it("creates kosha_replicator when the password env is set", async () => {
+      const prev = process.env[KEY];
+      process.env[KEY] = "rep-pass'quoted";
+      try {
+        const db = new FakeDb();
+        await runMigrations(db, 768);
+        const sql = db.calls.map((c) => c.sql).find((s) => s.includes("CREATE ROLE kosha_replicator"));
+        expect(sql).toBeDefined();
+        // quote doubled, never injected raw
+        expect(sql).toContain("LOGIN REPLICATION PASSWORD 'rep-pass''quoted'");
+      } finally {
+        if (prev === undefined) delete process.env[KEY];
+        else process.env[KEY] = prev;
+      }
+    });
+
+    it("tolerates an existing role (duplicate_object 42710) and syncs the password", async () => {
+      const prev = process.env[KEY];
+      process.env[KEY] = "rep-pass";
+      try {
+        const db = new FakeDb((sql) => {
+          if (sql.includes("CREATE ROLE kosha_replicator")) {
+            const err = new Error("role already exists") as Error & { code: string };
+            err.code = "42710";
+            throw err;
+          }
+          return [];
+        });
+        await expect(runMigrations(db, 768)).resolves.toBeUndefined();
+        const sqls = db.calls.map((c) => c.sql);
+        expect(sqls.some((s) => s.includes("CREATE ROLE kosha_replicator"))).toBe(true);
+        // 42710 on CREATE must not leave a changed password unapplied.
+        expect(sqls.some((s) => s.includes("ALTER ROLE kosha_replicator"))).toBe(true);
+      } finally {
+        if (prev === undefined) delete process.env[KEY];
+        else process.env[KEY] = prev;
+      }
+    });
+
+    it("warns and skips when the password env is unset", async () => {
+      const prev = process.env[KEY];
+      delete process.env[KEY];
+      try {
+        const db = new FakeDb();
+        await runMigrations(db, 768);
+        expect(db.calls.map((c) => c.sql).some((s) => s.includes("CREATE ROLE"))).toBe(false);
+      } finally {
+        if (prev !== undefined) process.env[KEY] = prev;
+      }
+    });
+  });
 });
