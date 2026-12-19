@@ -11,6 +11,8 @@ import { createDistiller, createJudge, type Distiller, type Judge } from "../src
 import { remember } from "../src/remember";
 import { listSources, setSourceRunState, type SourceRow } from "../src/sources";
 import { getSecret, loadSecretsKey } from "../src/secrets";
+import { DEFAULT_SCHEDULE, shouldRun } from "../src/schedule";
+import { getSettings, mergeRuntimeConfig, type RuntimeSettings } from "../src/settings";
 import type { Validator } from "../src/validator";
 
 export interface WorkerDeps {
@@ -189,7 +191,7 @@ export async function runSource(deps: WorkerDeps, row: SourceRow, adapters: Reco
   return summary;
 }
 
-export async function tick(deps: WorkerDeps, adapters: Record<string, Adapter> = ADAPTERS): Promise<void> {
+export async function tick(deps: WorkerDeps, adapters: Record<string, Adapter> = ADAPTERS, now: Date = new Date()): Promise<void> {
   let rows: SourceRow[];
   try {
     rows = await listSources(deps.db, true);
@@ -199,6 +201,7 @@ export async function tick(deps: WorkerDeps, adapters: Record<string, Adapter> =
     return;
   }
   for (const row of rows) {
+    if (!shouldRun(row.schedule ?? DEFAULT_SCHEDULE, row.last_run_at ? new Date(row.last_run_at) : null, now)) continue;
     try {
       const summary = await runSource(deps, row, adapters);
       deps.log(
@@ -219,34 +222,49 @@ export async function tick(deps: WorkerDeps, adapters: Record<string, Adapter> =
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const cfg = loadConfig(process.cwd());
   const db = createDb(cfg.dsn);
-  const decision = createDecisionDeps(cfg);
+  const embed = createEmbedder(cfg);
+  const log = (line: string) => console.log(line);
   const raw = process.env.KOSHA_WORKER_INTERVAL_MS;
   const intervalMs = raw === undefined ? DEFAULT_INTERVAL_MS : Number(raw);
   if (!Number.isFinite(intervalMs) || intervalMs < 5_000) {
     console.error(`kosha worker: KOSHA_WORKER_INTERVAL_MS must be a number >= 5000, got ${JSON.stringify(raw)}`);
     process.exit(1);
   }
-  const deps: WorkerDeps = {
-    db,
-    cfg,
-    embed: createEmbedder(cfg),
-    judge: decision.judge ?? createJudge(cfg),
-    distill: createDistiller(cfg),
-    validate: decision.validate,
-    log: (line) => console.log(line),
-  };
   let running = false;
-  const runTick = (): void => {
+  const runTick = async (): Promise<void> => {
+    // Phase 7 / D2: dashboard settings merge per tick — judge/validator
+    // overrides take effect without a restart. A pre-migration tick (no
+    // settings table yet) falls back to file config.
+    let settings: RuntimeSettings = {};
+    try {
+      settings = await getSettings(db);
+    } catch {
+      // settings table missing: env defaults stand
+    }
+    const merged = mergeRuntimeConfig(cfg, settings);
+    const decision = createDecisionDeps(merged);
+    const deps: WorkerDeps = {
+      db,
+      cfg: merged,
+      embed,
+      judge: decision.judge ?? createJudge(merged),
+      distill: createDistiller(merged),
+      validate: decision.validate,
+      log,
+    };
+    await tick(deps);
+  };
+  const guarded = (): void => {
     if (running) return; // never overlap ticks
     running = true;
-    tick(deps)
-      .catch((error: unknown) => deps.log(`worker: tick failed: ${error instanceof Error ? error.message : String(error)}`))
+    runTick()
+      .catch((error: unknown) => log(`worker: tick failed: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => {
         running = false;
       });
   };
-  runTick();
-  const timer = setInterval(runTick, intervalMs);
+  guarded();
+  const timer = setInterval(guarded, intervalMs);
   const stop = async (): Promise<void> => {
     clearInterval(timer);
     await db.close();

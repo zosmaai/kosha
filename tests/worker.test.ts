@@ -19,7 +19,7 @@ const cfg: KoshaConfig = {
   recallFusionWeights: [1, 1],
 };
 
-const row = { id: "s1", adapter: "fake", entity: "someone", config: {}, secret: null, enabled: true, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
+const row = { id: "s1", adapter: "fake", entity: "someone", config: {}, secret: null, enabled: true, schedule: { mode: "on-change" as const }, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
 
 const keepAll: Validator = async (items: ValidateItem[]) =>
   items.map((): ValidateResult => ({ keep: true, category: "fact", probability: 0.9 }));
@@ -200,6 +200,33 @@ describe("runSource", () => {
     await tick(d, { fake: good, bad: { type: "bad", parseConfig: () => ({}), collect: async () => { throw new Error("api down"); } } });
     const updates = d.db.calls.filter((c) => c.sql.includes("UPDATE sources"));
     expect(updates.some((c) => JSON.stringify(c.params).includes("api down"))).toBe(true);
+  });
+
+  it("tick skips cron sources whose window does not match; on-change runs every tick", async () => {
+    const now = new Date(2026, 11, 14, 9, 0); // Mon 09:00 local
+    const runs: string[] = [];
+    const fake: Adapter = {
+      type: "fake",
+      parseConfig: () => ({}),
+      collect: async (r: SourceRow) => {
+        runs.push(r.id);
+        return { items: [], cursor: {} };
+      },
+    };
+    const d = deps([], {
+      db: new FakeDb((sql) => {
+        if (sql.includes("FROM sources")) {
+          return [
+            { ...row, id: "hit", schedule: { mode: "cron", cron: "0 9 * * *" }, last_run_at: new Date(2026, 11, 14, 8, 58).toISOString() },
+            { ...row, id: "miss", schedule: { mode: "cron", cron: "0 10 * * *" }, last_run_at: new Date(2026, 11, 14, 8, 58).toISOString() },
+            { ...row, id: "always", last_run_at: now.toISOString() },
+          ];
+        }
+        return [];
+      }),
+    });
+    await tick(d, { fake }, now);
+    expect(runs).toEqual(["hit", "always"]);
   });
 
   it("tick survives a transient listSources failure (logs, does not crash)", async () => {
