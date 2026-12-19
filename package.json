@@ -19,7 +19,8 @@
     "backfill:seed": "tsx scripts/seed-backfill-state.ts",
     "bench": "tsx scripts/bench.ts",
     "worker": "tsx scripts/worker.ts",
-    "sources": "tsx scripts/sources.ts"
+    "sources": "tsx scripts/sources.ts",
+    "backup-api": "tsx src/backup/api.ts"
   },
   "dependencies": {
     "pg": "^8.16.0"

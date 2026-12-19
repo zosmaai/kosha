@@ -145,3 +145,8 @@ Backfill flags for connector staging: `--format pi|claude|opencode` (default
 `pi`; the nightly sweep routes each `<entity>/<harness>/` dir to the matching
 format) and `--cleanup` (unlink files recorded as processed; files whose
 distillation failed stay and retry on the next run).
+
+## 5. Backup / restore
+
+See [docs/backup.md](backup.md): sidecar WAL streaming, on-demand backups via
+the control API, whole-cluster PITR restore, DR + cutover runbooks, drill.

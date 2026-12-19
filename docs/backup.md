@@ -1,0 +1,145 @@
+# Backup / restore (Phase 8 / E1)
+
+WAL-G sidecar (`backup` service) streams WAL over a replication connection;
+a token-gated control API triggers on-demand base backups and PITR staging;
+`db-restore` restores a whole cluster to any point and exposes it on
+127.0.0.1:8792 (compose profile `restore`) for inspection. Cutover is manual
+(§Cutover). The dashboard (Phase 9) must never trigger anything that destroys
+live data.
+
+## Setup
+
+Fresh volumes need nothing: `docker/db-init/10-replication-hba.sh` adds the
+replication pg_hba entry, and the app's startup migrate creates the role.
+
+Existing volumes, once (runbook):
+
+```bash
+# 1. replication role + pg_backup_* grants (app restart also runs this via npm run migrate)
+KOSHA_DB_REPLICATION_PASSWORD='<pw>' npm run migrate
+# 2. pg_hba entry + reload
+docker compose exec db sh -c 'grep -q "host replication kosha_replicator" "$PGDATA/pg_hba.conf" || echo "host replication kosha_replicator all scram-sha-256" >> "$PGDATA/pg_hba.conf"'
+docker compose exec db psql -U brain -d brain -c "SELECT pg_reload_conf();"
+# 3. destination secret (encrypted via D0; file or s3 shape below).
+#    Needs KOSHA_SECRETS_KEY + KOSHA_DSN exported, or run inside the app
+#    container: docker compose exec -T app npm run sources -- store-key ...
+echo '{"type":"file","prefix":"/backups/kosha"}' > /tmp/dest.json
+npm run sources -- store-key --name backup.destination --file /tmp/dest.json
+```
+
+Destination shapes (D0 secret `backup.destination`):
+`{"type":"file","prefix":"/backups/kosha"}` or
+`{"type":"s3","prefix":"s3://bucket/kosha","accessKeyId":"...","secretAccessKey":"...","endpoint":"https://...","forcePathStyle":true}`
+(endpoint/forcePathStyle optional). The sidecar mounts the `backups` volume at
+`/backups`; a `file` prefix must live under it. After changing the
+`backup.destination` secret run `docker compose restart backup`: wal-receive
+resolves the destination only when it starts.
+
+Required env: `KOSHA_DB_REPLICATION_PASSWORD`, `KOSHA_BACKUP_API_TOKEN`,
+`KOSHA_SECRETS_KEY`. Optional: `KOSHA_BACKUP_RETAIN_FULL` (default 7),
+`KOSHA_BACKUP_RPO_MS` (default 300000), `KOSHA_RESTORE_PORT` (default 8792).
+
+## RPO and retention
+
+RPO target: **≤ 5 minutes**. The sidecar's control API runs `pg_switch_wal()`
+every `KOSHA_BACKUP_RPO_MS` (idle-safe) — the sole RPO mechanism; `wal-receive`
+ships completed segments. `archive_mode` stays off (so `archive_timeout` is a
+no-op) — WAL never goes through archive_command.
+
+`max_slot_wal_keep_size=2GB` bounds slot retention: if the sidecar is down
+long enough that the `walg` slot is invalidated, the replication stream has a
+**WAL gap**. wal-g only creates the slot when it does not exist, so an
+invalidated slot still exists and wal-receive exits forever — recovery, in
+order: on the live db run `SELECT pg_drop_replication_slot('walg');`, confirm
+streaming resumed in `docker compose logs backup`, then `POST /backups` for a
+fresh base backup and verify with a restore.
+
+Retention: after every successful `POST /backups`, the sidecar runs
+`wal-g delete retain FULL <KOSHA_BACKUP_RETAIN_FULL> --confirm`. Bucket
+lifecycle rules (if any) are the operator's call.
+
+## Backups (on-demand)
+
+The control API has no published port; reach it from the compose network or
+via `docker compose exec backup node …` (token-gated):
+
+```bash
+docker compose exec -T backup node --input-type=module -e "
+  const r = await fetch('http://localhost:8793/backups', { method: 'POST', headers: { authorization: 'Bearer ' + process.env.KOSHA_BACKUP_API_TOKEN } });
+  console.log(r.status, await r.text());"
+# GET /backups lists backups; POST /restore body: {} | {"backup":"base_..."} |
+# {"recoveryTargetTime":"<ISO>"} | {"recoveryTargetLsn":"0/16B6C40"}
+```
+
+## Restore recipe
+
+1. `POST /restore` with the target (or `{}` for full recovery). The sidecar
+   stages WAL from the backup's start segment into `backup-staging` and
+   writes the marker last.
+2. Start the restore instance explicitly — it is compose-profile-gated, so
+   plain `docker compose up -d` does NOT start it: `docker compose up -d
+   db-restore`. It fetches the base backup, replays staged WAL to the
+   target, **promotes**, and serves on `127.0.0.1:${KOSHA_RESTORE_PORT:-8792}`
+   (host bind, inspection only); compose-network clients reach it at
+   `db-restore:5432`.
+3. Inspect: `docker compose exec db-restore psql -U brain -d brain …`.
+4. Between restores: `docker compose rm -sf db-restore`, then remove its
+   volume scoped to this compose project (backup-fetch needs an empty
+   datadir; `<project>` is the compose project name — `docker compose config --format json | jq -r .name`
+   (defaults to this directory's name):
+   `docker volume ls -q --filter
+   label=com.docker.compose.project=<project> --filter
+   label=com.docker.compose.volume=db_restore | xargs -r docker volume rm`.
+   After the next `POST /restore`, `docker compose up -d db-restore` again —
+   the cleanup removed it. The sidecar clears the marker + target files on
+   every `POST /restore`, so a recreated db-restore never fires on a stale
+   request.
+
+PITR granularity is the **whole cluster** — restoring into the live database
+is not the product (locked decision, roadmap rev 7).
+
+## Disaster recovery
+
+Normal path: the sidecar decrypts `backup.destination` via D0. If the DB is
+gone (D0 with it), use the pre-stated exception: an **offline copy of the
+master key + the encrypted destination blob** (`psql -c "SELECT blob FROM
+secrets WHERE name='backup.destination'"` + `KOSHA_SECRETS_KEY`), submitted
+as a DR override:
+
+```json
+{"dr":{"secretsKey":"<64 hex>","destinationBlob":"<blob>"}}
+```
+
+The sidecar decrypts the blob with that key and proceeds as normal.
+
+## Cutover runbook (manual)
+
+1. Drill/verify the restore instance on 8792 (rows present, target honored).
+2. Freeze writes (stop `app` + `worker`), trigger a final `POST /backups`
+   only if you want a newer base; otherwise restore to the desired target.
+3. Point `KOSHA_DSN` for `app`/`worker` at the restore instance over the
+   compose network — `postgres://brain:<pw>@db-restore:5432/brain` — and
+   restart them. `127.0.0.1:8792` is a host-only inspection bind; containers
+   on the compose network cannot reach it. The restore instance has already
+   promoted.
+4. Decommission the old db volume deliberately — never from the dashboard.
+
+## Drill
+
+`scripts/backup-drill.sh` (seed → backup → mutate → restore → verify, plus a
+PITR leg) is the E1 Done criterion. Run it per §Setup with the stack up;
+expected output ends with `DRILL PASS`.
+
+Warning: the drill overwrites the `backup.destination` secret (to a
+`/backups/kosha-drill` file prefix) and creates a `drill` table in the target
+database. Run it against a scratch stack, not a live deployment, or restore
+the real destination secret afterwards.
+
+## Limits
+
+- Single timeline (no standby promotion before backup).
+- File-destination prefix must be a path inside the sidecar's `backups`
+  volume; `db-restore` mounts the same volume read-only at the same path.
+- The sidecar reads the db volume read-only; if a future WAL-G release needs
+  write access to PGDATA during backup-push, revisit the mount (drill covers
+  the current behavior).
