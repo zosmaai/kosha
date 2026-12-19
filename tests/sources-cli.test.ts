@@ -20,7 +20,7 @@ const cfg: KoshaConfig = {
   recallFusionWeights: [1, 1],
 };
 
-const row = { id: "aaaa1111-0000-0000-0000-000000000000", adapter: "google", entity: "someone", config: {}, secret: null, enabled: false, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
+const row = { id: "aaaa1111-0000-0000-0000-000000000000", adapter: "google", entity: "someone", config: {}, secret: null, enabled: false, schedule: { mode: "on-change" as const }, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
 
 function cliDb(handler: (sql: string, params?: unknown[]) => unknown[] = () => []): FakeDb {
   return new FakeDb((sql, params) => {
