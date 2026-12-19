@@ -1,12 +1,18 @@
 services:
   db:
     image: pgvector/pgvector:0.8.7-pg18-trixie
+    # max_slot_wal_keep_size bounds how long a dead sidecar's slot retains WAL
+    # before it is invalidated (invalidation => WAL gap => take a fresh base
+    # backup; docs/backup.md). RPO is carried by the sidecar keepalive loop,
+    # not archive_timeout (a no-op with archive_mode=off).
+    command: ["postgres", "-c", "wal_level=replica", "-c", "max_slot_wal_keep_size=2GB"]
     environment:
       POSTGRES_USER: brain
       POSTGRES_PASSWORD: ${KOSHA_DB_PASSWORD:-brain}
       POSTGRES_DB: brain
     volumes:
       - db:/var/lib/postgresql
+      - ./docker/db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U brain -d brain"]
       interval: 2s
@@ -21,6 +27,7 @@ services:
         condition: service_healthy
     environment:
       KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
+      KOSHA_DB_REPLICATION_PASSWORD: ${KOSHA_DB_REPLICATION_PASSWORD:-}
       KOSHA_ENDPOINT: ${KOSHA_ENDPOINT:-}
       KOSHA_LLM_MODEL: ${KOSHA_LLM_MODEL:-}
       KOSHA_EMBEDDING_MODEL: ${KOSHA_EMBEDDING_MODEL:-}
@@ -53,6 +60,58 @@ services:
       # mounting that directory into the container.
       KOSHA_STAGING_DIR: ${KOSHA_STAGING_DIR:-}
     command: ["sh", "-c", "npm run worker"]
+  # Backup sidecar (Phase 8 / E1): streams WAL via wal-receive (replication
+  # role, never the brain superuser), hosts the token-gated control API.
+  # No published port — compose network only.
+  backup:
+    build:
+      context: .
+      dockerfile: docker/backup-sidecar/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: kosha_replicator
+      PGPASSWORD: ${KOSHA_DB_REPLICATION_PASSWORD:-}
+      # wal-receive and backup-push (functions granted in migrate) both run as
+      # kosha_replicator against brain; libpq would default to the username.
+      PGDATABASE: brain
+      # pg18 image default PGDATA (backup-push targets this directory).
+      PGDATA: /var/lib/postgresql/18/docker
+      WALG_SLOTNAME: walg
+      KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
+      KOSHA_SECRETS_KEY: ${KOSHA_SECRETS_KEY:-}
+      KOSHA_BACKUP_API_TOKEN: ${KOSHA_BACKUP_API_TOKEN:-}
+      KOSHA_BACKUP_RETAIN_FULL: ${KOSHA_BACKUP_RETAIN_FULL:-7}
+      KOSHA_BACKUP_RPO_MS: ${KOSHA_BACKUP_RPO_MS:-300000}
+    volumes:
+      - db:/var/lib/postgresql:ro
+      - backups:/backups
+      - backup-staging:/staging
+  # Whole-cluster restore target (Phase 8 / E1): idle until the sidecar writes
+  # a marker into backup-staging; then fetches the base backup, replays staged
+  # WAL to the target, promotes, and serves on localhost for inspection.
+  # Cutover is a manual runbook (docs/backup.md). Profile-gated: start it
+  # explicitly with `docker compose up -d db-restore`.
+  db-restore:
+    build:
+      context: .
+      dockerfile: docker/db-restore/Dockerfile
+    profiles: ["restore"]
+    environment:
+      PGDATA: /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${KOSHA_RESTORE_PORT:-8792}:5432" # inspection only, never public
+    volumes:
+      - db_restore:/var/lib/postgresql
+      - backups:/backups:ro
+      - backup-staging:/staging:ro
 volumes:
   db:
   secrets:
+  backups:
+  backup-staging:
+  db_restore:
