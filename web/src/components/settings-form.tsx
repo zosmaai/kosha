@@ -47,6 +47,12 @@ export function SettingsForm() {
 
   async function save(): Promise<void> {
     if (!defaults) return;
+    // NaN must not map to null: the server reads null as "revert to env" and would silently drop the DB override.
+    const minRaw = form.minScore.trim();
+    if (minRaw !== "" && !Number.isFinite(Number(minRaw))) {
+      setError("Recall minimum score must be a number");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNote(null);
