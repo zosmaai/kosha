@@ -44,6 +44,7 @@ describe("parseSourcePatch", () => {
 
   it("requires at least one field and rejects malformed ones", () => {
     expect(() => parseSourcePatch({})).toThrow(BadInput);
+    expect(() => parseSourcePatch({})).toThrow(/nothing to update \(config, secret, enabled, schedule\)/);
     expect(() => parseSourcePatch({ enabled: 1 })).toThrow(/enabled/);
     expect(() => parseSourcePatch({ config: "x" })).toThrow(/config/);
     expect(() => parseSourcePatch({ secret: "" })).toThrow(/secret/);

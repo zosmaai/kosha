@@ -79,6 +79,6 @@ export function parseSourcePatch(input: unknown): {
       throw new BadInput(error instanceof Error ? error.message : String(error));
     }
   }
-  if (Object.keys(patch).length === 0) throw new BadInput("nothing to update (config, secret, enabled)");
+  if (Object.keys(patch).length === 0) throw new BadInput("nothing to update (config, secret, enabled, schedule)");
   return patch;
 }
