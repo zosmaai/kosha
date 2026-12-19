@@ -51,6 +51,69 @@ entity with the matching `--format` and `--cleanup`. Cleanup rule: files
 recorded as processed are deleted after each run; files whose distillation
 **failed stay** and retry on the next run.
 
+## Server-side sources (worker)
+
+The `worker` compose service pulls from configured **source instances**
+(`sources` table) on an interval (`KOSHA_WORKER_INTERVAL_MS`, default 5 min)
+and feeds every item through the same gated path as backfill:
+`captureTurns` → validate → remember, with `backfilled_files` sha256 dedupe
+and `derives-from`/`related` edges. Migrations stay app-only; the worker
+never migrates and never deletes files (cleanup belongs to
+nightly-sweep/backfill).
+
+### One-time setup (admin)
+
+1. Google Cloud: create a service account and enable **domain-wide
+   delegation** for it, authorizing the four read scopes:
+   `https://www.googleapis.com/auth/gmail.readonly`,
+   `.../drive.readonly`, `.../chat.spaces.readonly`,
+   `.../chat.messages.readonly`.
+2. **Grant the service account access to the scoped resources** — delegation
+   alone is not access. Share each configured Drive folder/shared drive with
+   the service account's email, and add it to each named Chat space (or
+   configure an impersonated subject with access). Without this, Drive lists
+   nothing / returns forbidden and spaces are skipped as "not visible".
+3. Store the key encrypted at rest (D0; needs `KOSHA_SECRETS_KEY`):
+
+   ```bash
+   npm run sources -- store-key --name google-sa --file sa-key.json
+   ```
+
+4. Add a source — scopes are explicit, so nothing ingests without them:
+
+   ```bash
+   npm run sources -- add --adapter google --entity someone --secret google-sa --enabled \
+     --config '{"mailboxes":[{"email":"someone@corp.com","query":"label:team"}],"folders":[{"id":"1abc"}],"spaces":[{"name":"spaces/AAAA"}]}'
+   ```
+
+   Per-mailbox `entity` overrides the source entity for that mailbox's items.
+5. `npm run sources -- list` shows cursors and last errors; `enable`/`disable`
+   toggle (disabling is the delete — config rows are never hard-deleted).
+
+### First-run semantics
+
+- **Gmail:** a mailbox with a `query` runs that query once; without one, only
+  mail arriving after enablement ingests (no whole-mailbox firehose).
+- **Drive folders / Docs:** current folder contents ingest (a doc counts iff
+  it lives in a configured folder); `modifiedTime` cursor afterwards. A
+  shared-drive root can be supplied as a folder `id`.
+- **Chat spaces:** all messages in the named space ingest once; message-time
+  cursor afterwards.
+- Per tick, each list call is capped (5 pages × 100) and drained
+  **oldest-first**; a page whose items fail holds the cursor so that page
+  re-lists next tick (deduped by packet sha), instead of silently skipping
+  older mail behind a newer cursor.
+
+### Ops
+
+- A failed item holds the source cursor for retry (`last_error` says so);
+  re-listing is safe because processed items are sha-skipped.
+- Worker service in `docker-compose.yml` (`npm run worker`): no port, no
+  `/data` volume, never migrates.
+- `sessions` adapter sources drain the nightly staging dir
+  (`KOSHA_STAGING_DIR`) on the same loop; overlap with nightly-sweep is safe
+  (sha dedupe), and the worker never deletes files.
+
 ## Legacy flat staging dirs (pre-connectors)
 
 Staging dirs from before the connectors have no `<entity>/<harness>/` layout.

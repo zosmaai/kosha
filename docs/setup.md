@@ -71,6 +71,12 @@ sidecar needs it to decrypt destination credentials. (The full restore recipe
 lands with the Phase 8 backup work; until then the offline key copy plus the
 destination credentials are all the sidecar needs.)
 
+Server-side source worker (Phase 6): the `worker` compose service pulls
+configured Google/sessions sources on `KOSHA_WORKER_INTERVAL_MS` (default
+300000). It needs `KOSHA_SECRETS_KEY` when sources reference stored
+credentials. Manage sources with `npm run sources -- ...` — see
+[connectors-runbook §Server-side sources](connectors-runbook.md#server-side-sources-worker).
+
 List real model ids: `curl -s http://<gpu-host>:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
 
