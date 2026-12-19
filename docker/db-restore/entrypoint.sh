@@ -21,6 +21,9 @@ if [ -n "$BACKUP_NAME" ]; then
 else
   wal-g backup-fetch "$PGDATA"
 fi
+# Destination creds are only for backup-fetch; drop them before postgres
+# starts so they never land in the server's process env.
+unset WALG_FILE_PREFIX WALG_S3_PREFIX AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT AWS_S3_FORCE_PATH_STYLE
 
 if [ -f /staging/recovery-target-time ]; then
   printf "recovery_target_time = '%s'\n" "$(cat /staging/recovery-target-time)" >> "$PGDATA/postgresql.auto.conf"
