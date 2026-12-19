@@ -89,6 +89,27 @@ CREATE TABLE IF NOT EXISTS secrets (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Declarative source instances (Phase 6 / C2+C3): adapter type + entity +
+-- scope config. Secret material never lives here — `secret` names a D0 row
+-- (src/secrets.ts). cursor carries per-adapter incremental state; the worker
+-- advances it only after a clean pass (failed items retry via the
+-- backfilled_files sha dedupe, same rule as backfill).
+CREATE TABLE IF NOT EXISTS sources (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  adapter     text NOT NULL,
+  entity      text NOT NULL,
+  config      jsonb NOT NULL DEFAULT '{}'::jsonb,
+  secret      text,
+  enabled     boolean NOT NULL DEFAULT false,
+  cursor      jsonb NOT NULL DEFAULT '{}'::jsonb,
+  last_run_at timestamptz,
+  last_error  text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS sources_enabled ON sources (enabled) WHERE enabled;
+
 -- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
 -- Applies to new connections; the kosha user is the database owner and superuser.
 DO $$ BEGIN
