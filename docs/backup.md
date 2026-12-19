@@ -85,8 +85,8 @@ docker compose exec -T backup node --input-type=module -e "
 3. Inspect: `docker compose exec db-restore psql -U brain -d brain …`.
 4. Between restores: `docker compose rm -sf db-restore`, then remove its
    volume scoped to this compose project (backup-fetch needs an empty
-   datadir; `<project>` is the compose project name — `docker compose config
-   --format json | jq -r .name`, which defaults to this directory's name):
+   datadir; `<project>` is the compose project name — `docker compose config --format json | jq -r .name`
+   (defaults to this directory's name):
    `docker volume ls -q --filter
    label=com.docker.compose.project=<project> --filter
    label=com.docker.compose.volume=db_restore | xargs -r docker volume rm`.
