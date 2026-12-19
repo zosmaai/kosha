@@ -13,6 +13,11 @@ const LISTING = JSON.stringify([
 // Segments the fake destination actually has (wal-fetch succeeds only for these).
 const AVAILABLE = new Set(["000000010000000000000001", "000000010000000000000002", "000000010000000000000003"]);
 
+// Real wal-g v3.0.10 end-of-range miss: stderr "ERROR: <ts> Archive '<seg>'
+// does not exist." wrapped by defaultRun (api.ts) as "wal-g <cmd> exited 74: <stderr>".
+const walMiss = (name: string) =>
+  new Error(`wal-g wal-fetch exited 74: ERROR: 2026-12-20 02:02:11.798005 Archive '${name}' does not exist.`);
+
 let dir: string;
 let calls: string[][];
 
@@ -37,7 +42,7 @@ function fakeRun() {
     if (args[0] === "backup-list") return LISTING;
     if (args[0] === "wal-fetch") {
       const name = args[1];
-      if (!AVAILABLE.has(name)) throw new Error(`segment ${name} not found`);
+      if (!AVAILABLE.has(name)) throw walMiss(name);
       const { writeFile } = await import("node:fs/promises");
       await writeFile(args[2], "wal-bytes");
       return "";
@@ -69,6 +74,30 @@ describe("stageRestore", () => {
     await expect(readFile(join(dir, "backup-name"), "utf8")).rejects.toThrow();
   });
 
+  it("ends the range cleanly on a real wal-g v3.0.10 miss (exit 74, 'does not exist')", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    const run = async (args: string[]): Promise<string> => {
+      calls.push(args);
+      if (args[0] === "backup-list") return LISTING;
+      if (args[0] === "wal-fetch") {
+        if (!AVAILABLE.has(args[1]!)) throw walMiss(args[1]!);
+        await writeFile(args[2]!, "wal-bytes");
+        return "";
+      }
+      throw new Error(`unexpected wal-g call: ${args.join(" ")}`);
+    };
+    const result = await stageRestore(
+      { backup: "base_000000010000000000000001" },
+      { WALG_FILE_PREFIX: "/backups/kosha" },
+      { run, stagingDir: dir, log: () => {} },
+    );
+    // ...0001-0003 stage; the ...0004 probe misses in the real shape ->
+    // range ends, marker written, no 502.
+    expect(result.staged).toBe(3);
+    const marker = JSON.parse(await readFile(join(dir, "restore-request.json"), "utf8"));
+    expect(marker.staged).toBe(3);
+  });
+
   it("propagates non-miss wal-fetch failures as 502 without writing handoff files", async () => {
     const { writeFile } = await import("node:fs/promises");
     // ...0001 fetches fine; ...0002 hits a transient storage error — NOT a
@@ -78,7 +107,7 @@ describe("stageRestore", () => {
       if (args[0] === "backup-list") return LISTING;
       if (args[0] === "wal-fetch") {
         if (args[1] === "000000010000000000000002") throw new Error("read tcp 10.0.0.5:443: use of closed connection: ECONNRESET");
-        if (!AVAILABLE.has(args[1])) throw new Error(`segment ${args[1]} not found`);
+        if (!AVAILABLE.has(args[1])) throw walMiss(args[1]);
         await writeFile(args[2], "wal-bytes");
         return "";
       }
@@ -187,7 +216,7 @@ describe("stageRestore", () => {
         return JSON.stringify([{ backup_name: "base_x", time: "2026-12-20T00:00:00Z", start_lsn: 16777216 }]);
       }
       if (args[0] === "wal-fetch") {
-        if (args[1] !== "000000010000000000000001") throw new Error("segment not found");
+        if (args[1] !== "000000010000000000000001") throw walMiss(args[1]!);
         const { writeFile } = await import("node:fs/promises");
         await writeFile(args[2], "wal");
         return "";

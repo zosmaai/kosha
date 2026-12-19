@@ -4,12 +4,15 @@ import { join } from "node:path";
 import { nextWalName, walSegmentForLsn } from "./wal";
 import { formatEnvLines } from "./resolve-env";
 
-/** Not-found-class wal-fetch failure = end of the shipped range. File
- *  backend: ENOENT / "no such file or directory"; S3: NoSuchKey / 404.
- *  Anything else (timeouts, resets, auth, storage errors) is transient and
- *  must NOT be read as end-of-range — that would silently truncate the WAL. */
+/** Not-found-class wal-fetch failure = end of the shipped range. Pinned to
+ *  wal-g v3.0.10 (docker/backup-sidecar/Dockerfile): fs and S3 backends both
+ *  surface the miss as "Archive '<name>' does not exist." with exit 74 — the
+ *  lower-level ENOENT/NoSuchKey text never reaches stderr. Anything else
+ *  (timeouts, resets, auth, storage errors) is transient and must NOT be read
+ *  as end-of-range — that would silently truncate the WAL.
+ *  Bump the Dockerfile pin -> re-verify the miss string against the new binary. */
 function isWalFetchMiss(msg: string): boolean {
-  return /no such file or directory|enoent|nosuchkey|\b404\b|not found/i.test(msg);
+  return /archive .* does not exist|\bexited 74\b|\bexit code 74\b/i.test(msg);
 }
 
 /** Validation/config errors surface as 400; wal-g failures as 502. */

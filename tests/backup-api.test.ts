@@ -34,8 +34,13 @@ function deps(overrides: Partial<ApiDeps> = {}): ApiDeps {
       }
       if (args[0] === "wal-fetch") {
         // Only the start segment exists in the fake destination; anything else
-        // is a miss (probe-fetch stops at the first miss).
-        if (args[1] !== "000000010000000000000001") throw new Error("segment not found");
+        // is a miss in the real wal-g v3.0.10 shape (defaultRun wraps stderr
+        // as "wal-g <cmd> exited 74: <stderr>").
+        if (args[1] !== "000000010000000000000001") {
+          throw new Error(
+            `wal-g wal-fetch exited 74: ERROR: 2026-12-20 02:02:11.798005 Archive '${args[1]}' does not exist.`,
+          );
+        }
         const { writeFile } = await import("node:fs/promises");
         await writeFile(args[2], "wal");
         return "";
