@@ -76,13 +76,18 @@ docker compose exec -T backup node --input-type=module -e "
 1. `POST /restore` with the target (or `{}` for full recovery). The sidecar
    stages WAL from the backup's start segment into `backup-staging` and
    writes the marker last.
-2. `db-restore` (idle until the marker) fetches the base backup, replays
-   staged WAL to the target, **promotes**, and serves on
-   `127.0.0.1:${KOSHA_RESTORE_PORT:-8792}`.
+2. Start the restore instance explicitly — it is compose-profile-gated, so
+   plain `docker compose up -d` does NOT start it: `docker compose up -d
+   db-restore`. It fetches the base backup, replays staged WAL to the
+   target, **promotes**, and serves on `127.0.0.1:${KOSHA_RESTORE_PORT:-8792}`
+   (host bind, inspection only); compose-network clients reach it at
+   `db-restore:5432`.
 3. Inspect: `docker compose exec db-restore psql -U brain -d brain …`.
 4. Between restores: `docker compose rm -sf db-restore`, then remove its
    volume scoped to this compose project (backup-fetch needs an empty
-   datadir): `docker volume ls -q --filter
+   datadir; `<project>` is the compose project name — `docker compose config
+   --format json | jq -r .name`, which defaults to this directory's name):
+   `docker volume ls -q --filter
    label=com.docker.compose.project=<project> --filter
    label=com.docker.compose.volume=db_restore | xargs -r docker volume rm`.
    After the next `POST /restore`, `docker compose up -d db-restore` again —
@@ -112,8 +117,11 @@ The sidecar decrypts the blob with that key and proceeds as normal.
 1. Drill/verify the restore instance on 8792 (rows present, target honored).
 2. Freeze writes (stop `app` + `worker`), trigger a final `POST /backups`
    only if you want a newer base; otherwise restore to the desired target.
-3. Point `KOSHA_DSN` for `app`/`worker` at the restore instance (host port
-   8792), restart them. The restore instance has already promoted.
+3. Point `KOSHA_DSN` for `app`/`worker` at the restore instance over the
+   compose network — `postgres://brain:<pw>@db-restore:5432/brain` — and
+   restart them. `127.0.0.1:8792` is a host-only inspection bind; containers
+   on the compose network cannot reach it. The restore instance has already
+   promoted.
 4. Decommission the old db volume deliberately — never from the dashboard.
 
 ## Drill

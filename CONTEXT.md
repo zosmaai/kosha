@@ -78,8 +78,11 @@ This is machine/deployment detail, not design — design lives in
   `wal-g wal-receive` (replication role `kosha_replicator`, never brain);
   control API on port 8793, compose-network only, bearer
   `KOSHA_BACKUP_API_TOKEN`. db volume mounted read-only.
-- `db-restore` service restores whole-cluster to any point (marker + handoff
-  in `backup-staging` volume), promotes, serves on `${KOSHA_RESTORE_PORT:-8792}`.
+- `db-restore` service (compose profile `restore` — start explicitly with
+  `docker compose up -d db-restore`; plain `up -d` skips it) restores
+  whole-cluster to any point (marker + handoff in `backup-staging` volume),
+  promotes, serves on `127.0.0.1:${KOSHA_RESTORE_PORT:-8792}` for host
+  inspection; compose-network clients use `db-restore:5432`.
   Cutover is manual: docs/backup.md.
 - Volumes: `backups` (destination; `file` prefix must be under /backups),
   `backup-staging` (sidecar rw, db-restore ro), `db_restore`.
