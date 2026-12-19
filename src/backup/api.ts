@@ -22,14 +22,24 @@ export interface ApiDeps {
   log: (line: string) => void;
 }
 
-/** wal-g children get an allowlisted env (PATH, HOME, TMPDIR, and the PG,
- *  WALG_, AWS_ families), never the sidecar's KOSHA_SECRETS_KEY / API token
- *  / DSN. */
-function walSpawnEnv(extra: Record<string, string> = {}): Record<string, string> {
+/** wal-g children get an allowlisted env (PATH, HOME, TMPDIR, TLS/proxy vars,
+ *  and the PG, WALG_, AWS_ families), never the sidecar's KOSHA_SECRETS_KEY /
+ *  API token / DSN. Exported for tests. */
+export function walSpawnEnv(extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = { ...extra };
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
-    if (k === "PATH" || k === "HOME" || k === "TMPDIR" || k.startsWith("PG") || k.startsWith("WALG_") || k.startsWith("AWS_")) {
+    if (
+      k === "PATH" ||
+      k === "HOME" ||
+      k === "TMPDIR" ||
+      k === "SSL_CERT_FILE" ||
+      k === "HTTPS_PROXY" ||
+      k === "NO_PROXY" ||
+      k.startsWith("PG") ||
+      k.startsWith("WALG_") ||
+      k.startsWith("AWS_")
+    ) {
       env[k] ??= v;
     }
   }
@@ -188,20 +198,10 @@ export function createApiServer(deps: ApiDeps): Server {
         const parsed = parseRestoreBody(text);
         const dr = parseDrOverride(text);
         const walgEnv = await resolveDestination(deps, dr);
-        const runWithEnv = (args: string[]): Promise<string> =>
-          new Promise((resolve, reject) => {
-            const child = spawn("wal-g", args, { env: walSpawnEnv(walgEnv) });
-            let out = "";
-            let err = "";
-            child.stdout.on("data", (d: Buffer) => (out += d));
-            child.stderr.on("data", (d: Buffer) => (err += d));
-            child.on("error", reject);
-            child.on("close", (code) =>
-              code === 0 ? resolve(out) : reject(new HttpError(502, `wal-g ${args[0]} exited ${code}: ${(err || out).trim()}`)),
-            );
-          });
         const result = await stageRestore(parsed, walgEnv, {
-          run: deps.run === defaultRun ? runWithEnv : deps.run, // tests inject deps.run; prod merges destination env
+          // prod: deps.run is defaultRun, which merges walgEnv into the spawn
+          // env via walSpawnEnv; tests inject their own run.
+          run: (args) => deps.run(args, walgEnv),
           stagingDir: deps.stagingDir,
           log: deps.log,
         });

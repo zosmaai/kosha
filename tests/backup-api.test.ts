@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { encryptSecret } from "../src/secrets";
-import { createApiServer, parseRestoreBody, type ApiDeps } from "../src/backup/api";
+import { createApiServer, parseRestoreBody, walSpawnEnv, type ApiDeps } from "../src/backup/api";
 import { FakeDb } from "./fakes";
 
 const KEY = Buffer.from("a".repeat(64), "hex");
@@ -61,6 +61,49 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+describe("walSpawnEnv", () => {
+  it("allowlists PG*/WALG_*/AWS_/PATH/HOME/TMPDIR/TLS/proxy vars and never leaks KOSHA_* secrets", () => {
+    const prev: Record<string, string | undefined> = {};
+    const set = (k: string, v: string) => {
+      prev[k] = process.env[k];
+      process.env[k] = v;
+    };
+    try {
+      set("KOSHA_SECRETS_KEY", "s3cr3t");
+      set("KOSHA_BACKUP_API_TOKEN", "tok3n");
+      set("KOSHA_DSN", "postgres://secret@db/brain");
+      set("PGHOST", "db");
+      set("WALG_FILE_PREFIX", "/backups/from-process");
+      set("AWS_ACCESS_KEY_ID", "ak");
+      set("PATH", "/usr/bin");
+      set("HOME", "/root");
+      set("TMPDIR", "/tmp");
+      set("SSL_CERT_FILE", "/certs/ca.pem");
+      set("HTTPS_PROXY", "http://proxy:3128");
+      set("NO_PROXY", "localhost");
+      // extra (destination) env wins over process env.
+      const env = walSpawnEnv({ WALG_FILE_PREFIX: "/backups/override" });
+      expect(env.WALG_FILE_PREFIX).toBe("/backups/override");
+      expect(env.PGHOST).toBe("db");
+      expect(env.AWS_ACCESS_KEY_ID).toBe("ak");
+      expect(env.PATH).toBe("/usr/bin");
+      expect(env.HOME).toBe("/root");
+      expect(env.TMPDIR).toBe("/tmp");
+      expect(env.SSL_CERT_FILE).toBe("/certs/ca.pem");
+      expect(env.HTTPS_PROXY).toBe("http://proxy:3128");
+      expect(env.NO_PROXY).toBe("localhost");
+      expect(env.KOSHA_SECRETS_KEY).toBeUndefined();
+      expect(env.KOSHA_BACKUP_API_TOKEN).toBeUndefined();
+      expect(env.KOSHA_DSN).toBeUndefined();
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+});
+
 describe("parseRestoreBody", () => {
   it("accepts an empty body and a target", () => {
     expect(parseRestoreBody("{}")).toEqual({});
@@ -99,7 +142,8 @@ describe("control API", () => {
     expect(res.status).toBe(200);
     expect(calls.map((c) => c[0])).toEqual(["backup-push", "delete"]);
     expect(calls[1]).toEqual(["delete", "retain", "FULL", "7", "--confirm"]);
-    // backup-push must receive the destination env, not just the brain PG* env.
+    // backup-push must receive the destination env (WALG_*), not just the
+    // compose PG* env (which runs it as kosha_replicator, never brain).
     expect(envs[0]?.WALG_FILE_PREFIX).toBe("/backups/kosha");
     expect(envs[0]?.PGDATA).toBe("/var/lib/postgresql/18/docker");
   });
