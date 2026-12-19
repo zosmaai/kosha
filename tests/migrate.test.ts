@@ -66,6 +66,11 @@ describe("runMigrations", () => {
 
   describe("replication role (Phase 8 / E1)", () => {
     const KEY = "KOSHA_DB_REPLICATION_PASSWORD";
+    // backup-push grants must run on BOTH paths (fresh create + 42710 sync).
+    const expectWalGrants = (sqls: string[]) => {
+      expect(sqls.some((s) => s.includes("GRANT EXECUTE ON FUNCTION pg_backup_start(text, boolean), pg_backup_stop(boolean), pg_switch_wal() TO kosha_replicator"))).toBe(true);
+      expect(sqls.some((s) => s.includes("GRANT pg_monitor TO kosha_replicator"))).toBe(true);
+    };
 
     it("creates kosha_replicator when the password env is set", async () => {
       const prev = process.env[KEY];
@@ -77,6 +82,7 @@ describe("runMigrations", () => {
         expect(sql).toBeDefined();
         // quote doubled, never injected raw
         expect(sql).toContain("LOGIN REPLICATION PASSWORD 'rep-pass''quoted'");
+        expectWalGrants(db.calls.map((c) => c.sql));
       } finally {
         if (prev === undefined) delete process.env[KEY];
         else process.env[KEY] = prev;
@@ -100,6 +106,7 @@ describe("runMigrations", () => {
         expect(sqls.some((s) => s.includes("CREATE ROLE kosha_replicator"))).toBe(true);
         // 42710 on CREATE must not leave a changed password unapplied.
         expect(sqls.some((s) => s.includes("ALTER ROLE kosha_replicator"))).toBe(true);
+        expectWalGrants(sqls);
       } finally {
         if (prev === undefined) delete process.env[KEY];
         else process.env[KEY] = prev;
