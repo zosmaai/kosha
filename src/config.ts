@@ -48,7 +48,7 @@ function readNamespace(file: string): Record<string, unknown> {
   }
 }
 
-function parseRecallMinScore(value: unknown): number {
+export function parseRecallMinScore(value: unknown): number {
   if (value === undefined || value === "" || value === null) return DEFAULT_RECALL_MIN_SCORE;
   const n = Number(value);
   if (!Number.isInteger(n) || n < 0 || n > 4) {
@@ -57,7 +57,7 @@ function parseRecallMinScore(value: unknown): number {
   return n;
 }
 
-function parseRecallFusionWeights(value: unknown): [number, number] {
+export function parseRecallFusionWeights(value: unknown): [number, number] {
   if (value === undefined || value === "" || value === null) return [...DEFAULT_RECALL_FUSION_WEIGHTS];
   const parts = Array.isArray(value) ? value : String(value).split(",");
   if (parts.length !== 2) {
