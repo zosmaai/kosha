@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { stageRestore } from "../src/backup/restore";
+import { stageRestore, HttpError } from "../src/backup/restore";
 
 // Real wal-g backup-list --detail --json: start_lsn is a decimal uint64 and
 // wal_file_name is the 24-char start segment. Fixtures mirror that shape.
@@ -27,6 +27,9 @@ afterEach(async () => {
 // wal-fetch targets are <walDir>/<name>.tmp (atomic fetch); report the name.
 const fetchedNames = (cs: string[][]) =>
   cs.filter((c) => c[0] === "wal-fetch").map((c) => c[1]!.split("/").pop()!.replace(/\.tmp$/, ""));
+// fetchedNames strips .tmp, so it would also pass for direct writes — assert
+// the atomicity separately: every wal-fetch target ends in .tmp.
+const fetchTargets = (cs: string[][]) => cs.filter((c) => c[0] === "wal-fetch").map((c) => c[2]!);
 
 function fakeRun() {
   return async (args: string[]): Promise<string> => {
@@ -47,11 +50,18 @@ describe("stageRestore", () => {
   it("throws 502 when the latest backup's start segment is past the shipped range", async () => {
     const run = fakeRun();
     // latest by time = base_...0005; its start segment ...0005 is not shipped.
-    await expect(
-      stageRestore({}, { WALG_FILE_PREFIX: "/backups/kosha" }, { run, stagingDir: dir, log: () => {} }),
-    ).rejects.toThrow(
-      /no WAL available for backup base_000000010000000000000005 from segment 000000010000000000000005 — WAL gap/,
+    const err = await stageRestore(
+      {},
+      { WALG_FILE_PREFIX: "/backups/kosha" },
+      { run, stagingDir: dir, log: () => {} },
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err.status).toBe(502);
+    expect(err.message).toMatch(
+      /no WAL available for backup base_000000010000000000000005 from segment 000000010000000000000005/,
     );
+    // staged===0 also happens when WAL has not shipped yet: the message says so.
+    expect(err.message).toMatch(/if a backup was just taken, retry after WAL ships/);
     expect(calls.map((c) => c[0])).toEqual(["backup-list", "wal-fetch"]);
     // Nothing is written: no marker, no walg.env, no backup-name.
     await expect(readFile(join(dir, "restore-request.json"), "utf8")).rejects.toThrow();
@@ -59,10 +69,48 @@ describe("stageRestore", () => {
     await expect(readFile(join(dir, "backup-name"), "utf8")).rejects.toThrow();
   });
 
+  it("propagates non-miss wal-fetch failures as 502 without writing handoff files", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    // ...0001 fetches fine; ...0002 hits a transient storage error — NOT a
+    // miss, so the restore must fail closed instead of stopping the range.
+    const run = async (args: string[]): Promise<string> => {
+      calls.push(args);
+      if (args[0] === "backup-list") return LISTING;
+      if (args[0] === "wal-fetch") {
+        if (args[1] === "000000010000000000000002") throw new Error("read tcp 10.0.0.5:443: use of closed connection: ECONNRESET");
+        if (!AVAILABLE.has(args[1])) throw new Error(`segment ${args[1]} not found`);
+        await writeFile(args[2], "wal-bytes");
+        return "";
+      }
+      throw new Error(`unexpected wal-g call: ${args.join(" ")}`);
+    };
+    const err = await stageRestore(
+      { backup: "base_000000010000000000000001" }, // start segment ...0001 fetches; ...0002 fails mid-loop
+      { WALG_FILE_PREFIX: "/backups/kosha" },
+      { run, stagingDir: dir, log: () => {} },
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err.status).toBe(502);
+    // The failing segment and the error text are in the message.
+    expect(err.message).toMatch(/000000010000000000000002/);
+    expect(err.message).toMatch(/ECONNRESET/);
+    // Fail closed: no marker, walg.env, backup-name — and no half-written .tmp.
+    for (const f of ["restore-request.json", "walg.env", "backup-name"]) {
+      await expect(readFile(join(dir, f), "utf8")).rejects.toThrow();
+    }
+    const { readdir } = await import("node:fs/promises");
+    const wal = await readdir(join(dir, "wal"));
+    expect(wal.filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("fetches missing segments from the start and skips ones already staged", async () => {
+    const { createHash } = await import("node:crypto");
     const { mkdir, writeFile } = await import("node:fs/promises");
     await mkdir(join(dir, "wal"), { recursive: true });
     await writeFile(join(dir, "wal", "000000010000000000000002"), "existing");
+    // .dest must carry THIS pass's walgEnv fingerprint, or the strict wipe
+    // (unknown provenance counts as changed) removes the pre-staged segment.
+    await writeFile(join(dir, "wal", ".dest"), createHash("sha256").update(JSON.stringify({})).digest("hex"));
     const run = fakeRun();
     const result = await stageRestore(
       { backup: "base_000000010000000000000001", recoveryTargetTime: "2026-12-20T02:00:00Z" },
@@ -76,6 +124,12 @@ describe("stageRestore", () => {
       "000000010000000000000003",
       "000000010000000000000004", // probe that missed; ends the shipped range
     ]);
+    // Atomic fetch: every wal-fetch target is <name>.tmp ...
+    expect(fetchTargets(calls).every((t) => t.endsWith(".tmp"))).toBe(true);
+    // ... and no .tmp remains after staging.
+    const { readdir } = await import("node:fs/promises");
+    const wal = await readdir(join(dir, "wal"));
+    expect(wal.filter((f) => f.endsWith(".tmp"))).toEqual([]);
     const marker = JSON.parse(await readFile(join(dir, "restore-request.json"), "utf8"));
     expect(marker.recoveryTargetTime).toBe("2026-12-20T02:00:00Z");
     expect(await readFile(join(dir, "recovery-target-time"), "utf8")).toContain("2026-12-20T02:00:00Z");

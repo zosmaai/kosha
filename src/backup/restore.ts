@@ -4,6 +4,14 @@ import { join } from "node:path";
 import { nextWalName, walSegmentForLsn } from "./wal";
 import { formatEnvLines } from "./resolve-env";
 
+/** Not-found-class wal-fetch failure = end of the shipped range. File
+ *  backend: ENOENT / "no such file or directory"; S3: NoSuchKey / 404.
+ *  Anything else (timeouts, resets, auth, storage errors) is transient and
+ *  must NOT be read as end-of-range — that would silently truncate the WAL. */
+function isWalFetchMiss(msg: string): boolean {
+  return /no such file or directory|enoent|nosuchkey|\b404\b|not found/i.test(msg);
+}
+
 /** Validation/config errors surface as 400; wal-g failures as 502. */
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -83,17 +91,18 @@ export async function stageRestore(
 
   const startSeg = startSegmentOf(pick);
   const walDir = join(deps.stagingDir, "wal");
-  // Staged WAL belongs to one destination: wipe it when the destination
-  // fingerprint changes, or recovery would replay another destination's WAL.
+  // Staged WAL belongs to one destination: wipe it when the fingerprint is
+  // absent or differs (unknown provenance counts as changed), or recovery
+  // would replay another destination's WAL.
   const fpFile = join(walDir, ".dest");
   const fp = createHash("sha256").update(JSON.stringify(walgEnv)).digest("hex");
   let knownFp: string | null = null;
   try {
     knownFp = await readFile(fpFile, "utf8");
   } catch {
-    /* first pass: keep whatever is already staged */
+    /* no fingerprint yet */
   }
-  if (knownFp !== null && knownFp !== fp) {
+  if (knownFp !== fp) {
     await rm(walDir, { recursive: true, force: true });
   }
   await mkdir(walDir, { recursive: true });
@@ -112,19 +121,28 @@ export async function stageRestore(
       try {
         await deps.run(["wal-fetch", name, tmp]);
         await rename(tmp, dest);
-      } catch {
+      } catch (err) {
         await rm(tmp, { force: true });
-        break; // miss = end of shipped WAL
+        const msg = (err as Error).message;
+        if (isWalFetchMiss(msg)) break; // miss = end of shipped WAL
+        // Fail closed: a transient/storage failure mid-loop must 502 BEFORE
+        // any handoff file is written — treating it as end-of-range would
+        // silently truncate the WAL and corrupt recovery.
+        throw new HttpError(
+          502,
+          `wal-fetch of segment ${name} failed mid-restore: ${msg} — aborting restore; no handoff files written`,
+        );
       }
     }
     staged++;
   }
   if (staged === 0) {
-    // The start segment is not in the destination: recovery would die on the
-    // WAL gap. Fail before writing walg.env/backup-name/marker.
+    // The start segment is not in the destination. This also happens when a
+    // backup was just taken and its WAL has not shipped yet — say so, or the
+    // operator takes an unnecessary fresh base backup.
     throw new HttpError(
       502,
-      `no WAL available for backup ${pick.backup_name} from segment ${startSeg} — WAL gap; take a fresh base backup`,
+      `no WAL available for backup ${pick.backup_name} from segment ${startSeg} — if a backup was just taken, retry after WAL ships; otherwise WAL gap; take a fresh base backup`,
     );
   }
 
