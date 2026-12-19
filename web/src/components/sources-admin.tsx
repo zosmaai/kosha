@@ -190,7 +190,7 @@ export function SourcesAdmin({ initial }: { initial: SourceRow[] }) {
   const [secretName, setSecretName] = useState("");
   const [secretValue, setSecretValue] = useState("");
 
-  async function run(url: string, method: string, body: unknown): Promise<void> {
+  async function run(url: string, method: string, body: unknown): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
@@ -201,8 +201,10 @@ export function SourcesAdmin({ initial }: { initial: SourceRow[] }) {
       });
       const parsed = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(parsed.error ?? `${method} failed: ${response.status}`);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -230,9 +232,10 @@ export function SourcesAdmin({ initial }: { initial: SourceRow[] }) {
       enabled,
     };
     if (draft.secret.trim()) body.secret = draft.secret.trim();
-    await run("/api/sources", "POST", body);
-    setDraft(draftFrom(null));
-    setEnabled(false);
+    if (await run("/api/sources", "POST", body)) {
+      setDraft(draftFrom(null));
+      setEnabled(false);
+    }
     await refresh();
   }
 
@@ -243,15 +246,15 @@ export function SourcesAdmin({ initial }: { initial: SourceRow[] }) {
     };
     // Empty secret field clears the name; unchanged field keeps it.
     body.secret = editDraft.secret.trim() === (row.secret ?? "") ? undefined : editDraft.secret.trim() || null;
-    await run(`/api/sources/${row.id}`, "PATCH", body);
-    setEditing(null);
+    if (await run(`/api/sources/${row.id}`, "PATCH", body)) setEditing(null);
     await refresh();
   }
 
   async function storeSecret(): Promise<void> {
-    await run("/api/secrets", "POST", { name: secretName.trim(), value: secretValue });
-    setSecretName("");
-    setSecretValue("");
+    if (await run("/api/secrets", "POST", { name: secretName.trim(), value: secretValue })) {
+      setSecretName("");
+      setSecretValue("");
+    }
   }
 
   return (
