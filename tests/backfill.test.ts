@@ -17,6 +17,8 @@ const cfg: KoshaConfig = {
   self: "arjun",
   agentNames: [],
   allowedDomains: [],
+  recallMinScore: 2,
+  recallFusionWeights: [1, 1],
 };
 
 function sessionFile(name: string, body: string): string {

@@ -14,6 +14,8 @@ const cfg: KoshaConfig = {
   agentNames: [],
   allowedDomains: [],
   decisionEndpoint: "http://d:5040/v1",
+  recallMinScore: 2,
+  recallFusionWeights: [1, 1],
 };
 
 const durable = (noul: number) => (q: { id: string; type: string }) =>

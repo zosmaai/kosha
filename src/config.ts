@@ -13,10 +13,17 @@ export interface KoshaConfig {
   allowedDomains: string[];
   decisionEndpoint?: string;
   decisionTimeoutMs?: number;
+  recallMinScore: number;
+  recallFusionWeights: [number, number];
+  recallRerank?: boolean;
 }
 
 export const CONFIG_KEY = "kosha";
-export const DEFAULT_DECISION_TIMEOUT_MS = 3000;
+export const DEFAULT_DECISION_TIMEOUT_MS = 10000;
+
+/** Rerank rubric is 0-4 (src/reranker.ts); noise lives at 0-1. */
+export const DEFAULT_RECALL_MIN_SCORE = 2;
+export const DEFAULT_RECALL_FUSION_WEIGHTS: [number, number] = [1, 1];
 
 const REQUIRED = [
   "dsn",
@@ -41,6 +48,35 @@ function readNamespace(file: string): Record<string, unknown> {
   }
 }
 
+function parseRecallMinScore(value: unknown): number {
+  if (value === undefined || value === "" || value === null) return DEFAULT_RECALL_MIN_SCORE;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 4) {
+    throw new Error(`kosha config: recallMinScore must be an integer 0-4, got ${JSON.stringify(value)}`);
+  }
+  return n;
+}
+
+function parseRecallFusionWeights(value: unknown): [number, number] {
+  if (value === undefined || value === "" || value === null) return [...DEFAULT_RECALL_FUSION_WEIGHTS];
+  const parts = Array.isArray(value) ? value : String(value).split(",");
+  if (parts.length !== 2) {
+    throw new Error(`kosha config: recallFusionWeights must be two numbers "vector,fts", got ${JSON.stringify(value)}`);
+  }
+  const [vector, fts] = parts.map(Number);
+  if (!Number.isFinite(vector) || !Number.isFinite(fts) || vector <= 0 || fts <= 0) {
+    throw new Error(`kosha config: recallFusionWeights must be two positive numbers, got ${JSON.stringify(value)}`);
+  }
+  return [vector, fts];
+}
+
+function parseRecallRerank(value: unknown): boolean | undefined {
+  if (value === undefined || value === "" || value === null) return undefined;
+  if (value === true || value === "1") return true;
+  if (value === false || value === "0") return false;
+  throw new Error(`kosha config: recallRerank must be 0/1, got ${JSON.stringify(value)}`);
+}
+
 export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): KoshaConfig {
   const merged: Record<string, unknown> = {};
   for (const file of settingsFiles(cwd, env)) Object.assign(merged, readNamespace(file));
@@ -60,6 +96,9 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): K
 
   const decisionEndpointRaw = env.KOSHA_DECISION_ENDPOINT ?? merged.decisionEndpoint;
   const decisionTimeout = Number(env.KOSHA_DECISION_TIMEOUT_MS ?? merged.decisionTimeoutMs);
+  const recallMinScore = parseRecallMinScore(env.KOSHA_RECALL_MIN_SCORE ?? merged.recallMinScore);
+  const recallFusionWeights = parseRecallFusionWeights(env.KOSHA_RECALL_FUSION_WEIGHTS ?? merged.recallFusionWeights);
+  const recallRerank = parseRecallRerank(env.KOSHA_RECALL_RERANK ?? merged.recallRerank);
 
   const cfg: KoshaConfig = {
     dsn: (env.KOSHA_DSN ?? merged.dsn) as string,
@@ -75,6 +114,9 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): K
       typeof decisionEndpointRaw === "string" && decisionEndpointRaw !== "" ? decisionEndpointRaw : undefined,
     decisionTimeoutMs:
       Number.isFinite(decisionTimeout) && decisionTimeout > 0 ? decisionTimeout : DEFAULT_DECISION_TIMEOUT_MS,
+    recallMinScore,
+    recallFusionWeights,
+    recallRerank,
   };
 
   const missing = REQUIRED.filter((key) => {
@@ -93,4 +135,3 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv = process.env): K
   }
   return cfg;
 }
-

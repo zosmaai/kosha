@@ -53,7 +53,13 @@ async function main(): Promise<void> {
       return;
     }
 
-    const deps = { db, embed, rerank };
+    const deps = {
+    db,
+    embed,
+    rerank: cfg.recallRerank === false ? undefined : rerank,
+    minScore: cfg.recallMinScore,
+    weights: cfg.recallFusionWeights,
+  };
     for (const line of readFileSync(file, "utf8").split("\n")) {
       const trimmed = line.trim();
       if (!trimmed) continue;

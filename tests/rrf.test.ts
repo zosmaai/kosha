@@ -21,4 +21,16 @@ describe("reciprocalRankFusion", () => {
     const fused = reciprocalRankFusion([[], [{ id: "a" }, { id: "z" }]], 60);
     expect(fused.map((r) => r.id)).toEqual(["a", "z"]);
   });
+
+  it("applies per-list weights when given", () => {
+    // Both lists find both items; weights [2,1] double list-0's pull, flipping a over b.
+    const fused = reciprocalRankFusion([[{ id: "a" }, { id: "b" }], [{ id: "b" }, { id: "a" }]], 60, [2, 1]);
+    expect(fused.map((r) => r.id)).toEqual(["a", "b"]);
+    expect(fused[0].score).toBeCloseTo(2 / 61 + 1 / 62, 10);
+  });
+
+  it("treats missing weights as all-ones", () => {
+    const lists = [[{ id: "a" }, { id: "b" }], [{ id: "b" }]];
+    expect(reciprocalRankFusion(lists, 60, [1, 1])).toEqual(reciprocalRankFusion(lists, 60));
+  });
 });

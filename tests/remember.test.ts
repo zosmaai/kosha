@@ -14,6 +14,8 @@ const cfg: KoshaConfig = {
   self: "arjun",
   agentNames: ["pm-agent"],
   allowedDomains: [],
+  recallMinScore: 2,
+  recallFusionWeights: [1, 1],
 };
 
 const provenance = { session_id: "s1", machine: "omarchy", cwd: "/tmp", model: "claude" };

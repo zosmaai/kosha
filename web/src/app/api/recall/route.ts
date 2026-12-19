@@ -10,9 +10,9 @@ export async function GET(request: Request) {
   if (!caller) return json({ error: "not signed in" }, 401);
   try {
     const input = parseRecall(new URL(request.url));
-    const { db, embed, rerank } = koshaDeps();
+    const { db, embed, rerank, recallMinScore, recallWeights } = koshaDeps();
     const results = await recall(
-      { db, embed, rerank },
+      { db, embed, rerank, minScore: recallMinScore, weights: recallWeights },
       {
         query: input.query,
         entity: input.entity,

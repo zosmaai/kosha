@@ -56,7 +56,7 @@ This is machine/deployment detail, not design — design lives in
 
 - Model: `drex-max-v1` on cachyos (`<cachyos-tailnet-ip>:5040`), `POST /v1/systemone`.
 - Opt-in via `decisionEndpoint`; unset or `""` disables validate/judge/rerank
-  entirely. `decisionTimeoutMs` defaults to 3000, positive number enforced.
+  entirely. `decisionTimeoutMs` defaults to 10000, positive number enforced.
 - `decide()` calls are guarded by a 60 s in-process circuit breaker after any
   failure. See `docs/superpowers/specs/2026-12-13-kosha-decision-layer-design.md`.
 
