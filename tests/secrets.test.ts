@@ -27,6 +27,8 @@ describe("secrets crypto", () => {
     expect(loadSecretsKey({ [SECRETS_KEY_ENV]: "ab".repeat(32) })).toHaveLength(32);
     expect(() => loadSecretsKey({})).toThrow(/KOSHA_SECRETS_KEY/);
     expect(() => loadSecretsKey({ [SECRETS_KEY_ENV]: "zz" })).toThrow(/KOSHA_SECRETS_KEY/);
+    expect(() => loadSecretsKey({ [SECRETS_KEY_ENV]: "ab".repeat(31) })).toThrow(/KOSHA_SECRETS_KEY/);
+  });
 });
 
 describe("secrets db accessors", () => {

@@ -78,6 +78,17 @@ CREATE INDEX IF NOT EXISTS memory_edges_to_packet ON memory_edges (to_packet_id)
 CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_related_uniq ON memory_edges (from_id, to_memory_id) WHERE kind = 'related';
 CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_derives_uniq ON memory_edges (from_id, to_packet_id) WHERE kind = 'derives-from';
 
+-- Encrypted secret/config store (Phase 5 / D0). Values are AES-256-GCM
+-- envelopes (base64) under the KOSHA_SECRETS_KEY master key — env-only, never
+-- in config files. Consumers (config API/CLI, backup sidecar) land in later
+-- phases; the table and accessors are the D0 deliverable.
+CREATE TABLE IF NOT EXISTS secrets (
+  name       text PRIMARY KEY,
+  blob       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
 -- Applies to new connections; the kosha user is the database owner and superuser.
 DO $$ BEGIN

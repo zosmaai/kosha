@@ -62,6 +62,15 @@ decision endpoint is off, reranking does not run and the knob is inert.
 `"1,1"`) weights the two ranked lists before reciprocal-rank fusion; raising
 one list's weight pulls its hits toward the top of the merged ranking.
 
+Secret store (D0): connector and backup credentials are encrypted at rest
+(AES-256-GCM) in the `secrets` table under the `KOSHA_SECRETS_KEY` master key
+(64 hex chars = 32 bytes). The key is **env-only** — it never goes in
+settings files. Read/write through `src/secrets.ts` (`setSecret` / `getSecret`).
+DR: keep one offline copy of the master key — after database loss the restore
+sidecar needs it to decrypt destination credentials. (The full restore recipe
+lands with the Phase 8 backup work; until then the offline key copy plus the
+destination credentials are all the sidecar needs.)
+
 List real model ids: `curl -s http://<gpu-host>:8001/v1/models`. Get the
 embedding dimension from the model itself, not from its name:
 
