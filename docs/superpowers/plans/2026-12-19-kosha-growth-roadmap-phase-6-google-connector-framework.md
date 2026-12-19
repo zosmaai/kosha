@@ -94,7 +94,7 @@ All commands below run in the worktree root.
 - Create: `src/sources.ts`
 - Test: `tests/sources.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/sources.test.ts`:
 
@@ -171,12 +171,12 @@ describe("sources accessors", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/sources.test.ts`
 Expected: FAIL — cannot resolve `../src/sources`.
 
-- [ ] **Step 3: Add the table to the schema**
+- [x] **Step 3: Add the table to the schema**
 
 In `src/schema.sql`, insert immediately before the `-- Filtered HNSW search requires...` comment block (the last block, before `DO $$ BEGIN`):
 
@@ -203,7 +203,7 @@ CREATE TABLE IF NOT EXISTS sources (
 CREATE INDEX IF NOT EXISTS sources_enabled ON sources (enabled) WHERE enabled;
 ```
 
-- [ ] **Step 4: Create `src/sources.ts`**
+- [x] **Step 4: Create `src/sources.ts`**
 
 ```ts
 import type { Db } from "./db";
@@ -309,12 +309,12 @@ export async function entityExists(db: Db, entity: string): Promise<boolean> {
 }
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `npx vitest run tests/sources.test.ts`
 Expected: PASS (6 tests). Then `npm test` — full suite green (`tests/migrate.test.ts` uses `toContain` assertions; the new table does not disturb it).
 
-- [ ] **Step 6: Typecheck and commit**
+- [x] **Step 6: Typecheck and commit**
 
 Run: `npm run typecheck`
 Expected: clean.
@@ -332,7 +332,7 @@ git commit -m "feat(sources): declarative source-instance table + accessors (C2/
 - Create: `src/google.ts`
 - Test: `tests/google.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/google.test.ts`:
 
@@ -435,12 +435,12 @@ describe("parseGoogleConfig", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/google.test.ts`
 Expected: FAIL — cannot resolve `../src/google`.
 
-- [ ] **Step 3: Create `src/google.ts`**
+- [x] **Step 3: Create `src/google.ts`**
 
 ```ts
 import { createSign } from "node:crypto";
@@ -604,12 +604,12 @@ export function parseGoogleConfig(raw: unknown): GoogleConfig {
 
 Fix the typo in `objectList` while writing: the item check must read `if (item === null || typeof item !== "object" || Array.isArray(item))`.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/google.test.ts`
 Expected: PASS (6 tests; the RSA keygen test takes ~0.1–0.5s).
 
-- [ ] **Step 5: Typecheck and commit**
+- [x] **Step 5: Typecheck and commit**
 
 Run: `npm run typecheck`
 Expected: clean.
@@ -627,7 +627,7 @@ git commit -m "feat(google): service-account JWT auth + scoped config parsing (C
 - Modify: `src/google.ts` (append collectors + adapter)
 - Test: `tests/google.test.ts` (append)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/google.test.ts` (add imports: `collectChat, collectDrive, collectGmail, googleAdapter, ITEM_MAX_CHARS, type GoogleCursor` from `../src/google`, and `type SourceRow` from `../src/sources`):
 
@@ -944,12 +944,12 @@ describe("googleAdapter", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/google.test.ts`
 Expected: FAIL — `collectGmail`/`collectDrive`/`collectChat`/`googleAdapter`/`ITEM_MAX_CHARS` not exported.
 
-- [ ] **Step 3: Append collectors + adapter to `src/google.ts`**
+- [x] **Step 3: Append collectors + adapter to `src/google.ts`**
 
 Append to `src/google.ts` (add imports at the top: `import type { Adapter, AdapterDeps, CollectResult, SourceItem } from "./adapters";` and `import type { SourceRow } from "./sources";` — `SourceConfigError` is already imported):
 
@@ -1338,12 +1338,12 @@ export const googleAdapter: Adapter = {
 
 Note on the test's `satisfies SourceRow` rows: `SourceRow` requires all nine fields; the test rows above carry them.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/google.test.ts`
 Expected: PASS (all tests from Tasks 2–3; ~20 total).
 
-- [ ] **Step 5: Typecheck and commit**
+- [x] **Step 5: Typecheck and commit**
 
 Run: `npm run typecheck`
 Expected: clean.
@@ -1361,7 +1361,7 @@ git commit -m "feat(google): scoped Gmail/Drive/Chat collectors with cursors (C2
 - Create: `src/adapters.ts`
 - Test: `tests/adapters.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/adapters.test.ts`:
 
@@ -1444,12 +1444,12 @@ describe("sessionsAdapter", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/adapters.test.ts`
 Expected: FAIL — cannot resolve `../src/adapters`.
 
-- [ ] **Step 3: Create `src/adapters.ts`**
+- [x] **Step 3: Create `src/adapters.ts`**
 
 ```ts
 import { globSync, readFileSync } from "node:fs";
@@ -1543,12 +1543,12 @@ export const sessionsAdapter: Adapter = {
 export const ADAPTERS: Record<string, Adapter> = { google: googleAdapter, sessions: sessionsAdapter };
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/adapters.test.ts tests/google.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Typecheck, full suite, commit**
+- [x] **Step 5: Typecheck, full suite, commit**
 
 Run: `npm run typecheck && npm test`
 Expected: clean / green.
@@ -1569,7 +1569,7 @@ git commit -m "feat(adapters): declarative adapter registry + sessions adapter (
 - Modify: `package.json` (scripts), `docker-compose.yml` (worker service + `KOSHA_SECRETS_KEY` on app)
 - Test: `tests/worker.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/worker.test.ts`:
 
@@ -1753,12 +1753,12 @@ describe("runSource", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/worker.test.ts`
 Expected: FAIL — cannot resolve `../scripts/worker`.
 
-- [ ] **Step 3: Create `scripts/worker.ts`**
+- [x] **Step 3: Create `scripts/worker.ts`**
 
 ```ts
 import { createHash } from "node:crypto";
@@ -2007,12 +2007,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/worker.test.ts`
 Expected: PASS (9 tests).
 
-- [ ] **Step 5: Register the scripts and the compose service**
+- [x] **Step 5: Register the scripts and the compose service**
 
 In `package.json` scripts, add after `"bench"`:
 
@@ -2049,7 +2049,7 @@ In `docker-compose.yml`: add `KOSHA_SECRETS_KEY: ${KOSHA_SECRETS_KEY:-}`, `KOSHA
 
 The worker has no port and no `/data` volume: it never migrates (app-only rule, spec §D1) and never serves HTTP.
 
-- [ ] **Step 6: Typecheck, full suite, commit**
+- [x] **Step 6: Typecheck, full suite, commit**
 
 Run: `npm run typecheck && npm test`
 Expected: clean / green.
@@ -2067,7 +2067,7 @@ git commit -m "feat(worker): server-side source worker with packet dedupe + curs
 - Create: `scripts/sources.ts`
 - Test: `tests/sources-cli.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/sources-cli.test.ts`:
 
@@ -2180,12 +2180,12 @@ describe("sources CLI", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/sources-cli.test.ts`
 Expected: FAIL — cannot resolve `../scripts/sources`.
 
-- [ ] **Step 3: Create `scripts/sources.ts`**
+- [x] **Step 3: Create `scripts/sources.ts`**
 
 ```ts
 import { readFileSync } from "node:fs";
@@ -2348,12 +2348,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/sources-cli.test.ts`
 Expected: PASS (4 tests).
 
-- [ ] **Step 5: Typecheck, full suite, commit**
+- [x] **Step 5: Typecheck, full suite, commit**
 
 Run: `npm run typecheck && npm test`
 Expected: clean / green.
@@ -2374,7 +2374,7 @@ git commit -m "feat(sources): config CLI (list/add/enable/disable/store-key) (C2
 
 The UI (Phase 7 / D1) wraps this API; it exists now per spec §C2 ("a config API/CLI writing scopes to D0's encrypted store").
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `web/src/lib/sources.test.ts`:
 
@@ -2424,12 +2424,12 @@ describe("parseSourcePatch", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npm test -w web` (or `npx vitest run --dir web src/lib/sources.test.ts` from `web/`)
 Expected: FAIL — cannot resolve `./sources`.
 
-- [ ] **Step 3: Create `web/src/lib/sources.ts`**
+- [x] **Step 3: Create `web/src/lib/sources.ts`**
 
 ```ts
 import { normalizeName } from "@kosha/entities";
@@ -2499,7 +2499,7 @@ export function parseSourcePatch(input: unknown): {
 }
 ```
 
-- [ ] **Step 4: Create the routes**
+- [x] **Step 4: Create the routes**
 
 Create `web/src/app/api/sources/route.ts`:
 
@@ -2612,12 +2612,12 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
 
 Note: `updateSource`'s `secret` patch type is `string | null | undefined`; `parseSourcePatch` yields exactly that. The `patch.secret` truthiness check above skips the existence check for `null` (clearing) — intentional.
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `npm test -w web`
 Expected: PASS. Then `npm test` (root) and `npm run typecheck` — all green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web/src/lib/sources.ts web/src/lib/sources.test.ts web/src/app/api/sources/
@@ -2632,7 +2632,7 @@ git commit -m "feat(web): /api/sources config API (signed-in) (C2/C3)"
 - Modify: `docs/connectors-runbook.md` (new section after "Server nightly job")
 - Modify: `docs/setup.md` §3
 
-- [ ] **Step 1: Runbook section**
+- [x] **Step 1: Runbook section**
 
 In `docs/connectors-runbook.md`, insert after the "Server nightly job" section (before "Legacy flat staging dirs"):
 
@@ -2704,7 +2704,7 @@ nightly-sweep/backfill).
   (sha dedupe), and the worker never deletes files.
 ```
 
-- [ ] **Step 2: setup.md §3 note**
+- [x] **Step 2: setup.md §3 note**
 
 In `docs/setup.md` §3, append after the Phase 5 secrets paragraph (if Phase 5 has merged; otherwise after the recall-tuning knobs paragraph):
 
@@ -2716,7 +2716,7 @@ credentials. Manage sources with `npm run sources -- ...` — see
 [connectors-runbook §Server-side sources](connectors-runbook.md#server-side-sources-worker).
 ```
 
-- [ ] **Step 3: Full verification**
+- [x] **Step 3: Full verification**
 
 ```bash
 npm run typecheck && npm test
@@ -2730,7 +2730,7 @@ grep -c "DELETE FROM sources" -r src web scripts || true   # must be 0 — no ha
 git diff main --stat   # review the whole phase diff
 ```
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add docs/connectors-runbook.md docs/setup.md
