@@ -1848,11 +1848,11 @@ git push -u origin phase-8-backup-subsystem
 gh pr create --repo zosmaai/kosha --title "Phase 8: Backup subsystem (E1)" --body "<summary: files, test counts, drill result, ticket ref ZOS-387>"
 ```
 
-- [ ] **Step 5: After review rounds fix Critical/Important findings, then merge on go-ahead**
+- [x] **Step 5: After review rounds fix Critical/Important findings, then merge on go-ahead**
 
 Merge commit convention: `gh pr merge N --merge`, then `git pull --ff-only` on the main checkout.
 
-- [ ] **Step 6: Close out (do NOT skip)**
+- [x] **Step 6: Close out (do NOT skip)**
 
 Mark ZOS-387 **Done** in Linear with a comment citing the merge commit + test counts + drill result. It was moved to In Progress at plan time; Phase 9 tickets (ZOS-388/389) stay Backlog.
 
