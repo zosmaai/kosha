@@ -61,6 +61,53 @@ services:
       # mounting that directory into the container.
       KOSHA_STAGING_DIR: ${KOSHA_STAGING_DIR:-}
     command: ["sh", "-c", "npm run worker"]
+  # Backup sidecar (Phase 8 / E1): streams WAL via wal-receive (replication
+  # role, never the brain superuser), hosts the token-gated control API.
+  # No published port — compose network only.
+  backup:
+    build:
+      context: .
+      dockerfile: docker/backup-sidecar/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: kosha_replicator
+      PGPASSWORD: ${KOSHA_DB_REPLICATION_PASSWORD:-}
+      # pg18 image default PGDATA (backup-push targets this directory).
+      PGDATA: /var/lib/postgresql/18/docker
+      WALG_SLOTNAME: walg
+      KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
+      KOSHA_SECRETS_KEY: ${KOSHA_SECRETS_KEY:-}
+      KOSHA_BACKUP_API_TOKEN: ${KOSHA_BACKUP_API_TOKEN:-}
+      KOSHA_BACKUP_RETAIN_FULL: ${KOSHA_BACKUP_RETAIN_FULL:-7}
+      KOSHA_BACKUP_RPO_MS: ${KOSHA_BACKUP_RPO_MS:-300000}
+    volumes:
+      - db:/var/lib/postgresql:ro
+      - backups:/backups
+      - backup-staging:/staging
+  # Whole-cluster restore target (Phase 8 / E1): idle until the sidecar writes
+  # a marker into backup-staging; then fetches the base backup, replays staged
+  # WAL to the target, promotes, and serves on its own port for inspection.
+  # Cutover is a manual runbook (docs/backup.md).
+  db-restore:
+    build:
+      context: .
+      dockerfile: docker/db-restore/Dockerfile
+    environment:
+      PGDATA: /var/lib/postgresql/data
+    ports:
+      - "${KOSHA_RESTORE_PORT:-8792}:5432"
+    volumes:
+      - db_restore:/var/lib/postgresql
+      - backups:/backups:ro
+      - backup-staging:/staging:ro
 volumes:
   db:
   secrets:
+  backups:
+  backup-staging:
+  db_restore:

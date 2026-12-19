@@ -1,0 +1,143 @@
+import { createServer } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { encryptSecret } from "../src/secrets";
+import { createApiServer, parseRestoreBody, type ApiDeps } from "../src/backup/api";
+import { FakeDb } from "./fakes";
+
+const KEY = Buffer.from("a".repeat(64), "hex");
+const BLOB = encryptSecret(KEY, JSON.stringify({ type: "file", prefix: "/backups/kosha" }));
+
+let dir: string;
+let calls: string[][];
+let server: ReturnType<typeof createApiServer>;
+let base: string;
+
+function deps(overrides: Partial<ApiDeps> = {}): ApiDeps {
+  return {
+    db: new FakeDb((sql) => (sql.includes("FROM secrets") ? [{ blob: BLOB }] : [])),
+    secretsKey: KEY,
+    token: "test-token",
+    stagingDir: dir,
+    pgdata: "/var/lib/postgresql/18/docker",
+    retainFull: 7,
+    pushEnv: {},
+    run: async (args) => {
+      calls.push(args);
+      if (args[0] === "backup-list") {
+        return args.includes("--detail")
+          ? JSON.stringify([{ backup_name: "base_x", time: "2026-12-20T00:00:00Z", start_lsn: "0/1000000" }])
+          : JSON.stringify([{ backup_name: "base_x", time: "2026-12-20T00:00:00Z" }]);
+      }
+      if (args[0] === "wal-fetch") {
+        // Only the start segment exists in the fake destination; anything else
+        // is a miss (probe-fetch stops at the first miss).
+        if (args[1] !== "000000010000000000000001") throw new Error("segment not found");
+        const { writeFile } = await import("node:fs/promises");
+        await writeFile(args[2], "wal");
+        return "";
+      }
+      return "";
+    },
+    log: () => {},
+    ...overrides,
+  };
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "kosha-api-"));
+  calls = [];
+  server = createApiServer(deps());
+  await new Promise<void>((r) => server.listen(0, r));
+  const addr = server.address();
+  base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+});
+afterEach(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("parseRestoreBody", () => {
+  it("accepts an empty body and a target", () => {
+    expect(parseRestoreBody("{}")).toEqual({});
+    expect(parseRestoreBody(JSON.stringify({ recoveryTargetTime: "2026-12-20T00:00:00Z" }))).toEqual({
+      recoveryTargetTime: "2026-12-20T00:00:00Z",
+    });
+  });
+  it("rejects bad targets", () => {
+    expect(() => parseRestoreBody("nope")).toThrow(/JSON/);
+    expect(() => parseRestoreBody(JSON.stringify({ recoveryTargetTime: "yesterday" }))).toThrow(/ISO/);
+    expect(() => parseRestoreBody(JSON.stringify({ recoveryTargetLsn: "zzz/12345678" }))).toThrow(/hi\/lo/);
+    expect(() =>
+      parseRestoreBody(JSON.stringify({ recoveryTargetTime: "2026-12-20T00:00:00Z", recoveryTargetLsn: "0/1000000" })),
+    ).toThrow(/at most one/);
+  });
+});
+
+describe("control API", () => {
+  it("rejects missing/wrong tokens", async () => {
+    expect((await fetch(`${base}/backups`)).status).toBe(401);
+    expect((await fetch(`${base}/backups`, { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
+    expect((await fetch(`${base}/backups`, { headers: { authorization: "Bearer test-token" } })).status).toBe(200);
+  });
+
+  it("GET /backups passes the listing through", async () => {
+    const res = await fetch(`${base}/backups`, { headers: { authorization: "Bearer test-token" } });
+    expect(await res.json()).toEqual([{ backup_name: "base_x", time: "2026-12-20T00:00:00Z" }]);
+    expect(calls.at(-1)).toEqual(["backup-list", "--json"]);
+  });
+
+  it("POST /backups pushes and retains", async () => {
+    const res = await fetch(`${base}/backups`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-token" },
+    });
+    expect(res.status).toBe(200);
+    expect(calls.map((c) => c[0])).toEqual(["backup-push", "delete"]);
+    expect(calls[1]).toEqual(["delete", "retain", "FULL", "7", "--confirm"]);
+  });
+
+  it("POST /restore stages and writes the marker (secret decrypted via D0)", async () => {
+    const res = await fetch(`${base}/restore`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+      body: JSON.stringify({ recoveryTargetTime: "2026-12-20T01:00:00Z" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ backup: "base_x" });
+    const marker = JSON.parse(await readFile(join(dir, "restore-request.json"), "utf8"));
+    expect(marker.backup).toBe("base_x");
+    const env = await readFile(join(dir, "walg.env"), "utf8");
+    expect(env).toContain("WALG_FILE_PREFIX='/backups/kosha'");
+  });
+
+  it("POST /restore with a DR override decrypts the offline blob", async () => {
+    const res = await fetch(`${base}/restore`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-token" },
+      body: JSON.stringify({
+        dr: { secretsKey: "a".repeat(64), destinationBlob: BLOB },
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(await readFile(join(dir, "walg.env"), "utf8")).toContain("WALG_FILE_PREFIX='/backups/kosha'");
+  });
+
+  it("POST /restore fails 400 when backup.destination is unset", async () => {
+    await new Promise<void>((r) => server.close(() => r())); // close the beforeEach server first
+    const emptyDb = new FakeDb(() => []);
+    server = createApiServer(deps({ db: emptyDb }));
+    await new Promise<void>((r) => server.listen(0, r));
+    const addr = server.address();
+    const url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+    const res = await fetch(`${url}/restore`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error?: string }).error).toMatch(/backup.destination/);
+  });
+});
