@@ -93,14 +93,26 @@ const PAGE_SIZE = 100;
  *  re-listing is deduped by packet sha). */
 const MAX_PAGES_PER_TICK = 5;
 
+export interface GmailDrain {
+  /** Exact query that issued `pageToken` (Gmail tokens are query-bound). */
+  q: string;
+  pageToken: string;
+  /** Newest internalDate seen in this drain (provisional watermark). */
+  newest: number;
+  /** Oldest message successfully processed in this drain (0 = none yet). */
+  oldest: number;
+  /** Pre-drain cursor floor (or first-run null/now) the drain cannot pass. */
+  since: number | null;
+}
+
 export interface GoogleCursor {
   gmail?: Record<string, number>;
   /** In-flight Gmail backlog drains: the exact query + continuation token a
-   *  capped tick left off at. Gmail lists newest-first, so a date watermark
-   *  alone re-fetches the newest page forever and never reaches the deeper
-   *  backlog; the next tick resumes with the stored pair (Gmail ties page
-   *  tokens to the request that issued them). Replaced wholesale per tick. */
-  gmailDrains?: Record<string, { q: string; pageToken: string }>;
+   *  capped tick left off at, plus the watermarks needed to finish and to
+   *  fall back safely if the token dies. Gmail lists newest-first, so a date
+   *  watermark alone re-fetches the newest page forever and never reaches the
+   *  deeper backlog. Replaced wholesale per tick. */
+  gmailDrains?: Record<string, GmailDrain>;
   drive?: Record<string, string>;
   chat?: Record<string, string>; // space name → last createTime (ISO)
 }
@@ -122,9 +134,12 @@ async function googleText(token: string, url: string, params: Record<string, str
   return res.text();
 }
 
-/** Gmail search dates are day-granular; epoch seconds in, YYYY/MM/DD out. */
-function gmailDate(epoch: number): string {
-  return new Date(epoch * 1000).toISOString().slice(0, 10).replace(/-/g, "/");
+/** Gmail search accepts epoch seconds in after:/before: at second granularity
+ *  (unlike YYYY/MM/DD's UTC day buckets).
+ *  shortcut: epoch-query semantics come from Gmail search; if Gmail rejects
+ *  them, the list fails, the worker logs it, and the cursor holds (not silent). */
+function gmailQuery(query: string | undefined, since: number | null, before: number): string {
+  return [query, since !== null ? `after:${since}` : null, before > 0 ? `before:${before}` : null].filter(Boolean).join(" ");
 }
 
 function headerValue(payload: { headers?: { name: string; value: string }[] } | undefined, name: string): string {
@@ -151,30 +166,32 @@ export async function collectGmail(
   mailboxes: GoogleMailbox[],
   cursor: GoogleCursor,
   deps: CollectDeps,
-): Promise<{ items: SourceItem[]; cursor: Record<string, number>; drains: Record<string, { q: string; pageToken: string }>; failed: number; skipped: number }> {
+): Promise<{ items: SourceItem[]; cursor: Record<string, number>; drains: Record<string, GmailDrain>; failed: number; skipped: number }> {
   const items: SourceItem[] = [];
   const next: Record<string, number> = { ...(cursor.gmail ?? {}) };
-  const drains: Record<string, { q: string; pageToken: string }> = { ...(cursor.gmailDrains ?? {}) };
+  const drains: Record<string, GmailDrain> = { ...(cursor.gmailDrains ?? {}) };
   const now = Math.floor(Date.now() / 1000);
   let failed = 0;
   for (const mb of mailboxes) {
     const prev = typeof next[mb.email] === "number" ? next[mb.email] : null;
+    const prior = drains[mb.email];
     // First run without a query: only mail arriving from now on (no
     // whole-mailbox firehose). First run with a query: run the query once.
-    const epoch = prev ?? (mb.query ? null : now);
-    const dateQ = [mb.query, epoch !== null ? `after:${gmailDate(epoch)}` : null].filter(Boolean).join(" ");
+    // A resumed drain carries the pre-drain floor established when it began.
+    const since = prior ? (prior.since === undefined ? null : prior.since) : (prev ?? (mb.query ? null : now));
     // Domain-wide delegation: impersonate the named mailbox for its token.
     const token = await serviceAccountToken(sa, [GMAIL_SCOPE], deps.fetchImpl, mb.email);
-    let newest = prev ?? 0;
-    let oldest = 0; // oldest successfully processed internalDate (0 = none yet)
+    // newest survives across capped ticks in the drain so completion cannot
+    // fall back to the provisional watermark it wrote at cap time.
+    let newest = Math.max(prior?.newest ?? 0, prev ?? 0);
+    let oldest = prior?.oldest ?? 0;
     let mbFailed = 0;
     // Gmail lists newest-first, so a date watermark alone re-fetches the
     // newest page forever and never reaches a deeper backlog: a capped tick
-    // stores {q, pageToken} and the next tick resumes the drain with the
-    // exact same request (Gmail ties page tokens to the request that issued
-    // them, so the stored query must be replayed verbatim).
-    let drain: { q: string; pageToken: string } | undefined = drains[mb.email];
-    let q = drain?.q ?? dateQ;
+    // stores the drain and the next tick resumes with the exact same request
+    // (Gmail ties page tokens to the request that issued them).
+    let drain: GmailDrain | undefined = prior;
+    let q = drain?.q ?? gmailQuery(mb.query, since, 0);
     let pageToken: string | undefined = drain?.pageToken;
     let page = 0;
     let listFailed = false;
@@ -189,13 +206,13 @@ export async function collectGmail(
         );
       } catch (error) {
         if (drain && pageToken) {
-          // Continuation token expired/rejected: fall back to the date query.
-          // Re-listing is deduped by packet sha; the drain restarts from the
-          // newest window but still progresses.
-          deps.log(`gmail: ${mb.email} continuation token rejected — falling back to date query`);
-          delete drains[mb.email];
+          // Continuation token expired/rejected: re-list the exact unprocessed
+          // window (older than everything already seen, no older than the
+          // pre-drain floor) without the dead token. Keeping `prior` in the
+          // map until progress commits means a failing fallback retries cleanly.
+          deps.log(`gmail: ${mb.email} continuation token rejected — falling back to unprocessed window`);
           drain = undefined;
-          q = dateQ;
+          q = gmailQuery(mb.query, since, oldest);
           pageToken = undefined;
           page--; // retry without the token; do not consume page budget
           continue;
@@ -241,12 +258,13 @@ export async function collectGmail(
       // drain, if any, is kept so the backlog resume continues).
       failed += mbFailed;
     } else if (capped && pageToken) {
-      drains[mb.email] = { q, pageToken }; // resume the exact request next tick
-      next[mb.email] = oldest > 0 ? oldest : newest; // provisional watermark (token-death fallback)
+      drains[mb.email] = { q, pageToken, newest, oldest, since }; // resume exact request next tick
+      next[mb.email] = newest; // provisional watermark during drain
     } else {
       delete drains[mb.email];
-      if (newest > 0) {
-        next[mb.email] = newest;
+      const watermark = Math.max(prior?.newest ?? 0, newest, prev ?? 0);
+      if (watermark > 0) {
+        next[mb.email] = watermark;
       } else if (prev !== null) {
         next[mb.email] = prev;
       } else if (!mb.query) {
@@ -370,46 +388,55 @@ export async function collectChat(
     }
   }
   let skipped = 0;
+  let failed = 0;
   for (const space of spaces) {
     if (!available.has(space.name)) {
       deps.log(`chat: space ${space.name} not visible to the service account — skipped`);
       skipped++;
       continue;
     }
-    const prev = typeof next[space.name] === "string" ? next[space.name] : null;
-    // Server-side incremental: createTime filter + ascending order, so the
-    // cursor is an ISO timestamp and message names stay opaque. `>=` (not
-    // `>`) so messages sharing the cursor timestamp are re-listed
-    // (sha-deduped) instead of silently skipped.
-    const params: Record<string, string> = {
-      pageSize: String(PAGE_SIZE),
-      orderBy: "createTime asc",
-      fields: "nextPageToken,messages(name,text,argumentText,createTime)",
-      ...(prev ? { filter: `createTime >= "${prev}"` } : {}),
-    };
-    let newest = prev ?? "";
-    let pageToken: string | undefined;
-    for (let page = 0; page < MAX_PAGES_PER_TICK; page++) {
-      const list = await googleJson(
-        token,
-        `${CHAT_API}/${space.name}/messages`,
-        { ...params, ...(pageToken ? { pageToken } : {}) },
-        deps.fetchImpl,
-      );
-      const messages = (list.messages ?? []) as { name: string; text?: string; argumentText?: string; createTime?: string }[];
-      for (const message of messages) {
-        const created = message.createTime ?? "";
-        const text = message.text || message.argumentText || "";
-        if (!created || !text.trim()) continue;
-        items.push({ text: `Chat ${space.name}: ${text}`.slice(0, ITEM_MAX_CHARS), ref: message.name });
-        if (created > newest) newest = created;
+    try {
+      const prev = typeof next[space.name] === "string" ? next[space.name] : null;
+      // Server-side incremental: createTime filter + ascending order, so the
+      // cursor is an ISO timestamp and message names stay opaque. `>=` (not
+      // `>`) so messages sharing the cursor timestamp are re-listed
+      // (sha-deduped) instead of silently skipped.
+      // shortcut: messages sharing the exact cursor createTime beyond the page
+      // cap still wedge under stable ascending order; a (createTime, name) pair
+      // cursor if it bites.
+      const params: Record<string, string> = {
+        pageSize: String(PAGE_SIZE),
+        orderBy: "createTime asc",
+        fields: "nextPageToken,messages(name,text,argumentText,createTime)",
+        ...(prev ? { filter: `createTime >= "${prev}"` } : {}),
+      };
+      let newest = prev ?? "";
+      let pageToken: string | undefined;
+      for (let page = 0; page < MAX_PAGES_PER_TICK; page++) {
+        const list = await googleJson(
+          token,
+          `${CHAT_API}/${space.name}/messages`,
+          { ...params, ...(pageToken ? { pageToken } : {}) },
+          deps.fetchImpl,
+        );
+        const messages = (list.messages ?? []) as { name: string; text?: string; argumentText?: string; createTime?: string }[];
+        for (const message of messages) {
+          const created = message.createTime ?? "";
+          const text = message.text || message.argumentText || "";
+          if (!created || !text.trim()) continue;
+          items.push({ text: `Chat ${space.name}: ${text}`.slice(0, ITEM_MAX_CHARS), ref: message.name });
+          if (created > newest) newest = created;
+        }
+        if (typeof list.nextPageToken !== "string") break;
+        pageToken = list.nextPageToken;
       }
-      if (typeof list.nextPageToken !== "string") break;
-      pageToken = list.nextPageToken;
+      if (newest) next[space.name] = newest;
+    } catch (error) {
+      failed++;
+      deps.log(`chat: space ${space.name} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (newest) next[space.name] = newest;
   }
-  return { items, cursor: next, failed: 0, skipped };
+  return { items, cursor: next, failed, skipped };
 }
 
 export const googleAdapter: Adapter = {

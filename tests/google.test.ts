@@ -134,6 +134,65 @@ function routingFetch(routes: [string, (url: URL, init?: RequestInit) => Respons
 
 const tokenRoute: [string, () => Response] = ["oauth2.googleapis.com", () => response({ access_token: "tok" })];
 
+/** A Gmail list fake with real query semantics: newest-first, 100/page,
+ *  page tokens bound to the query that issued them, epoch `after:` strictly
+ *  newer and `before:` strictly older (day-granular `after:` stays inclusive
+ *  from UTC midnight so the old date-bucket bug still reproduces). */
+function gmailStoreFetch(store: { id: string; ts: number }[], opts: { rejectOffsetOnce?: number } = {}) {
+  const pages = new Map<string, { q: string; offset: number }>();
+  const stats = { listCalls: 0, fullCalls: 0 };
+  let tokenSeq = 0;
+  let rejectedOffset = false;
+  const dayStart = (date: string) => Date.parse(date.replace(/\//g, "-") + "T00:00:00Z") / 1000;
+  const impl = (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.host === "oauth2.googleapis.com") return response({ access_token: "tok" });
+    if (url.pathname.endsWith("/messages")) {
+      stats.listCalls++;
+      const q = url.searchParams.get("q") ?? "";
+      const pageToken = url.searchParams.get("pageToken");
+      let offset = 0;
+      if (pageToken) {
+        const issued = pages.get(pageToken);
+        if (!issued || issued.q !== q) return response({ error: { code: 400 } }, { status: 400 });
+        if (opts.rejectOffsetOnce !== undefined && issued.offset === opts.rejectOffsetOnce && !rejectedOffset) {
+          rejectedOffset = true;
+          return response({ error: { code: 400 } }, { status: 400 });
+        }
+        offset = issued.offset;
+      }
+      let matches = [...store].sort((a, b) => b.ts - a.ts);
+      const after = q.match(/\bafter:([^\s]+)/)?.[1];
+      if (after) {
+        matches = /^\d+$/.test(after)
+          ? matches.filter((m) => m.ts > Number(after))
+          : matches.filter((m) => m.ts >= dayStart(after));
+      }
+      const before = q.match(/\bbefore:([^\s]+)/)?.[1];
+      if (before) {
+        matches = /^\d+$/.test(before)
+          ? matches.filter((m) => m.ts < Number(before))
+          : matches.filter((m) => m.ts < dayStart(before));
+      }
+      const slice = matches.slice(offset, offset + 100);
+      let nextPageToken: string | undefined;
+      if (offset + 100 < matches.length) {
+        nextPageToken = `t${++tokenSeq}`;
+        pages.set(nextPageToken, { q, offset: offset + 100 });
+      }
+      return response({ messages: slice.map((m) => ({ id: m.id })), ...(nextPageToken ? { nextPageToken } : {}) });
+    }
+    if (url.pathname.includes("/messages/") && url.searchParams.get("format") === "full") {
+      stats.fullCalls++;
+      const id = url.pathname.split("/").pop() ?? "";
+      const m = store.find((x) => x.id === id);
+      return response({ id, internalDate: String((m?.ts ?? 0) * 1000), snippet: "snippet", payload: { headers: [], parts: [] } });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+  return { impl, stats };
+}
+
 describe("collectGmail", () => {
   const message = {
     id: "m1",
@@ -175,7 +234,7 @@ describe("collectGmail", () => {
       tokenRoute,
       ["messages", (url) => {
         listed++;
-        expect(decodeURIComponent(url.toString())).toMatch(/after:\d{4}\/\d{2}\/\d{2}/);
+        expect(decodeURIComponent(url.toString())).toMatch(/after:\d+/);
         return response({ messages: [] });
       }],
     ]);
@@ -190,7 +249,7 @@ describe("collectGmail", () => {
     const { impl } = routingFetch([
       tokenRoute,
       ["messages", (url) => {
-        expect(decodeURIComponent(url.toString())).toContain("after:2023/11/14");
+        expect(decodeURIComponent(url.toString())).toContain("after:1700000000");
         return response({ messages: [{ id: "m1" }] });
       }],
       ["format=full", () => response({ ...message, internalDate: "1690000000000" })],
@@ -231,7 +290,7 @@ describe("collectGmail", () => {
     expect(result.items[0].text).toContain("snippet text");
   });
 
-  it("a >5-page backlog is capped; the cursor advances to the oldest processed message", async () => {
+  it("a >5-page backlog is capped; the drain stores newest as provisional watermark and resumes with token", async () => {
     let pages = 0;
     const tsById: Record<string, string> = {
       m1: "1700000000000",
@@ -252,55 +311,86 @@ describe("collectGmail", () => {
     expect(pages).toBe(5);
     expect(result.items).toHaveLength(5);
     expect(result.failed).toBe(0);
-    // Capped: the cursor lands on the oldest processed message (provisional
-    // watermark for the token-death fallback) and the continuation is stored
-    // so the next tick resumes the drain instead of re-fetching the newest page.
-    expect(result.cursor["a@b.c"]).toBe(1660000000);
-    expect(result.drains["a@b.c"]?.pageToken).toBe("p6");
+    // Capped: the cursor lands on the newest message (not the oldest) so the
+    // next tick's query does not re-fetch the backlog; the continuation is
+    // stored and the next tick resumes the drain with the exact same request.
+    expect(result.cursor["a@b.c"]).toBe(1700000000);
+    expect(result.drains["a@b.c"]).toMatchObject({ pageToken: "p6", newest: 1700000000, oldest: 1660000000 });
   });
 
-  it("resumes a capped backlog with the stored page token and drains without gaps", async () => {
+  it("resumes a capped backlog with the stored token, drains, and a further tick fetches nothing", async () => {
     // 600 messages, 100 per page, 5-page cap: tick 1 ingests the newest 500
-    // and stores the continuation; tick 2 resumes the exact same request
-    // (same q + stored token) and ingests the remaining 100.
-    const tsMs = (i: number) => String((1700000000 - i) * 1000); // m1 newest … m600 oldest
-    const listIds = (start: number, count: number) => Array.from({ length: count }, (_, k) => ({ id: `m${start + k}` }));
-    let listCalls = 0;
-    const { impl, urls } = routingFetch([
-      tokenRoute,
-      ["messages?", (url) => {
-        listCalls++;
-        // Only tick 2's resumed request carries the stored token (p6).
-        return url.searchParams.get("pageToken") === "p6"
-          ? response({ messages: listIds(501, 100) })
-          : response({ messages: listIds((listCalls - 1) * 100 + 1, 100), nextPageToken: `p${listCalls + 1}` });
-      }],
-      ["format=full", (url) => {
-        const i = Number(url.pathname.split("/").pop()!.slice(1));
-        return response({ ...message, internalDate: tsMs(i) });
-      }],
-    ]);
+    // and stores the continuation; tick 2 resumes the same request and gets
+    // the remaining 100; tick 3 lists with the completed watermark and must
+    // fetch neither items nor full messages (the old watermark pinned the
+    // newest window and re-fetched 500 every other tick forever).
+    const store = Array.from({ length: 600 }, (_, k) => ({ id: `m${k + 1}`, ts: 1700000000 - k }));
+    const { impl, stats } = gmailStoreFetch(store);
     const deps = { fetchImpl: impl, log: () => {} };
-    const tick1 = await collectGmail(sa, [{ email: "a@b.c" }], {}, deps);
+    const mailboxes = [{ email: "a@b.c", query: "label:team" }];
+    const tick1 = await collectGmail(sa, mailboxes, {}, deps);
     expect(tick1.items).toHaveLength(500);
-    expect(tick1.drains["a@b.c"]?.pageToken).toBe("p6");
+    expect(tick1.cursor["a@b.c"]).toBe(1700000000);
+    expect(tick1.drains["a@b.c"]?.pageToken).toBeTruthy();
     // Tick 2 resumes the stored drain: same query, stored token, the rest.
     const tick2 = await collectGmail(
       sa,
-      [{ email: "a@b.c" }],
+      mailboxes,
       { gmail: tick1.cursor, gmailDrains: tick1.drains } satisfies GoogleCursor,
       deps,
     );
     expect(tick2.items).toHaveLength(100);
+    expect(tick2.drains["a@b.c"]).toBeUndefined(); // drained
     const refs = new Set([...tick1.items, ...tick2.items].map((i) => i.ref));
     expect(refs.size).toBe(600); // no gaps, no duplicates
-    expect(tick2.drains["a@b.c"]).toBeUndefined(); // drained
-    // Nothing newer than the provisional watermark arrived: it holds.
-    expect(tick2.cursor["a@b.c"]).toBe(tick1.cursor["a@b.c"]);
-    // The drain resumes with the exact query that issued the token.
-    const qs = urls.filter((u) => u.includes("/messages?")).map((u) => new URL(u).searchParams.get("q"));
-    expect(qs).toHaveLength(6); // 5 pages + 1 resumed page
-    expect(qs[5]).toBe(qs[0]);
+    expect(tick2.cursor["a@b.c"]).toBe(1700000000); // newest survives the drain
+    expect(stats.fullCalls).toBe(600);
+    const listsAfterTick2 = stats.listCalls;
+    const fullAfterTick2 = stats.fullCalls;
+    const tick3 = await collectGmail(
+      sa,
+      mailboxes,
+      { gmail: tick2.cursor, gmailDrains: tick2.drains } satisfies GoogleCursor,
+      deps,
+    );
+    expect(tick3.items).toHaveLength(0);
+    expect(tick3.drains["a@b.c"]).toBeUndefined();
+    expect(stats.fullCalls).toBe(fullAfterTick2); // zero full-message fetches
+    expect(stats.listCalls).toBe(listsAfterTick2 + 1);
+    expect(tick3.cursor["a@b.c"]).toBe(1700000000);
+  });
+
+  it("a rejected continuation token falls back to the older unprocessed window (no lost backlog)", async () => {
+    // 600 messages over 50 days above a pre-drain watermark, plus older mail
+    // that must stay out. Tick 1 caps at 500; tick 2's continuation token is
+    // rejected once and the fallback must re-list only the pre-drain floor →
+    // oldest boundary, reaching every remaining message.
+    const step = Math.floor((50 * 86400) / 600);
+    const base = 1_800_000_000;
+    const prev = base - 600 * step - 3600;
+    const targets = Array.from({ length: 600 }, (_, k) => ({ id: `m${k + 1}`, ts: base - k * step }));
+    const older = Array.from({ length: 20 }, (_, k) => ({ id: `old${k + 1}`, ts: prev - 3600 * (k + 1) }));
+    const { impl, stats } = gmailStoreFetch([...targets, ...older], { rejectOffsetOnce: 500 });
+    const logs: string[] = [];
+    const deps = { fetchImpl: impl, log: (line: string) => logs.push(line) };
+    const mailboxes = [{ email: "a@b.c", query: "label:team" }];
+    const tick1 = await collectGmail(sa, mailboxes, { gmail: { "a@b.c": prev } } satisfies GoogleCursor, deps);
+    expect(tick1.items).toHaveLength(500);
+    expect(tick1.drains["a@b.c"]).toMatchObject({ newest: base, since: prev });
+    const tick2 = await collectGmail(
+      sa,
+      mailboxes,
+      { gmail: tick1.cursor, gmailDrains: tick1.drains } satisfies GoogleCursor,
+      deps,
+    );
+    expect(tick2.items).toHaveLength(100);
+    expect(tick2.drains["a@b.c"]).toBeUndefined();
+    expect(tick2.cursor["a@b.c"]).toBe(base);
+    expect(logs.join("\n")).toContain("continuation token rejected");
+    const refs = new Set([...tick1.items, ...tick2.items].map((i) => i.ref));
+    for (const { id } of targets) expect(refs.has(`gmail:a@b.c:${id}`)).toBe(true);
+    expect(refs.size).toBe(600); // every target, and no mail older than the pre-drain floor
+    expect(stats.fullCalls).toBe(600);
   });
 
   it("a per-message fetch failure counts as failed and holds the cursor", async () => {
@@ -430,6 +520,31 @@ describe("collectChat", () => {
     const result = await collectChat(sa, [{ name: "spaces/GONE" }], {}, { fetchImpl: impl, log: (l) => logged.push(l) });
     expect(result.items).toHaveLength(0);
     expect(logged.join("\n")).toContain("spaces/GONE");
+  });
+
+  it("isolates one failing space: healthy spaces still ingest and keep their cursor", async () => {
+    const good = { name: "spaces/GOOD" };
+    const bad = { name: "spaces/BAD" };
+    const logged: string[] = [];
+    const { impl } = routingFetch([
+      tokenRoute,
+      ["/spaces?", () => response({ spaces: [good, bad] })],
+      ["/messages?", (url) =>
+        url.pathname.includes("BAD")
+          ? response({ error: { code: 403 } }, { status: 403 })
+          : response({ messages: [msg("spaces/GOOD/messages/G1", "2024-01-02T00:00:00Z", "ok")] })],
+    ]);
+    const result = await collectChat(
+      sa,
+      [good, bad],
+      { chat: { "spaces/GOOD": "2024-01-01T00:00:00Z" } } satisfies GoogleCursor,
+      { fetchImpl: impl, log: (l) => logged.push(l) },
+    );
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].ref).toBe("spaces/GOOD/messages/G1");
+    expect(result.cursor).toEqual({ "spaces/GOOD": "2024-01-02T00:00:00Z" });
+    expect(result.failed).toBe(1);
+    expect(logged.join("\n")).toContain("spaces/BAD");
   });
 
   it("impersonates the chatSubject and paginates spaces.list to find configured spaces", async () => {
