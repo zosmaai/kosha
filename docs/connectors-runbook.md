@@ -115,10 +115,12 @@ nightly-sweep/backfill).
 
 - An item-level failure (fetch, validation outage, remember) holds the whole
   source cursor for retry (`last_error` says so); re-listing is safe because
-  processed items are sha-skipped. A broken Google scope (e.g. Chat 403) is
-  isolated inside `collect`: healthy scopes still ingest and persist their
-  cursors while only the failing section's cursor holds (`last_error` still
-  notes the section failure).
+  processed items are sha-skipped. Inside `collect`, per-mailbox list/fetch
+  failures and per-space message failures are isolated (e.g. a Chat 403 on one
+  mailbox): healthy scopes still ingest and persist their cursors while only
+  the failing scope's cursor holds (`last_error` still notes the failure).
+  Section-level calls (Gmail/Chat token exchange, Chat `spaces.list`) still
+  fail the whole section.
 - The web sources API (POST/PATCH) is gated by `KOSHA_ADMIN_EMAILS`
   (comma-separated, case-insensitive; set it in the same `.env` as
   `KOSHA_DB_PASSWORD` — compose forwards it to the app service): sources config

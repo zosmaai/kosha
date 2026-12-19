@@ -136,9 +136,11 @@ const tokenRoute: [string, () => Response] = ["oauth2.googleapis.com", () => res
 
 /** A Gmail list fake with real query semantics: newest-first, 100/page,
  *  page tokens bound to the query that issued them, epoch `after:` strictly
- *  newer and `before:` strictly older (day-granular `after:` stays inclusive
- *  from UTC midnight so the old date-bucket bug still reproduces). */
-function gmailStoreFetch(store: { id: string; ts: number }[], opts: { rejectOffsetOnce?: number } = {}) {
+ *  newer and `before:` strictly older by default; `inclusive: true` flips the
+ *  epoch bounds to >= / <= (Gmail's exact boundary semantics are unverified,
+ *  so both are tested). Day-granular `after:` stays inclusive from UTC
+ *  midnight so the old date-bucket bug still reproduces. */
+function gmailStoreFetch(store: { id: string; ts: number }[], opts: { rejectOffsetOnce?: number; inclusive?: boolean } = {}) {
   const pages = new Map<string, { q: string; offset: number }>();
   const stats = { listCalls: 0, fullCalls: 0 };
   let tokenSeq = 0;
@@ -165,13 +167,13 @@ function gmailStoreFetch(store: { id: string; ts: number }[], opts: { rejectOffs
       const after = q.match(/\bafter:([^\s]+)/)?.[1];
       if (after) {
         matches = /^\d+$/.test(after)
-          ? matches.filter((m) => m.ts > Number(after))
+          ? matches.filter((m) => (opts.inclusive ? m.ts >= Number(after) : m.ts > Number(after)))
           : matches.filter((m) => m.ts >= dayStart(after));
       }
       const before = q.match(/\bbefore:([^\s]+)/)?.[1];
       if (before) {
         matches = /^\d+$/.test(before)
-          ? matches.filter((m) => m.ts < Number(before))
+          ? matches.filter((m) => (opts.inclusive ? m.ts <= Number(before) : m.ts < Number(before)))
           : matches.filter((m) => m.ts < dayStart(before));
       }
       const slice = matches.slice(offset, offset + 100);
@@ -347,17 +349,63 @@ describe("collectGmail", () => {
     expect(stats.fullCalls).toBe(600);
     const listsAfterTick2 = stats.listCalls;
     const fullAfterTick2 = stats.fullCalls;
+    // Idle tick: the 1s query overlap re-lists only the boundary second
+    // (ts >= newest-1 → the single message at `newest`), re-fetched once and
+    // sha-dedupe-absorbed downstream — not the 500-message backlog window.
     const tick3 = await collectGmail(
       sa,
       mailboxes,
       { gmail: tick2.cursor, gmailDrains: tick2.drains } satisfies GoogleCursor,
       deps,
     );
-    expect(tick3.items).toHaveLength(0);
+    expect(tick3.items).toHaveLength(1);
+    expect(refs.has(tick3.items[0].ref)).toBe(true);
     expect(tick3.drains["a@b.c"]).toBeUndefined();
-    expect(stats.fullCalls).toBe(fullAfterTick2); // zero full-message fetches
+    expect(stats.fullCalls).toBe(fullAfterTick2 + 1);
     expect(stats.listCalls).toBe(listsAfterTick2 + 1);
     expect(tick3.cursor["a@b.c"]).toBe(1700000000);
+  });
+
+  it("converges under boundary-inclusive epoch semantics (overlap absorbs ties)", async () => {
+    // Same 600-message drain, but the fake treats epoch after:/before: as
+    // inclusive. Without the 1s overlap, inclusive bounds would either loop
+    // (watermark second re-listed forever) or drop tied messages; with it,
+    // every ref is ingested once and idle ticks re-list only the boundary.
+    const store = Array.from({ length: 600 }, (_, k) => ({ id: `m${k + 1}`, ts: 1700000000 - k }));
+    const { impl, stats } = gmailStoreFetch(store, { inclusive: true });
+    const deps = { fetchImpl: impl, log: () => {} };
+    const mailboxes = [{ email: "a@b.c", query: "label:team" }];
+    const tick1 = await collectGmail(sa, mailboxes, {}, deps);
+    const tick2 = await collectGmail(
+      sa,
+      mailboxes,
+      { gmail: tick1.cursor, gmailDrains: tick1.drains } satisfies GoogleCursor,
+      deps,
+    );
+    expect(tick2.drains["a@b.c"]).toBeUndefined();
+    const refs = new Set([...tick1.items, ...tick2.items].map((i) => i.ref));
+    expect(refs.size).toBe(600); // no gaps under inclusive bounds
+    const tick3 = await collectGmail(
+      sa,
+      mailboxes,
+      { gmail: tick2.cursor, gmailDrains: tick2.drains } satisfies GoogleCursor,
+      deps,
+    );
+    // Boundary-inclusive idle tick: re-lists the two messages at/above the
+    // overlap floor, all already ingested (deduped downstream), no drain.
+    expect(tick3.items.length).toBeGreaterThan(0);
+    for (const item of tick3.items) expect(refs.has(item.ref)).toBe(true);
+    expect(tick3.drains["a@b.c"]).toBeUndefined();
+    expect(tick3.cursor["a@b.c"]).toBe(1700000000);
+    const fullAfterTick3 = stats.fullCalls;
+    const tick4 = await collectGmail(
+      sa,
+      mailboxes,
+      { gmail: tick3.cursor, gmailDrains: tick3.drains } satisfies GoogleCursor,
+      deps,
+    );
+    expect(stats.fullCalls).toBe(fullAfterTick3 + tick4.items.length); // bounded re-list, no backlog sweep
+    expect(tick4.drains["a@b.c"]).toBeUndefined();
   });
 
   it("a rejected continuation token falls back to the older unprocessed window (no lost backlog)", async () => {
@@ -383,14 +431,16 @@ describe("collectGmail", () => {
       { gmail: tick1.cursor, gmailDrains: tick1.drains } satisfies GoogleCursor,
       deps,
     );
-    expect(tick2.items).toHaveLength(100);
+    // 101 = the 100 remaining targets + the boundary message at `oldest`
+    // (the 1s `before:` overlap re-lists it; sha-dedupe absorbs it).
+    expect(tick2.items).toHaveLength(101);
     expect(tick2.drains["a@b.c"]).toBeUndefined();
     expect(tick2.cursor["a@b.c"]).toBe(base);
     expect(logs.join("\n")).toContain("continuation token rejected");
     const refs = new Set([...tick1.items, ...tick2.items].map((i) => i.ref));
     for (const { id } of targets) expect(refs.has(`gmail:a@b.c:${id}`)).toBe(true);
     expect(refs.size).toBe(600); // every target, and no mail older than the pre-drain floor
-    expect(stats.fullCalls).toBe(600);
+    expect(stats.fullCalls).toBe(601);
   });
 
   it("a per-message fetch failure counts as failed and holds the cursor", async () => {

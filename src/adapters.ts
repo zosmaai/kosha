@@ -27,8 +27,10 @@ export interface CollectResult {
   /** Per-adapter incremental state, persisted after a clean pass. */
   cursor: Record<string, unknown>;
   skipped?: number;
-  /** Items the adapter could not fetch/validate — the worker holds the
-   *  cursor when > 0 (fail-closed, same rule as backfill). */
+  /** Items the adapter could not fetch/validate — diagnostic only: each
+   *  adapter holds its failing scope's cursor inside collect(), so the worker
+   *  persists the merged cursor on adapter section failures; only item-level
+   *  failures (ingest/remember) hold the worker cursor. */
   failed?: number;
 }
 

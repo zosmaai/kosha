@@ -135,11 +135,20 @@ async function googleText(token: string, url: string, params: Record<string, str
 }
 
 /** Gmail search accepts epoch seconds in after:/before: at second granularity
- *  (unlike YYYY/MM/DD's UTC day buckets).
- *  shortcut: epoch-query semantics come from Gmail search; if Gmail rejects
- *  them, the list fails, the worker logs it, and the cursor holds (not silent). */
+ *  (unlike YYYY/MM/DD's UTC day buckets). Both bounds overlap by a second:
+ *  whether Gmail's epoch boundaries are inclusive, strict, or skewed a second
+ *  from `internalDate` is not established, so the windows widen 1s and
+ *  packet-sha dedupe absorbs the re-list (an idle tick re-lists the boundary
+ *  second only). Reported watermarks stay exact; overlap applies to queries.
+ *  shortcut: if Gmail rejects epoch queries, the list fails, the worker logs
+ *  it, and the cursor holds (not silent). */
+const OVERLAP_S = 1;
 function gmailQuery(query: string | undefined, since: number | null, before: number): string {
-  return [query, since !== null ? `after:${since}` : null, before > 0 ? `before:${before}` : null].filter(Boolean).join(" ");
+  return [
+    query,
+    since !== null ? `after:${since - OVERLAP_S}` : null,
+    before > 0 ? `before:${before + OVERLAP_S}` : null,
+  ].filter(Boolean).join(" ");
 }
 
 function headerValue(payload: { headers?: { name: string; value: string }[] } | undefined, name: string): string {
@@ -178,7 +187,11 @@ export async function collectGmail(
     // First run without a query: only mail arriving from now on (no
     // whole-mailbox firehose). First run with a query: run the query once.
     // A resumed drain carries the pre-drain floor established when it began.
-    const since = prior ? (prior.since === undefined ? null : prior.since) : (prev ?? (mb.query ? null : now));
+    // Old-shape drains may lack `since`: mark the floor unknown so a rejected
+    // token fails the mailbox visibly instead of re-listing without a lower
+    // bound (a floorless fallback could re-sweep the whole pre-source mailbox).
+    const sinceKnown = !prior || prior.since !== undefined;
+    const since = prior ? (prior.since ?? null) : (prev ?? (mb.query ? null : now));
     // Domain-wide delegation: impersonate the named mailbox for its token.
     const token = await serviceAccountToken(sa, [GMAIL_SCOPE], deps.fetchImpl, mb.email);
     // newest survives across capped ticks in the drain so completion cannot
@@ -205,7 +218,7 @@ export async function collectGmail(
           deps.fetchImpl,
         );
       } catch (error) {
-        if (drain && pageToken) {
+        if (drain && pageToken && sinceKnown) {
           // Continuation token expired/rejected: re-list the exact unprocessed
           // window (older than everything already seen, no older than the
           // pre-drain floor) without the dead token. Keeping `prior` in the
