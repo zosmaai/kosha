@@ -47,7 +47,6 @@ services:
         condition: service_healthy
     environment:
       KOSHA_DSN: postgres://brain:${KOSHA_DB_PASSWORD:-brain}@db:5432/brain
-      KOSHA_DB_REPLICATION_PASSWORD: ${KOSHA_DB_REPLICATION_PASSWORD:-}
       KOSHA_ENDPOINT: ${KOSHA_ENDPOINT:-}
       KOSHA_LLM_MODEL: ${KOSHA_LLM_MODEL:-}
       KOSHA_EMBEDDING_MODEL: ${KOSHA_EMBEDDING_MODEL:-}
