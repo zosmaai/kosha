@@ -402,7 +402,7 @@ describe("getSettings", () => {
       { key: "recall.minScore", value: 3 },
       { key: "recall.fusionWeights", value: [2, 1] },
       { key: "recall.rerank", value: false },
-      { key: "judge.endpoint", value: "http://decide/v1/systemone" },
+      { key: "judge.endpoint", value: "http://decide/v1" },
       { key: "unknown.key", value: 1 },
       { key: "recall.minScore", value: 99 }, // stale row: dropped, not fatal
     ]);
@@ -410,7 +410,7 @@ describe("getSettings", () => {
       recallMinScore: 3,
       recallFusionWeights: [2, 1],
       recallRerank: false,
-      decisionEndpoint: "http://decide/v1/systemone",
+      decisionEndpoint: "http://decide/v1",
     });
   });
 
@@ -595,7 +595,7 @@ git commit -m "feat(settings): DB-backed runtime settings store with env fallbac
 - Modify: `src/schema.sql` (sources table + new settings table)
 - Modify: `scripts/migrate.ts` (ADD COLUMN for existing DBs)
 - Modify: `src/sources.ts` (SourceRow.schedule; insert/update/list)
-- Modify: `tests/sources.test.ts`, `tests/schema.test.ts`, `tests/migrate.test.ts`
+- Modify: `tests/sources.test.ts`, `tests/schema.test.ts`, `tests/migrate.test.ts`, `tests/worker.test.ts`, `tests/adapters.test.ts`, `tests/google.test.ts`, `tests/sources-cli.test.ts`
 
 - [ ] **Step 1: Update the tests (they fail on missing schedule)**
 
@@ -656,6 +656,11 @@ In `tests/migrate.test.ts`, add inside `describe("runMigrations")`:
     expect(alter).toBeGreaterThan(create);
   });
 ```
+
+Fixture updates for the other `satisfies SourceRow` literals (typecheck fails on the missing required field; `as const` keeps the mode literal):
+
+- `tests/worker.test.ts:22` — add `schedule: { mode: "on-change" as const },` after `enabled: true,`.
+- `tests/adapters.test.ts:10`, `tests/google.test.ts:625`, `tests/sources-cli.test.ts:23` — add `schedule: { mode: "on-change" as const },` after `enabled: …,`.
 
 - [ ] **Step 2: Run tests to verify they fail**
 
@@ -752,8 +757,8 @@ const COLUMNS = "id, adapter, entity, config, secret, enabled, schedule, cursor,
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `npx vitest run tests/sources.test.ts tests/schema.test.ts tests/migrate.test.ts tests/worker.test.ts`
-Expected: sources/schema/migrate PASS. worker.test.ts may FAIL on the `satisfies SourceRow` fixture (missing `schedule`) — fix that fixture in Task 5 Step 2; if it fails here, add `schedule: { mode: "on-change" as const },` to the worker fixture now.
+Run: `npx vitest run tests/sources.test.ts tests/schema.test.ts tests/migrate.test.ts tests/worker.test.ts tests/adapters.test.ts tests/google.test.ts tests/sources-cli.test.ts`
+Expected: PASS (all schedule fixtures updated in Step 1).
 
 - [ ] **Step 7: Commit**
 
@@ -772,10 +777,9 @@ git commit -m "feat(schema): sources.schedule column + settings table (Phase 7 /
 
 - [ ] **Step 1: Write the failing tests**
 
-In `tests/worker.test.ts`:
+In `tests/worker.test.ts` (the `row` fixture already carries `schedule` from Task 4):
 
-1. Add `schedule: { mode: "on-change" as const },` to the `row` fixture (after `enabled: true,`) — required by `satisfies SourceRow` since Task 4.
-2. Add this test inside the `describe("tick")` block (the describe that already contains "tick isolates source failures"):
+1. Add this test inside the `describe("tick")` block (the describe that already contains "tick isolates source failures"):
 
 ```ts
   it("tick skips cron sources whose window does not match; on-change runs every tick", async () => {
@@ -1023,6 +1027,8 @@ vi.mock("@/lib/kosha", () => ({
   })),
 }));
 vi.mock("@kosha/settings", () => ({
+  // web/src/lib/settings.ts iterates SETTING_KEYS — mock must export it too.
+  SETTING_KEYS: ["recallMinScore", "recallFusionWeights", "recallRerank", "decisionEndpoint"],
   getSettings: vi.fn(async () => ({})),
   setSettings: vi.fn(async () => {}),
   deleteSetting: vi.fn(async () => {}),
@@ -1546,13 +1552,15 @@ export async function runtimeDeps(): Promise<Deps> {
 
 `web/src/lib/mcp-tools.ts` — keep the `koshaDeps` import (the profile handler at `{ db } = koshaDeps()` still uses it), add `runtimeDeps` to the import, and change the two handlers:
 
-recall handler (inside `safeRecall`):
+recall handler — make the existing `safeRecall` callback `async` and swap `koshaDeps()` for `await runtimeDeps()` (the `return text(...)` wrapper stays):
 
 ```ts
+        return text(
           await safeRecall(async () => {
             const { db, embed, rerank, recallMinScore, recallWeights } = await runtimeDeps();
             return recall({ db, embed, rerank, minScore: recallMinScore, weights: recallWeights }, args);
           }),
+        );
 ```
 
 remember handler:
@@ -2121,7 +2129,7 @@ export function SettingsForm() {
           weightsVector: String(body.settings?.recallFusionWeights?.[0] ?? body.defaults!.recallFusionWeights[0]),
           weightsFts: String(body.settings?.recallFusionWeights?.[1] ?? body.defaults!.recallFusionWeights[1]),
           rerank: body.settings?.recallRerank === true ? "on" : body.settings?.recallRerank === false ? "off" : "default",
-          judgeEndpoint: body.settings?.decisionEndpoint ?? "",
+          judgeEndpoint: body.settings?.decisionEndpoint ?? body.defaults!.decisionEndpoint,
         });
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
@@ -2196,7 +2204,7 @@ export function SettingsForm() {
       </Field>
       <Field>
         <FieldLabel>Judge (decision) endpoint{defaults.decisionEndpoint ? ` — env: ${defaults.decisionEndpoint}` : " — env: off"}</FieldLabel>
-        <Input value={form.judgeEndpoint} placeholder={defaults.decisionEndpoint || "http://…/v1/systemone"} onChange={(e) => setForm({ ...form, judgeEndpoint: e.target.value })} />
+        <Input value={form.judgeEndpoint} placeholder={defaults.decisionEndpoint || "http://<host>:5040/v1"} onChange={(e) => setForm({ ...form, judgeEndpoint: e.target.value })} />
       </Field>
       <div className="flex items-center gap-3">
         <Button disabled={busy} onClick={save}>
@@ -2258,7 +2266,8 @@ Admins (`KOSHA_ADMIN_EMAILS`) configure kosha from the dashboard instead of env 
   in the `settings` table and win over file/env config; the web layer merges them
   per request and the worker per tick — effective immediately, no restart. Empty
   or reverted fields fall back to the env value (`""` endpoint disables the
-  decision layer).
+  decision layer). The endpoint is a base URL that includes `/v1` — `decide()`
+  appends `/systemone` (`http://host:5040/v1`, not `…/v1/systemone`).
 
 The worker never migrates; a pre-migration tick falls back to file config.
 ```
