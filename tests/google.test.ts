@@ -622,7 +622,7 @@ describe("collectChat", () => {
 });
 
 describe("googleAdapter", () => {
-  const row = { id: "s1", adapter: "google", entity: "someone", config: {}, secret: "google-sa", enabled: true, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
+  const row = { id: "s1", adapter: "google", entity: "someone", config: {}, secret: "google-sa", enabled: true, schedule: { mode: "on-change" as const }, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
   const keyJson = JSON.stringify({ client_email: "bot@corp.iam.gserviceaccount.com", private_key: sa.privateKey });
   const message = { internalDate: "1700000000000", snippet: "s", payload: { headers: [], parts: [] } };
 

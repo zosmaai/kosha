@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ADAPTERS, sessionsAdapter, type AdapterDeps } from "../src/adapters";
 import type { SourceRow } from "../src/sources";
 
-const row = { id: "s1", adapter: "sessions", entity: "someone", config: {}, secret: null, enabled: true, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
+const row = { id: "s1", adapter: "sessions", entity: "someone", config: {}, secret: null, enabled: true, schedule: { mode: "on-change" as const }, cursor: {}, last_run_at: null, last_error: null } satisfies SourceRow;
 const deps: AdapterDeps = { db: null as never, cfg: null as never, log: () => {} };
 
 const piSession = [

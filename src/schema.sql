@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS sources (
   config      jsonb NOT NULL DEFAULT '{}'::jsonb,
   secret      text,
   enabled     boolean NOT NULL DEFAULT false,
+  schedule    jsonb NOT NULL DEFAULT '{"mode":"on-change"}'::jsonb,
   cursor      jsonb NOT NULL DEFAULT '{}'::jsonb,
   last_run_at timestamptz,
   last_error  text,
@@ -109,6 +110,15 @@ CREATE TABLE IF NOT EXISTS sources (
 );
 
 CREATE INDEX IF NOT EXISTS sources_enabled ON sources (enabled) WHERE enabled;
+
+-- Runtime settings overrides (Phase 7 / D2): admin-tunable knobs in the DB
+-- instead of env files. The web layer merges them over file config per
+-- request; the worker per tick. Env stays the default — a missing row falls back.
+CREATE TABLE IF NOT EXISTS settings (
+  key        text PRIMARY KEY,
+  value      jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 
 -- Filtered HNSW search (active-only, per entity) keeps scanning until it has k rows.
 -- Applies to new connections; the kosha user is the database owner and superuser.

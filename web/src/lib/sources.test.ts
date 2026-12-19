@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSourceInput, parseSourcePatch, isSourcesAdmin } from "./sources";
+import { parseSourceInput, parseSourcePatch } from "./sources";
 import { BadInput } from "./validate";
 
 describe("parseSourceInput", () => {
@@ -25,6 +25,14 @@ describe("parseSourceInput", () => {
     expect(() => parseSourceInput({ adapter: "google", entity: "someone", secret: "" })).toThrow(/secret/);
     expect(() => parseSourceInput({ adapter: "google", entity: "someone", enabled: "yes" })).toThrow(/enabled/);
   });
+
+  it("carries a validated schedule", () => {
+    expect(
+      parseSourceInput({ adapter: "sessions", entity: "someone", schedule: { mode: "cron", cron: "0 9 * * 1-5" } }).schedule,
+    ).toEqual({ mode: "cron", cron: "0 9 * * 1-5" });
+    expect(() => parseSourceInput({ adapter: "sessions", entity: "someone", schedule: { mode: "weekly" } })).toThrow(BadInput);
+    expect(() => parseSourceInput({ adapter: "sessions", entity: "someone", schedule: "daily" })).toThrow(BadInput);
+  });
 });
 
 describe("parseSourcePatch", () => {
@@ -36,20 +44,14 @@ describe("parseSourcePatch", () => {
 
   it("requires at least one field and rejects malformed ones", () => {
     expect(() => parseSourcePatch({})).toThrow(BadInput);
+    expect(() => parseSourcePatch({})).toThrow(/nothing to update \(config, secret, enabled, schedule\)/);
     expect(() => parseSourcePatch({ enabled: 1 })).toThrow(/enabled/);
     expect(() => parseSourcePatch({ config: "x" })).toThrow(/config/);
     expect(() => parseSourcePatch({ secret: "" })).toThrow(/secret/);
   });
-});
 
-describe("isSourcesAdmin", () => {
-  it("unset allowlist = any signed-in user; set allowlist = members only", () => {
-    const user = { email: "a@b.c" };
-    expect(isSourcesAdmin(user, {})).toBe(true);
-    expect(isSourcesAdmin(null, {})).toBe(false);
-    expect(isSourcesAdmin(user, { KOSHA_ADMIN_EMAILS: " admin@x.com , a@b.c " })).toBe(true);
-    expect(isSourcesAdmin({ email: "other@x.com" }, { KOSHA_ADMIN_EMAILS: "admin@x.com" })).toBe(false);
-    expect(isSourcesAdmin(user, { KOSHA_ADMIN_EMAILS: "ADMIN@X.COM" })).toBe(false); // distinct address, not a wildcard
-    expect(isSourcesAdmin({ email: "ADMIN@X.COM" }, { KOSHA_ADMIN_EMAILS: "admin@x.com" })).toBe(true); // case-insensitive email
+  it("patches a validated schedule", () => {
+    expect(parseSourcePatch({ schedule: { mode: "on-change" } })).toEqual({ schedule: { mode: "on-change" } });
+    expect(() => parseSourcePatch({ schedule: { mode: "cron", cron: "nope" } })).toThrow(BadInput);
   });
 });

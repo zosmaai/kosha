@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { errorResponse, json } from "@/lib/http";
 import { requireAgent } from "@/lib/agent-auth";
-import { koshaDeps } from "@/lib/kosha";
+import { runtimeDeps } from "@/lib/kosha";
 import { parseRecall } from "@/lib/validate";
 import { recall } from "@kosha/recall";
 
@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   if (!caller) return json({ error: "not signed in" }, 401);
   try {
     const input = parseRecall(new URL(request.url));
-    const { db, embed, rerank, recallMinScore, recallWeights } = koshaDeps();
+    const { db, embed, rerank, recallMinScore, recallWeights } = await runtimeDeps();
     const results = await recall(
       { db, embed, rerank, minScore: recallMinScore, weights: recallWeights },
       {

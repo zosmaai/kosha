@@ -20,6 +20,11 @@ export async function runMigrations(db: Db, embeddingDim: number): Promise<void>
   // Content hash column (Phase 3 / B1, E3 import dedup). Same fresh-DB ordering
   // rule as bio: runs after applySchema has created memories.
   await db.query("ALTER TABLE memories ADD COLUMN IF NOT EXISTS content_hash text");
+  // Per-source worker schedule (Phase 7 / D1). Same fresh-DB ordering rule as
+  // bio: an existing DB gets the column here; a fresh DB gets it from CREATE TABLE.
+  await db.query(
+    `ALTER TABLE sources ADD COLUMN IF NOT EXISTS schedule jsonb NOT NULL DEFAULT '{"mode":"on-change"}'::jsonb`,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

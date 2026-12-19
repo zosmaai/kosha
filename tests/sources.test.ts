@@ -9,6 +9,7 @@ const row = {
   config: { mailboxes: [] },
   secret: null,
   enabled: true,
+  schedule: { mode: "on-change" },
   cursor: {},
   last_run_at: null,
   last_error: null,
@@ -29,7 +30,29 @@ describe("sources accessors", () => {
     await insertSource(db, { adapter: "google", entity: "someone", config: { mailboxes: [{ email: "a@b.c" }] } });
     const call = db.calls[0];
     expect(call.sql).toContain("INSERT INTO sources");
-    expect(call.params).toEqual(["google", "someone", JSON.stringify({ mailboxes: [{ email: "a@b.c" }] }), null, false]);
+    expect(call.params).toEqual([
+      "google",
+      "someone",
+      JSON.stringify({ mailboxes: [{ email: "a@b.c" }] }),
+      null,
+      false,
+      JSON.stringify({ mode: "on-change" }),
+    ]);
+  });
+
+  it("insertSource carries a schedule; updateSource patches it", async () => {
+    const db = new FakeDb(() => [row]);
+    await insertSource(db, { adapter: "google", entity: "someone", config: {}, schedule: { mode: "cron", cron: "0 9 * * 1-5" } });
+    expect(db.calls[0].params).toContain(JSON.stringify({ mode: "cron", cron: "0 9 * * 1-5" }));
+    const db2 = new FakeDb(() => [row]);
+    await updateSource(db2, "s1", { schedule: { mode: "on-change" } });
+    expect(db2.calls[0].sql).toContain("schedule = $1");
+    expect(db2.calls[0].params).toContain(JSON.stringify({ mode: "on-change" }));
+  });
+
+  it("listSources defaults a missing schedule", async () => {
+    const db = new FakeDb(() => [{ ...row, schedule: null }]);
+    expect((await listSources(db))[0].schedule).toEqual({ mode: "on-change" });
   });
 
   it("updateSource builds SET clauses only for provided fields", async () => {

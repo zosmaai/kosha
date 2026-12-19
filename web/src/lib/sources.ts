@@ -1,19 +1,6 @@
 import { normalizeName } from "@kosha/entities";
+import { parseSchedule, type SourceSchedule } from "@kosha/schedule";
 import { BadInput } from "./validate";
-
-/** Sources config grants domain-wide-delegation impersonation over arbitrary
- *  mailboxes — gate mutations behind KOSHA_ADMIN_EMAILS (comma-separated).
- *  Unset = any signed-in user (single-box default); the CLI `sources` command
- *  remains the local-admin fallback. */
-export function isSourcesAdmin(user: { email: string } | null, env: Record<string, string | undefined> = process.env): boolean {
-  if (!user) return false;
-  const allow = (env.KOSHA_ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  if (allow.length === 0) return true;
-  return allow.includes(user.email.toLowerCase());
-}
 
 export interface SourceInput {
   adapter: string;
@@ -21,6 +8,7 @@ export interface SourceInput {
   config: Record<string, unknown>;
   secret?: string;
   enabled?: boolean;
+  schedule?: SourceSchedule;
 }
 
 function objectField(value: unknown, field: string): Record<string, unknown> {
@@ -47,12 +35,21 @@ export function parseSourceInput(input: unknown): SourceInput {
   if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
     throw new BadInput("enabled must be a boolean");
   }
+  let schedule: SourceSchedule | undefined;
+  if (body.schedule !== undefined) {
+    try {
+      schedule = parseSchedule(body.schedule);
+    } catch (error) {
+      throw new BadInput(error instanceof Error ? error.message : String(error));
+    }
+  }
   return {
     adapter: adapter.trim(),
     entity: normalizeName(entityRaw),
     config,
     ...(secret ? { secret } : {}),
     ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+    ...(schedule ? { schedule } : {}),
   };
 }
 
@@ -60,9 +57,10 @@ export function parseSourcePatch(input: unknown): {
   config?: Record<string, unknown>;
   secret?: string | null;
   enabled?: boolean;
+  schedule?: SourceSchedule;
 } {
   const body = objectField(input, "body");
-  const patch: { config?: Record<string, unknown>; secret?: string | null; enabled?: boolean } = {};
+  const patch: { config?: Record<string, unknown>; secret?: string | null; enabled?: boolean; schedule?: SourceSchedule } = {};
   if (body.config !== undefined) patch.config = objectField(body.config, "config");
   if (body.secret !== undefined) {
     if (body.secret !== null && (typeof body.secret !== "string" || !body.secret.trim() || body.secret.length > 200)) {
@@ -74,6 +72,13 @@ export function parseSourcePatch(input: unknown): {
     if (typeof body.enabled !== "boolean") throw new BadInput("enabled must be a boolean");
     patch.enabled = body.enabled;
   }
-  if (Object.keys(patch).length === 0) throw new BadInput("nothing to update (config, secret, enabled)");
+  if (body.schedule !== undefined) {
+    try {
+      patch.schedule = parseSchedule(body.schedule);
+    } catch (error) {
+      throw new BadInput(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (Object.keys(patch).length === 0) throw new BadInput("nothing to update (config, secret, enabled, schedule)");
   return patch;
 }

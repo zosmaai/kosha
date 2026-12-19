@@ -22,4 +22,9 @@ describe("schema", () => {
     expect(schema).toMatch(/memory_edges_related_uniq/);
     expect(schema).toMatch(/memory_edges_derives_uniq/);
   });
+
+  it("declares the schedule column and the settings table", () => {
+    expect(schema).toMatch(/schedule\s+jsonb NOT NULL DEFAULT '\{"mode":"on-change"\}'/);
+    expect(schema).toMatch(/CREATE TABLE IF NOT EXISTS settings \(/);
+  });
 });

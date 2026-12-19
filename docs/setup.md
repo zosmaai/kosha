@@ -62,6 +62,27 @@ decision endpoint is off, reranking does not run and the knob is inert.
 `"1,1"`) weights the two ranked lists before reciprocal-rank fusion; raising
 one list's weight pulls its hits toward the top of the merged ranking.
 
+### Dashboard config (Phase 7)
+
+Admins (`KOSHA_ADMIN_EMAILS`) configure kosha from the dashboard instead of env files:
+
+- **/sources** — data-source config (D1): enable/disable sources, google scopes
+  (mailboxes with per-mailbox entity overrides, Drive folders, Chat spaces, chat
+  subject), per-source schedule (`on-change` = every worker tick; `cron` = 5-field
+  expression, granularity bounded by `KOSHA_WORKER_INTERVAL_MS`), and D0 secret
+  storage (same encryption as `npm run sources -- store-key`).
+- **/settings** — recall + judge knobs (D2): `recallMinScore`,
+  `recallFusionWeights`, `recallRerank`, decision (judge) endpoint. Overrides live
+  in the `settings` table and win over file/env config; the web layer merges them
+  per request and the worker per tick — effective immediately, no restart. Empty
+  or reverted fields fall back to the env value (`""` endpoint disables the
+  decision layer). The endpoint is a base URL that includes `/v1` — `decide()`
+  appends `/systemone` (`http://host:5040/v1`, not `…/v1/systemone`).
+
+Run `npm run migrate` before starting the worker: `listSources` selects the
+`schedule` column, so on a pre-migration DB every tick throws and NO sources
+run. The settings lookup itself does fall back to file config.
+
 Secret store (D0): connector and backup credentials are encrypted at rest
 (AES-256-GCM) in the `secrets` table under the `KOSHA_SECRETS_KEY` master key
 (64 hex chars = 32 bytes). The key is **env-only** — it never goes in
