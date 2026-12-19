@@ -701,7 +701,7 @@ describe("collectGmail", () => {
       tokenRoute,
       ["messages", (url) => {
         listed++;
-        expect(decodeURIComponent(url.toString())).toMatch(/after:\d{4}\/\d{2}\/\d{2}/);
+        expect(decodeURIComponent(url.toString())).toMatch(/after:\d+/);
         return response({ messages: [] });
       }],
     ]);
@@ -716,7 +716,7 @@ describe("collectGmail", () => {
     const { impl } = routingFetch([
       tokenRoute,
       ["messages", (url) => {
-        expect(decodeURIComponent(url.toString())).toContain("after:2023/11/14");
+        expect(decodeURIComponent(url.toString())).toContain("after:1700000000");
         return response({ messages: [{ id: "m1" }] });
       }],
       ["format=full", () => response({ ...message, internalDate: "1690000000000" })],
@@ -757,7 +757,7 @@ describe("collectGmail", () => {
     expect(result.items[0].text).toContain("snippet text");
   });
 
-  it("a >5-page backlog is capped; the cursor advances to the oldest processed message", async () => {
+  it("a >5-page backlog is capped; the drain stores newest as the provisional watermark", async () => {
     let pages = 0;
     const tsById: Record<string, string> = {
       m1: "1700000000000",
@@ -778,9 +778,12 @@ describe("collectGmail", () => {
     expect(pages).toBe(5);
     expect(result.items).toHaveLength(5);
     expect(result.failed).toBe(0);
-    // Capped: the cursor lands on the oldest processed message so the next
-    // tick continues down the backlog instead of wedging behind the newest page.
-    expect(result.cursor["a@b.c"]).toBe(1660000000);
+    // Capped: the cursor lands on the NEWEST message (the provisional
+    // watermark) and the drain stores {q, pageToken, newest, oldest, since}.
+    // Writing the oldest processed ts instead re-anchors the next tick's
+    // day-granular after: on the newest window and loops forever.
+    expect(result.cursor["a@b.c"]).toBe(1700000000);
+    expect(result.drains["a@b.c"]).toMatchObject({ pageToken: "p6", newest: 1700000000, oldest: 1660000000 });
   });
 
   it("a per-message fetch failure counts as failed and holds the cursor", async () => {
@@ -963,8 +966,26 @@ const PAGE_SIZE = 100;
  *  re-listing is deduped by packet sha). */
 const MAX_PAGES_PER_TICK = 5;
 
+export interface GmailDrain {
+  /** Exact query that issued `pageToken` (Gmail tokens are query-bound). */
+  q: string;
+  pageToken: string;
+  /** Newest internalDate seen in this drain (provisional watermark). */
+  newest: number;
+  /** Oldest message successfully processed in this drain (0 = none yet). */
+  oldest: number;
+  /** Pre-drain cursor floor (or first-run null/now) the drain cannot pass. */
+  since: number | null;
+}
+
 export interface GoogleCursor {
   gmail?: Record<string, number>;
+  /** In-flight Gmail backlog drains: the exact query + continuation token a
+   *  capped tick left off at, plus the watermarks needed to finish and to
+   *  fall back safely if the token dies. Gmail lists newest-first, so a date
+   *  watermark alone re-fetches the newest page forever and never reaches the
+   *  deeper backlog. Replaced wholesale per tick. */
+  gmailDrains?: Record<string, GmailDrain>;
   drive?: Record<string, string>;
   chat?: Record<string, string>; // space name → last createTime (ISO)
 }
@@ -986,9 +1007,11 @@ async function googleText(token: string, url: string, params: Record<string, str
   return res.text();
 }
 
-/** Gmail search dates are day-granular; epoch seconds in, YYYY/MM/DD out. */
-function gmailDate(epoch: number): string {
-  return new Date(epoch * 1000).toISOString().slice(0, 10).replace(/-/g, "/");
+/** Gmail search accepts epoch seconds in after:/before: at second granularity
+ *  (unlike YYYY/MM/DD's UTC day buckets, which re-fetch the newest window on
+ *  a day-granular after: and drop the sub-day remainder). */
+function gmailQuery(query: string | undefined, since: number | null, before: number): string {
+  return [query, since !== null ? `after:${since}` : null, before > 0 ? `before:${before}` : null].filter(Boolean).join(" ");
 }
 
 function headerValue(payload: { headers?: { name: string; value: string }[] } | undefined, name: string): string {
@@ -1015,31 +1038,61 @@ export async function collectGmail(
   mailboxes: GoogleMailbox[],
   cursor: GoogleCursor,
   deps: CollectDeps,
-): Promise<{ items: SourceItem[]; cursor: Record<string, number>; failed: number; skipped: number }> {
+): Promise<{ items: SourceItem[]; cursor: Record<string, number>; drains: Record<string, GmailDrain>; failed: number; skipped: number }> {
   const items: SourceItem[] = [];
   const next: Record<string, number> = { ...(cursor.gmail ?? {}) };
+  const drains: Record<string, GmailDrain> = { ...(cursor.gmailDrains ?? {}) };
   const now = Math.floor(Date.now() / 1000);
   let failed = 0;
   for (const mb of mailboxes) {
     const prev = typeof next[mb.email] === "number" ? next[mb.email] : null;
+    const prior = drains[mb.email];
     // First run without a query: only mail arriving from now on (no
     // whole-mailbox firehose). First run with a query: run the query once.
-    const epoch = prev ?? (mb.query ? null : now);
-    const q = [mb.query, epoch !== null ? `after:${gmailDate(epoch)}` : null].filter(Boolean).join(" ");
+    // A resumed drain carries the pre-drain floor established when it began.
+    const since = prior ? prior.since : (prev ?? (mb.query ? null : now));
     // Domain-wide delegation: impersonate the named mailbox for its token.
     const token = await serviceAccountToken(sa, [GMAIL_SCOPE], deps.fetchImpl, mb.email);
-    let newest = prev ?? 0;
-    let oldest = 0; // oldest successfully processed internalDate (0 = none yet)
+    // newest survives across capped ticks in the drain so completion cannot
+    // fall back to the provisional watermark it wrote at cap time.
+    let newest = Math.max(prior?.newest ?? 0, prev ?? 0);
+    let oldest = prior?.oldest ?? 0; // oldest successfully processed (0 = none yet)
     let mbFailed = 0;
-    let pageToken: string | undefined;
+    // Gmail lists newest-first, so a date watermark alone re-fetches the
+    // newest page forever and never reaches a deeper backlog: a capped tick
+    // stores the drain and the next tick resumes with the exact same request
+    // (Gmail ties page tokens to the request that issued them).
+    let drain: GmailDrain | undefined = prior;
+    let q = drain?.q ?? gmailQuery(mb.query, since, 0);
+    let pageToken: string | undefined = drain?.pageToken;
     let page = 0;
+    let listFailed = false;
     for (; page < MAX_PAGES_PER_TICK; page++) {
-      const res = await googleJson(
-        token,
-        `${GMAIL_API}/users/${encodeURIComponent(mb.email)}/messages`,
-        { q, maxResults: String(PAGE_SIZE), ...(pageToken ? { pageToken } : {}) },
-        deps.fetchImpl,
-      );
+      let res: Record<string, unknown>;
+      try {
+        res = await googleJson(
+          token,
+          `${GMAIL_API}/users/${encodeURIComponent(mb.email)}/messages`,
+          { q, maxResults: String(PAGE_SIZE), ...(pageToken ? { pageToken } : {}) },
+          deps.fetchImpl,
+        );
+      } catch (error) {
+        if (drain && pageToken) {
+          // Continuation token expired/rejected: re-list the exact unprocessed
+          // window (older than everything already seen, no older than the
+          // pre-drain floor) without the dead token.
+          deps.log(`gmail: ${mb.email} continuation token rejected — falling back to unprocessed window`);
+          drain = undefined;
+          q = gmailQuery(mb.query, since, oldest);
+          pageToken = undefined;
+          page--; // retry without the token; do not consume page budget
+          continue;
+        }
+        mbFailed++;
+        listFailed = true;
+        deps.log(`gmail: list failed for ${mb.email}: ${error instanceof Error ? error.message : String(error)}`);
+        break;
+      }
       const messages = (res.messages ?? []) as { id: string }[];
       for (const m of messages) {
         try {
@@ -1064,27 +1117,38 @@ export async function collectGmail(
           deps.log(`gmail: skip message ${mb.email}/${m.id}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      if (typeof res.nextPageToken !== "string") break;
+      if (typeof res.nextPageToken !== "string") {
+        pageToken = undefined;
+        break;
+      }
       pageToken = res.nextPageToken;
     }
-    const drained = page < MAX_PAGES_PER_TICK;
-    if (mbFailed > 0) {
-      // Hold the cursor: a failed message retries next tick via sha dedupe.
+    const capped = page >= MAX_PAGES_PER_TICK;
+    if (mbFailed > 0 || listFailed) {
+      // Hold the cursor: failed messages/pages retry next tick (an in-flight
+      // drain, if any, is kept so the backlog resume continues).
       failed += mbFailed;
-    } else if (newest > 0) {
-      // Newest-first list: a drained pass moves the cursor to the newest
-      // message; a capped pass moves it to the oldest processed one so the
-      // backlog drains over ticks instead of wedging behind the newest page.
-      next[mb.email] = drained ? newest : oldest > 0 ? oldest : newest;
-    } else if (prev !== null) {
-      next[mb.email] = prev;
-    } else if (!mb.query) {
-      next[mb.email] = now;
+    } else if (capped && pageToken) {
+      drains[mb.email] = { q, pageToken, newest, oldest, since }; // resume exact request next tick
+      // Provisional watermark is the NEWEST seen — never `oldest`: writing the
+      // oldest ts re-anchors the next tick's day-granular after: on the newest
+      // window, re-fetches the same page, and loops forever.
+      next[mb.email] = newest;
+    } else {
+      delete drains[mb.email];
+      const watermark = Math.max(prior?.newest ?? 0, newest, prev ?? 0);
+      if (watermark > 0) {
+        next[mb.email] = watermark;
+      } else if (prev !== null) {
+        next[mb.email] = prev;
+      } else if (!mb.query) {
+        next[mb.email] = now;
+      }
     }
     // else: first run, query, nothing found — leave the cursor absent so the
     // query is retried next tick.
   }
-  return { items, cursor: next, failed, skipped: 0 };
+  return { items, cursor: next, drains, failed, skipped: 0 };
 }
 
 export async function collectDrive(
@@ -2621,10 +2685,13 @@ nightly-sweep/backfill).
   shared-drive root can be supplied as a folder `id`.
 - **Chat spaces:** all messages in the named space ingest once; message-time
   cursor afterwards.
-- Per tick, each list call is capped (5 pages × 100) and drained
-  **oldest-first**; a page whose items fail holds the cursor so that page
-  re-lists next tick (deduped by packet sha), instead of silently skipping
-  older mail behind a newer cursor.
+- Per tick, each list call is capped (5 pages × 100). Gmail lists
+  **newest-first**, so a capped tick stores the exact query + continuation
+  page token (and the watermarks) in `gmailDrains` and the next tick resumes
+  the drain with them; Drive lists oldest-first, so a capped tick drains
+  naturally on the next tick. A page whose items fail holds the cursor so that
+  page re-lists next tick (deduped by packet sha), instead of silently
+  skipping older mail behind a newer cursor.
 
 ### Ops
 

@@ -103,4 +103,34 @@ describe("sources CLI", () => {
     delete process.env.KOSHA_SECRETS_KEY;
     expect(await runCli(["store-key", "--name", "google-sa", "--file", keyPath], { db, cfg, log: () => {} })).toBe(1);
   });
+
+  it("add --secret checks the secret exists before inserting the source", async () => {
+    process.env.KOSHA_SECRETS_KEY = "ab".repeat(32);
+    const logged: string[] = [];
+    const db = cliDb((sql) => {
+      if (sql.includes("FROM secrets")) return []; // not stored
+      if (sql.includes("INSERT INTO sources")) return [row];
+      return [];
+    });
+    const code = await runCli(["add", "--adapter", "google", "--entity", "someone", "--secret", "google-sa"], { db, cfg, log: (l) => logged.push(l) });
+    expect(code).toBe(1);
+    expect(logged.join("\n")).toContain('secret "google-sa" not found');
+    expect(db.calls.some((c) => c.sql.includes("INSERT INTO sources"))).toBe(false);
+    delete process.env.KOSHA_SECRETS_KEY;
+  });
+
+  it("store-key rejects invalid JSON and google-named keys without the SA shape", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kosha-cli-"));
+    const badJson = join(dir, "bad.json");
+    writeFileSync(badJson, "{not json");
+    const logged: string[] = [];
+    process.env.KOSHA_SECRETS_KEY = "ab".repeat(32);
+    expect(await runCli(["store-key", "--name", "other", "--file", badJson], { db: cliDb(), cfg, log: (l) => logged.push(l) })).toBe(1);
+    expect(logged.join("\n")).toContain("not valid JSON");
+    const notSa = join(dir, "not-sa.json");
+    writeFileSync(notSa, JSON.stringify({ hello: "world" }));
+    expect(await runCli(["store-key", "--name", "google-sa", "--file", notSa], { db: cliDb(), cfg, log: (l) => logged.push(l) })).toBe(1);
+    expect(logged.join("\n")).toContain("client_email");
+    delete process.env.KOSHA_SECRETS_KEY;
+  });
 });

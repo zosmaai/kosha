@@ -49,6 +49,7 @@ describe("isSourcesAdmin", () => {
     expect(isSourcesAdmin(null, {})).toBe(false);
     expect(isSourcesAdmin(user, { KOSHA_ADMIN_EMAILS: " admin@x.com , a@b.c " })).toBe(true);
     expect(isSourcesAdmin({ email: "other@x.com" }, { KOSHA_ADMIN_EMAILS: "admin@x.com" })).toBe(false);
-    expect(isSourcesAdmin(user, { KOSHA_ADMIN_EMAILS: "ADMIN@X.COM" })).toBe(false); // no wildcard match on case
+    expect(isSourcesAdmin(user, { KOSHA_ADMIN_EMAILS: "ADMIN@X.COM" })).toBe(false); // distinct address, not a wildcard
+    expect(isSourcesAdmin({ email: "ADMIN@X.COM" }, { KOSHA_ADMIN_EMAILS: "admin@x.com" })).toBe(true); // case-insensitive email
   });
 });
