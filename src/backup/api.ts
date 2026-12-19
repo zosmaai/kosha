@@ -167,7 +167,16 @@ export function createApiServer(deps: ApiDeps): Server {
         // and the destination env (WALG_*/AWS_*) must be merged in too, or
         // wal-g has no storage configured.
         await deps.run(["backup-push", deps.pgdata], { ...env, PGDATA: deps.pgdata });
-        if (deps.retainFull > 0) await deps.run(["delete", "retain", "FULL", String(deps.retainFull), "--confirm"], env);
+        if (deps.retainFull > 0) {
+          try {
+            await deps.run(["delete", "retain", "FULL", String(deps.retainFull), "--confirm"], env);
+          } catch (err) {
+            // The push already succeeded: 502-ing here would make the caller
+            // retry and duplicate the base backup. Report, don't fail.
+            deps.log(`retain failed: ${(err as Error).message}`);
+            return send(200, { ok: true, retainError: (err as Error).message });
+          }
+        }
         return send(200, { ok: true });
       }
       if (req.method === "POST" && path === "/restore") {

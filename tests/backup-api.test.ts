@@ -104,6 +104,26 @@ describe("control API", () => {
     expect(envs[0]?.PGDATA).toBe("/var/lib/postgresql/18/docker");
   });
 
+  it("POST /backups keeps 200 with retainError when delete retain fails after a successful push", async () => {
+    await new Promise<void>((r) => server.close(() => r())); // close the beforeEach server first
+    server = createApiServer(
+      deps({
+        run: async (args) => {
+          calls.push(args);
+          if (args[0] === "delete") throw new Error("retain boom");
+          return "";
+        },
+      }),
+    );
+    await new Promise<void>((r) => server.listen(0, r));
+    const addr = server.address();
+    const url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+    const res = await fetch(`${url}/backups`, { method: "POST", headers: { authorization: "Bearer test-token" } });
+    expect(res.status).toBe(200);
+    // A 502 here would make the caller retry and duplicate the base backup.
+    expect(await res.json()).toEqual({ ok: true, retainError: "retain boom" });
+  });
+
   it("POST /restore stages and writes the marker (secret decrypted via D0)", async () => {
     const res = await fetch(`${base}/restore`, {
       method: "POST",
