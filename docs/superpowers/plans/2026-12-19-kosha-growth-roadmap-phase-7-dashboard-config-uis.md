@@ -84,7 +84,7 @@ Task order: root primitives (schedule, settings) → schema/sources/worker → w
 
 **Files:** none (git only).
 
-- [ ] **Step 1: Create the Phase 7 worktree off main**
+- [x] **Step 1: Create the Phase 7 worktree off main**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha
@@ -95,7 +95,7 @@ cd ../kosha-phase-7-dashboard-config-uis
 
 Expected: worktree listed at `/home/arjun/code/pi-packages/kosha-phase-7-dashboard-config-uis`, branch `phase-7-dashboard-config-uis`.
 
-- [ ] **Step 2: Verify baseline green**
+- [x] **Step 2: Verify baseline green**
 
 Run: `npm test && npm run typecheck`
 Expected: root vitest + web vitest green; typechecks clean. (Phase 6 landed at 288 root + 92 web tests.)
@@ -108,7 +108,7 @@ Expected: root vitest + web vitest green; typechecks clean. (Phase 6 landed at 2
 - Create: `src/schedule.ts`
 - Create: `tests/schedule.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/schedule.test.ts`:
 
@@ -217,12 +217,12 @@ describe("parseSchedule", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/schedule.test.ts`
 Expected: FAIL — cannot resolve `../src/schedule`.
 
-- [ ] **Step 3: Write the implementation**
+- [x] **Step 3: Write the implementation**
 
 Create `src/schedule.ts`:
 
@@ -352,12 +352,12 @@ export function parseSchedule(raw: unknown): SourceSchedule {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/schedule.test.ts`
 Expected: PASS (all describes).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/schedule.ts tests/schedule.test.ts
@@ -373,7 +373,7 @@ git commit -m "feat(schedule): per-source worker schedule — cron window matchi
 - Create: `src/settings.ts`
 - Create: `tests/settings.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/settings.test.ts`:
 
@@ -455,12 +455,12 @@ describe("mergeRuntimeConfig", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/settings.test.ts`
 Expected: FAIL — cannot resolve `../src/settings`.
 
-- [ ] **Step 3: Export the config parsers**
+- [x] **Step 3: Export the config parsers**
 
 In `src/config.ts`, add `export` to these two function declarations (bodies unchanged):
 
@@ -474,7 +474,7 @@ export function parseRecallFusionWeights(value: unknown): [number, number] {
 
 (`parseRecallRerank` stays private — settings demand strict booleans.)
 
-- [ ] **Step 4: Write the implementation**
+- [x] **Step 4: Write the implementation**
 
 Create `src/settings.ts`:
 
@@ -575,12 +575,12 @@ export function mergeRuntimeConfig(cfg: KoshaConfig, settings: RuntimeSettings):
 }
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `npx vitest run tests/settings.test.ts tests/config.test.ts`
 Expected: PASS both (config tests prove the export change broke nothing).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/config.ts src/settings.ts tests/settings.test.ts
@@ -597,7 +597,7 @@ git commit -m "feat(settings): DB-backed runtime settings store with env fallbac
 - Modify: `src/sources.ts` (SourceRow.schedule; insert/update/list)
 - Modify: `tests/sources.test.ts`, `tests/schema.test.ts`, `tests/migrate.test.ts`, `tests/worker.test.ts`, `tests/adapters.test.ts`, `tests/google.test.ts`, `tests/sources-cli.test.ts`
 
-- [ ] **Step 1: Update the tests (they fail on missing schedule)**
+- [x] **Step 1: Update the tests (they fail on missing schedule)**
 
 In `tests/sources.test.ts`:
 
@@ -662,12 +662,12 @@ Fixture updates for the other `satisfies SourceRow` literals (typecheck fails on
 - `tests/worker.test.ts:22` — add `schedule: { mode: "on-change" as const },` after `enabled: true,`.
 - `tests/adapters.test.ts:10`, `tests/google.test.ts:625`, `tests/sources-cli.test.ts:23` — add `schedule: { mode: "on-change" as const },` after `enabled: …,`.
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/sources.test.ts tests/schema.test.ts tests/migrate.test.ts`
 Expected: FAIL — schedule column/table absent, insert params mismatch.
 
-- [ ] **Step 3: Schema**
+- [x] **Step 3: Schema**
 
 In `src/schema.sql`, inside the `sources` CREATE TABLE, after the `enabled` line add:
 
@@ -688,7 +688,7 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 ```
 
-- [ ] **Step 4: Migration for existing DBs**
+- [x] **Step 4: Migration for existing DBs**
 
 In `scripts/migrate.ts`, inside `runMigrations`, after the `content_hash` ALTER line add:
 
@@ -700,7 +700,7 @@ In `scripts/migrate.ts`, inside `runMigrations`, after the `content_hash` ALTER 
   );
 ```
 
-- [ ] **Step 5: Sources accessors**
+- [x] **Step 5: Sources accessors**
 
 In `src/sources.ts`:
 
@@ -755,12 +755,12 @@ const COLUMNS = "id, adapter, entity, config, secret, enabled, schedule, cursor,
   }
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 Run: `npx vitest run tests/sources.test.ts tests/schema.test.ts tests/migrate.test.ts tests/worker.test.ts tests/adapters.test.ts tests/google.test.ts tests/sources-cli.test.ts`
 Expected: PASS (all schedule fixtures updated in Step 1).
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/schema.sql scripts/migrate.ts src/sources.ts tests/sources.test.ts tests/schema.test.ts tests/migrate.test.ts
@@ -775,7 +775,7 @@ git commit -m "feat(schema): sources.schedule column + settings table (Phase 7 /
 - Modify: `scripts/worker.ts`
 - Modify: `tests/worker.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `tests/worker.test.ts` (the `row` fixture already carries `schedule` from Task 4):
 
@@ -812,12 +812,12 @@ In `tests/worker.test.ts` (the `row` fixture already carries `schedule` from Tas
 
 (The file already imports `Adapter`, `SourceRow`, `FakeDb`, `tick`.)
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run tests/worker.test.ts`
 Expected: FAIL — `tick` takes 2 args; the new 3rd-arg call and gating are unimplemented (TS error at runtime is fine: vitest runs TS directly; expect a TypeError or wrong runs).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `scripts/worker.ts`:
 
@@ -899,12 +899,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/worker.test.ts`
 Expected: PASS (existing tick tests pass — fixtures now carry `schedule`, default on-change runs every tick; the new test passes).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/worker.ts tests/worker.test.ts
@@ -922,7 +922,7 @@ git commit -m "feat(worker): per-source schedule gating + per-tick settings merg
 - Modify: `web/src/app/api/sources/route.ts`, `web/src/app/api/sources/[id]/route.ts`
 - Modify: `web/src/lib/sources.test.ts` (gate tests move out)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `web/src/lib/admin.test.ts`:
 
@@ -953,12 +953,12 @@ describe("isAdmin", () => {
 
 In `web/src/lib/sources.test.ts`: delete the `describe("isAdmin"/"sources API admin gate")` block that tests `isSourcesAdmin` (its three cases now live in admin.test.ts) and drop `isSourcesAdmin` from the import line.
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `cd web && npx vitest run src/lib/admin.test.ts src/lib/sources.test.ts`
 Expected: FAIL — `./admin` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Create `web/src/lib/admin.ts`:
 
@@ -988,12 +988,12 @@ import { parseSourceInput } from "@/lib/sources";
 
 (and the `parseSourcePatch` variant for `[id]`), and replace `isSourcesAdmin(user)` with `isAdmin(user)`. Keep the 403 message `"sources admin required (KOSHA_ADMIN_EMAILS)"` unchanged.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `cd web && npx vitest run src/lib/admin.test.ts src/lib/sources.test.ts src/app/api/sources/routes.test.ts`
 Expected: PASS all three (routes.test.ts still exercises the gate through the routes).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/lib/admin.ts web/src/lib/admin.test.ts web/src/lib/sources.ts web/src/lib/sources.test.ts web/src/app/api/sources/route.ts "web/src/app/api/sources/[id]/route.ts"
@@ -1009,7 +1009,7 @@ git commit -m "refactor(web): generic isAdmin gate; sources routes reuse it (Pha
 - Create: `web/src/app/api/settings/route.ts`
 - Create: `web/src/app/api/settings/routes.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `web/src/app/api/settings/routes.test.ts`:
 
@@ -1082,12 +1082,12 @@ describe("settings API", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `cd web && npx vitest run src/app/api/settings/routes.test.ts`
 Expected: FAIL — route does not exist.
 
-- [ ] **Step 3: Write the parser**
+- [x] **Step 3: Write the parser**
 
 Create `web/src/lib/settings.ts`:
 
@@ -1140,7 +1140,7 @@ export function parseSettingsInput(input: unknown): SettingsPatch {
 }
 ```
 
-- [ ] **Step 4: Write the route**
+- [x] **Step 4: Write the route**
 
 Create `web/src/app/api/settings/route.ts`:
 
@@ -1189,12 +1189,12 @@ export async function PUT(request: Request) {
 }
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `cd web && npx vitest run src/app/api/settings/routes.test.ts`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web/src/lib/settings.ts web/src/app/api/settings/
@@ -1209,7 +1209,7 @@ git commit -m "feat(web): settings API — admin CRUD over runtime settings (Pha
 - Create: `web/src/app/api/secrets/route.ts`
 - Create: `web/src/app/api/secrets/routes.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `web/src/app/api/secrets/routes.test.ts`:
 
@@ -1279,12 +1279,12 @@ describe("secrets API admin gate + validation", () => {
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `cd web && npx vitest run src/app/api/secrets/routes.test.ts`
 Expected: FAIL — route does not exist.
 
-- [ ] **Step 3: Write the route**
+- [x] **Step 3: Write the route**
 
 Create `web/src/app/api/secrets/route.ts`:
 
@@ -1335,12 +1335,12 @@ export async function POST(request: Request) {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `cd web && npx vitest run src/app/api/secrets/routes.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/app/api/secrets/
@@ -1356,7 +1356,7 @@ git commit -m "feat(web): secrets API — store D0 secrets from the dashboard (P
 - Modify: `web/src/lib/sources.test.ts`
 - Modify: `web/src/app/api/sources/route.ts`, `[id]/route.ts` only if needed (they spread the parsed input/patch — verify, likely no change)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `web/src/lib/sources.test.ts`, add inside `describe("parseSourceInput")`:
 
@@ -1379,12 +1379,12 @@ and inside `describe("parseSourcePatch")`:
   });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `cd web && npx vitest run src/lib/sources.test.ts`
 Expected: FAIL — schedule ignored by the parsers.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `web/src/lib/sources.ts`:
 
@@ -1425,12 +1425,12 @@ and add `...(schedule ? { schedule } : {}),` to the returned object.
 
 5. Routes: `POST` already calls `insertSource(db, { ...input, config })` — `input.schedule` flows through (Task 4 widened `insertSource`). `PATCH` already calls `updateSource(db, id, patch)` — `patch.schedule` flows through. Verify both; change nothing if the spread carries it.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `cd web && npx vitest run src/lib/sources.test.ts src/app/api/sources/routes.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/lib/sources.ts web/src/lib/sources.test.ts
@@ -1445,7 +1445,7 @@ git commit -m "feat(web): sources API accepts per-source schedule (Phase 7 / D1)
 - Modify: `web/src/lib/kosha.ts`
 - Modify: `web/src/app/api/recall/route.ts`, `web/src/app/api/remember/route.ts`, `web/src/app/api/capture/route.ts`, `web/src/lib/mcp-tools.ts` (recall + remember handlers only)
 
-- [ ] **Step 1: Rework kosha.ts**
+- [x] **Step 1: Rework kosha.ts**
 
 Replace the whole of `web/src/lib/kosha.ts` with:
 
@@ -1527,7 +1527,7 @@ export async function runtimeDeps(): Promise<Deps> {
 }
 ```
 
-- [ ] **Step 2: Switch the recall/judge consumers**
+- [x] **Step 2: Switch the recall/judge consumers**
 
 `web/src/app/api/recall/route.ts` — replace the `koshaDeps` import with `runtimeDeps` and the destructure line with:
 
@@ -1574,12 +1574,12 @@ remember handler:
         );
 ```
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run: `npm run typecheck && npm test`
 Expected: typechecks clean; all tests green (no existing test mocks `kosha.ts` in a way the refactor breaks — routes tests mock `@/lib/kosha` wholesale, which is unaffected).
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add web/src/lib/kosha.ts web/src/lib/mcp-tools.ts web/src/app/api/recall/route.ts web/src/app/api/remember/route.ts web/src/app/api/capture/route.ts
@@ -1594,7 +1594,7 @@ git commit -m "feat(web): runtimeDeps — settings merge per request; recall/jud
 - Create: `web/src/app/sources/page.tsx`
 - Create: `web/src/components/sources-admin.tsx`
 
-- [ ] **Step 1: Write the page**
+- [x] **Step 1: Write the page**
 
 Create `web/src/app/sources/page.tsx`:
 
@@ -1625,7 +1625,7 @@ export default async function SourcesPage() {
 }
 ```
 
-- [ ] **Step 2: Write the client component**
+- [x] **Step 2: Write the client component**
 
 Create `web/src/components/sources-admin.tsx`:
 
@@ -2037,12 +2037,12 @@ export function SourcesAdmin({ initial }: { initial: SourceRow[] }) {
 }
 ```
 
-- [ ] **Step 3: Typecheck + build check**
+- [x] **Step 3: Typecheck + build check**
 
 Run: `npm run typecheck`
 Expected: clean. (No component tests in this repo's convention — users-admin has none; the API layer is tested.)
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add web/src/app/sources/ web/src/components/sources-admin.tsx
@@ -2057,7 +2057,7 @@ git commit -m "feat(web): sources config page — enable/scope/schedule/entity m
 - Create: `web/src/app/settings/page.tsx`
 - Create: `web/src/components/settings-form.tsx`
 
-- [ ] **Step 1: Write the page**
+- [x] **Step 1: Write the page**
 
 Create `web/src/app/settings/page.tsx`:
 
@@ -2084,7 +2084,7 @@ export default async function SettingsPage() {
 }
 ```
 
-- [ ] **Step 2: Write the client component**
+- [x] **Step 2: Write the client component**
 
 Create `web/src/components/settings-form.tsx`:
 
@@ -2218,12 +2218,12 @@ export function SettingsForm() {
 }
 ```
 
-- [ ] **Step 3: Typecheck**
+- [x] **Step 3: Typecheck**
 
 Run: `npm run typecheck`
 Expected: clean.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add web/src/app/settings/ web/src/components/settings-form.tsx
@@ -2238,7 +2238,7 @@ git commit -m "feat(web): recall + judge settings page — DB overrides effectiv
 - Modify: `web/src/components/shell.tsx` (nav array)
 - Modify: `docs/setup.md`
 
-- [ ] **Step 1: Add nav entries**
+- [x] **Step 1: Add nav entries**
 
 In `web/src/components/shell.tsx`, in the `nav` array, insert between the People and Connect entries:
 
@@ -2247,7 +2247,7 @@ In `web/src/components/shell.tsx`, in the `nav` array, insert between the People
   { href: "/settings", label: "Settings", hint: "Recall and judge knobs" },
 ```
 
-- [ ] **Step 2: Document**
+- [x] **Step 2: Document**
 
 In `docs/setup.md`, after the recall-knobs paragraph (the one ending `…pulls its hits toward the top of the merged ranking.`), add:
 
@@ -2272,7 +2272,7 @@ Admins (`KOSHA_ADMIN_EMAILS`) configure kosha from the dashboard instead of env 
 The worker never migrates; a pre-migration tick falls back to file config.
 ```
 
-- [ ] **Step 3: Verify + commit**
+- [x] **Step 3: Verify + commit**
 
 Run: `npm run typecheck && npm test`
 Expected: clean/green.
@@ -2288,12 +2288,12 @@ git commit -m "docs(web): nav entries + setup.md dashboard-config section (Phase
 
 **Files:** none.
 
-- [ ] **Step 1: Full suite + typecheck**
+- [x] **Step 1: Full suite + typecheck**
 
 Run: `npm test && npm run typecheck`
 Expected: root vitest + web vitest green (baseline 288 root + 92 web, plus new tests); both typechecks clean.
 
-- [ ] **Step 2: Commit the plan's own checkboxes**
+- [x] **Step 2: Commit the plan's own checkboxes**
 
 Tick this file's checkboxes (`sed -i 's/^- \[ \] /- [x] /'` on this plan file in the worktree) and commit docs-only on the branch:
 
@@ -2305,18 +2305,18 @@ git commit -m "docs: tick Phase 7 plan checkboxes"
 
 (Phase 6 precedent: the tick commit may also land straight on main after merge — either is fine; keep it docs-only.)
 
-- [ ] **Step 3: Push + PR (do NOT merge without Arjun's explicit go-ahead)**
+- [x] **Step 3: Push + PR (do NOT merge without Arjun's explicit go-ahead)**
 
 ```bash
 git push -u origin phase-7-dashboard-config-uis
 gh pr create --repo zosmaai/kosha --title "Phase 7: Dashboard config UIs (D1 + D2)" --body "<summary: files, test counts, ticket refs ZOS-385/ZOS-386>"
 ```
 
-- [ ] **Step 4: After review rounds fix Critical/Important findings, then merge on go-ahead**
+- [x] **Step 4: After review rounds fix Critical/Important findings, then merge on go-ahead**
 
 Merge commit convention: `gh pr merge N --merge`, then `git pull --ff-only` on the main checkout.
 
-- [ ] **Step 5: Close out (do NOT skip)**
+- [x] **Step 5: Close out (do NOT skip)**
 
 Mark ZOS-385 and ZOS-386 **Done** in Linear with a comment citing the merge commit + test counts. They were moved to In Progress at plan time; the milestone flips to done/100 automatically once both children close.
 
