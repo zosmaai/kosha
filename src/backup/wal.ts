@@ -13,11 +13,6 @@ export function walSegmentForLsn(lsn: string, timeline = 1): string {
   return hex(BigInt(timeline)) + hex(BigInt("0x" + m[1])) + hex(BigInt("0x" + m[2]) >> 24n);
 }
 
-/** WAL names at or after the start segment (lexicographic == chronological within one timeline). */
-export function stageableWalNames(names: string[], startSeg: string): string[] {
-  return names.filter((n) => n >= startSeg).sort();
-}
-
 /** Next 24-char WAL segment name (increment the low 32 bits). */
 export function nextWalName(name: string): string {
   if (!/^[0-9A-Fa-f]{24}$/.test(name)) throw new Error(`invalid WAL segment name "${name}"`);

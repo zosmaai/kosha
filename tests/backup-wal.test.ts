@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextWalName, stageableWalNames, walSegmentForLsn } from "../src/backup/wal";
+import { nextWalName, walSegmentForLsn } from "../src/backup/wal";
 
 describe("walSegmentForLsn", () => {
   it("maps the low 32 bits to the segment number", () => {
@@ -17,24 +17,6 @@ describe("walSegmentForLsn", () => {
     expect(() => walSegmentForLsn("not-an-lsn")).toThrow(/invalid LSN/);
     expect(() => walSegmentForLsn("0/123")).toThrow(/invalid LSN/);
     expect(() => walSegmentForLsn("")).toThrow(/invalid LSN/);
-  });
-});
-
-describe("stageableWalNames", () => {
-  it("keeps names at or after the start segment, sorted", () => {
-    const names = [
-      "000000010000000000000001",
-      "000000010000000000000002",
-      "000000010000000000000003",
-    ];
-    expect(stageableWalNames(names, "000000010000000000000002")).toEqual([
-      "000000010000000000000002",
-      "000000010000000000000003",
-    ]);
-  });
-
-  it("returns empty when nothing qualifies", () => {
-    expect(stageableWalNames(["000000010000000000000001"], "000000010000000000000009")).toEqual([]);
   });
 });
 
