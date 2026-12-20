@@ -99,3 +99,9 @@ This is machine/deployment detail, not design — design lives in
   rows override env, retention row overrides KOSHA_BACKUP_RETAIN_FULL).
   Restore picker stages only — never touches live data. GH-hosted drill CI:
   .github/workflows/backup-drill.yml. Branch phase-9-dashboard-backup-settings.
+- Phase 9 / E3 (ZOS-389): export/import + redaction — `npm run export` /
+  `npm run import` (scripts/export.ts, scripts/import.ts; lib
+  src/export-import.ts), admin redaction `POST /api/memories/<id>/redact`
+  (src/redact.ts, tombstone `[redacted]`), curation + graph filter redacted
+  rows, drill legs for roundtrip + redaction. Import preserves UUIDs, never
+  updates, re-embeds, no re-judge. Branch phase-9-export-import-e3.

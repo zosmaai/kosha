@@ -24,8 +24,10 @@ jobs:
       # Dummy 64-hex D0 key — ephemeral CI stack only, never a real secret.
       KOSHA_SECRETS_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
       # koshaDeps() constructs an embedder at first request, and createEmbedder
-      # requires these. The drill never embeds — the endpoint is never called.
-      KOSHA_ENDPOINT: http://drill-embeddings.invalid
+      # requires these. The E3 legs DO embed (the redaction tombstone through
+      # the app's embedder, the import CLI row by row) — the drill starts a stub
+      # embeddings server on localhost:8799 inside the app container first.
+      KOSHA_ENDPOINT: http://localhost:8799
       KOSHA_EMBEDDING_MODEL: drill-embedding-model
       KOSHA_ADMIN_EMAILS: drill@kosha.local
     steps:

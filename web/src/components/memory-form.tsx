@@ -17,7 +17,7 @@ const CATEGORIES = ["fact", "lesson", "howto"] as const;
 const buttonClass =
   "inline-flex h-9 items-center justify-center rounded-md bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50";
 
-export function MemoryForm({ q }: { q: string }) {
+export function MemoryForm({ q, admin = false }: { q: string; admin?: boolean }) {
   const [toaster] = useState(() => createToaster());
   const [query, setQuery] = useState(q);
   const [category, setCategory] = useState<string>("fact");
@@ -63,6 +63,24 @@ export function MemoryForm({ q }: { q: string }) {
         setContent("");
         toaster("Memory saved", { description: `${saveCategory} stored for ${content.slice(0, 40)}` });
       }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function redactMemory(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/memories/${id}/redact`, { method: "POST" });
+      const body = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? `redact failed: ${response.status}`);
+      setResults((rows) => rows.filter((row) => row.id !== id));
+      toaster("Memory redacted", {
+        description: "Superseded with a [redacted] tombstone — the original stays in the DB until retention expires.",
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -166,12 +184,13 @@ export function MemoryForm({ q }: { q: string }) {
                 <TableHead className="pl-4">Category</TableHead>
                 <TableHead>Entity</TableHead>
                 <TableHead className="pr-4">Content</TableHead>
+                {admin ? <TableHead className="pr-4">Actions</TableHead> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {results.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={3} className="py-16 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={admin ? 4 : 3} className="py-16 text-center text-sm text-muted-foreground">
                     Ask a question on the left and the closest memories appear here.
                   </TableCell>
                 </TableRow>
@@ -185,6 +204,17 @@ export function MemoryForm({ q }: { q: string }) {
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">{hit.entity}</TableCell>
                     <TableCell className="pr-4">{hit.content}</TableCell>
+                    {admin ? (
+                      <TableCell className="pr-4">
+                        <Button
+                          className="h-7 rounded-md border px-2 text-[11px]"
+                          disabled={busy}
+                          onClick={() => void redactMemory(hit.id)}
+                        >
+                          Redact
+                        </Button>
+                      </TableCell>
+                    ) : null}
                   </TableRow>
                 ))
               )}

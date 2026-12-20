@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { REDACTED_MARKER } from "@kosha/redact";
 
 export interface SupersededRow {
   id: string;
@@ -21,7 +22,9 @@ export async function curationStats(pool: Pick<pg.Pool, "query">) {
       `SELECT m.id, m.content, m.superseded_by, s.status AS successor_status
          FROM memories m LEFT JOIN memories s ON s.id = m.superseded_by
         WHERE m.status = 'superseded'
+          AND (s.content IS NULL OR s.content <> $1)
         ORDER BY m.created_at DESC`,
+      [REDACTED_MARKER],
     ),
     pool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM memories m

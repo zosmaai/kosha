@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { Shell } from "@/components/shell";
 import { MemoryForm } from "@/components/memory-form";
 import { getUser } from "@/lib/session";
+import { isAdmin } from "@/lib/admin";
 
 export default async function Memories({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const user = await getUser(await headers());
@@ -16,7 +17,7 @@ export default async function Memories({ searchParams }: { searchParams: Promise
         title="Memories"
         description="Search what the company has stored, and add the next durable fact, lesson or how-to."
       />
-      <MemoryForm q={q ?? ""} />
+      <MemoryForm q={q ?? ""} admin={isAdmin(user)} />
     </Shell>
   );
 }

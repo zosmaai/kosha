@@ -133,6 +133,80 @@ COUNT=$($RESTORE_PSQL -c "SELECT count(*) FROM drill;")
 pass "PITR restore (target honored)"
 dash PUT /api/backup '{"schedule":"0 4 * * *"}' >/dev/null || fail "dashboard: schedule re-enable failed"
 
+echo "== drill: stub embeddings endpoint (E3 legs)"
+# Both E3 legs embed: the redaction route embeds `[redacted]` through the app's
+# embedder, and the import CLI re-embeds every row. Serve zero vectors of the
+# configured dim on any path, inside the app container (compose already puts
+# KOSHA_ENDPOINT=http://localhost:8799 + KOSHA_EMBEDDING_MODEL on the app).
+docker compose exec -d app node --input-type=module -e 'import http from "node:http";const dim=Number(process.env.KOSHA_EMBEDDING_DIM||768);http.createServer((req,res)=>{let b="";req.on("data",c=>b+=c);req.on("end",()=>{res.setHeader("content-type","application/json");res.end(JSON.stringify({data:[{embedding:new Array(dim).fill(0)}]}))})}).listen(8799)'
+sleep 1
+docker compose exec -T app node --input-type=module -e 'const r = await fetch("http://localhost:8799/embeddings", { method: "POST", body: "{}" }); if (!r.ok) process.exit(1);' || fail "stub embeddings endpoint did not start"
+DIM=${KOSHA_EMBEDDING_DIM:-768}
+VEC="vector('[' || array_to_string(array_fill(0::real, array[$DIM]), ',') || ']')"
+
+echo "== drill: export/import roundtrip (scratch db)"
+# Seed drill-rt: 2 active + 1 superseded chain + 2 [redacted] tombstones
+# sharing one content_hash + 2 redacted originals. Re-import must dedupe the
+# second tombstone and REMAP the original it superseded onto the survivor.
+$PSQL -c "INSERT INTO entities (kind, name) VALUES ('human', 'drill-rt') ON CONFLICT (name) DO NOTHING;"
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance, status, content_hash)
+  SELECT id, 'fact', 'drill roundtrip fact one', $VEC, '{\"machine\":\"drill\"}'::jsonb, 'active', 'hash-one' FROM entities WHERE name = 'drill-rt';"
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance, status, content_hash)
+  SELECT id, 'fact', 'drill roundtrip fact two', $VEC, '{\"machine\":\"drill\"}'::jsonb, 'active', 'hash-two' FROM entities WHERE name = 'drill-rt';"
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance, status, superseded_by, content_hash)
+  SELECT id, 'fact', 'drill roundtrip old', $VEC, '{\"machine\":\"drill\"}'::jsonb, 'superseded',
+         (SELECT m.id FROM memories m JOIN entities e ON e.id = m.entity_id WHERE e.name = 'drill-rt' AND m.content = 'drill roundtrip fact one'),
+         'hash-three' FROM entities WHERE name = 'drill-rt';"
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance, status, content_hash)
+  SELECT id, 'fact', '[redacted]', $VEC, '{\"machine\":\"drill\"}'::jsonb, 'active', 'tombhash' FROM entities WHERE name = 'drill-rt';"
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance, status, content_hash)
+  SELECT id, 'fact', '[redacted]', $VEC, '{\"machine\":\"drill\"}'::jsonb, 'active', 'tombhash' FROM entities WHERE name = 'drill-rt';"
+TOMB=$($PSQL -c "SELECT m.id FROM memories m JOIN entities e ON e.id = m.entity_id WHERE e.name = 'drill-rt' AND m.content = '[redacted]' ORDER BY m.created_at;")
+TOMB1=$(head -1 <<<"$TOMB"); TOMB2=$(tail -1 <<<"$TOMB")
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance, status, superseded_by, content_hash)
+  SELECT id, 'fact', 'drill roundtrip secret one', $VEC, '{\"machine\":\"drill\"}'::jsonb, 'superseded', '$TOMB1', 'hash-secret-one' FROM entities WHERE name = 'drill-rt';"
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance, status, superseded_by, content_hash)
+  SELECT id, 'fact', 'drill roundtrip secret two', $VEC, '{\"machine\":\"drill\"}'::jsonb, 'superseded', '$TOMB2', 'hash-secret-two' FROM entities WHERE name = 'drill-rt';"
+docker compose exec -T app npm run export -- --entity drill-rt --format jsonl --out /tmp/kosha-drill-export.jsonl >/dev/null || fail "export command failed"
+ROWS=$(docker compose exec -T app sh -c 'wc -l < /tmp/kosha-drill-export.jsonl' 2>/dev/null | tr -d ' \r') || ROWS=0
+[ "$ROWS" = 7 ] || fail "export: expected 7 rows, got $ROWS"
+# Scratch DB: createdb makes an EMPTY database — stub Better Auth's "user" table
+# first (agent_tokens FKs it), then apply the schema via migrate.
+docker compose exec -T db dropdb -U brain --if-exists kosha_drill_rt >/dev/null
+docker compose exec -T db createdb -U brain kosha_drill_rt >/dev/null
+docker compose exec -T db psql -U brain -d kosha_drill_rt -v ON_ERROR_STOP=1 -c 'CREATE TABLE "user"(id text PRIMARY KEY)' >/dev/null
+docker compose exec -T -e KOSHA_DSN="postgres://brain:${DB_PASS}@db:5432/kosha_drill_rt" app npm run migrate >/dev/null || fail "scratch migrate failed"
+IMP=$(docker compose exec -T -e KOSHA_DSN="postgres://brain:${DB_PASS}@db:5432/kosha_drill_rt" app npm run import -- --file /tmp/kosha-drill-export.jsonl 2>&1) || true
+grep -qF 'imported=6 duplicates=1' <<<"$IMP" || fail "roundtrip import: $IMP"
+RT="docker compose exec -T db psql -U brain -d kosha_drill_rt -v ON_ERROR_STOP=1 -tA"
+[ "$($RT -c 'SELECT count(*) FROM memories;')" = 6 ] || fail "roundtrip: row count"
+[ "$($RT -c 'SELECT count(*) FROM memories m JOIN memories s ON s.id = m.superseded_by;')" = 3 ] || fail "roundtrip: superseded chains not wired"
+[ "$($RT -c "SELECT count(DISTINCT superseded_by) FROM memories WHERE content LIKE 'drill roundtrip secret%';")" = 1 ] || fail "roundtrip: deduped tombstone not remapped"
+[ "$($RT -c "SELECT provenance->>'machine' FROM memories WHERE content = 'drill roundtrip fact one';")" = "drill" ] || fail "roundtrip: provenance lost"
+IMP2=$(docker compose exec -T -e KOSHA_DSN="postgres://brain:${DB_PASS}@db:5432/kosha_drill_rt" app npm run import -- --file /tmp/kosha-drill-export.jsonl 2>&1) || true
+grep -qF 'imported=0 duplicates=7' <<<"$IMP2" || fail "roundtrip re-import dedupe: $IMP2"
+docker compose exec -T db dropdb -U brain kosha_drill_rt >/dev/null
+pass "export/import roundtrip (uuids + chains + provenance + dedupe + tombstone remap)"
+
+echo "== drill: redaction (tombstone + active-view erasure)"
+# All checks are scoped to the `drill-redact` entity — the roundtrip leg's
+# `drill-rt` seed contains `[redacted]` tombstones of its own.
+$PSQL -c "INSERT INTO entities (kind, name) VALUES ('human', 'drill-redact') ON CONFLICT (name) DO NOTHING;"
+$PSQL -c "INSERT INTO memories (entity_id, category, content, embedding, provenance)
+  SELECT id, 'fact', 'drill secret token abc123', $VEC, '{\"machine\":\"drill\"}'::jsonb FROM entities WHERE name = 'drill-redact';"
+RID=$($PSQL -c "SELECT m.id FROM memories m JOIN entities e ON e.id = m.entity_id WHERE e.name = 'drill-redact' AND m.content = 'drill secret token abc123';")
+dash POST "/api/memories/$RID/redact" >/dev/null || fail "redaction route failed"
+[ "$($PSQL -c "SELECT count(*) FROM memories m JOIN entities e ON e.id = m.entity_id WHERE e.name = 'drill-redact' AND m.status = 'active' AND m.content LIKE '%abc123%';")" = 0 ] || fail "redaction: original still in the active view"
+[ "$($PSQL -c "SELECT count(*) FROM memories m JOIN entities e ON e.id = m.entity_id WHERE e.name = 'drill-redact' AND m.content = '[redacted]' AND m.status = 'active';")" = 1 ] || fail "redaction: tombstone missing"
+[ "$($PSQL -c "SELECT status FROM memories WHERE id = '$RID';")" = "superseded" ] || fail "redaction: original not superseded"
+# /api/graph is getUser-gated (Better Auth session); the drill's agent token
+# cannot authenticate there (E1/E2 legs only hit requireAgent routes). Verify
+# the route's redaction predicate at the DB level instead — the API-level
+# filter is covered by web/src/app/api/graph/routes.test.ts.
+LEAK=$($PSQL -c "SELECT count(*) FROM memories m WHERE m.entity_id = (SELECT id FROM entities WHERE name = 'drill-redact') AND m.content LIKE '%abc123%' AND NOT EXISTS (SELECT 1 FROM memories s WHERE s.id = m.superseded_by AND s.content = '[redacted]');")
+[ "$LEAK" = 0 ] || fail "redaction: graph predicate leaks the original"
+pass "redaction"
+
 echo "== drill: cleanup"
 docker compose rm -sf db-restore >/dev/null 2>&1 || true
 rm_restore_volume
