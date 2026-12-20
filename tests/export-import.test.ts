@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { exportEntity, formatJsonl, formatMarkdown, importJsonl, type ExportRow } from "../src/export-import";
 import { FakeDb } from "./fakes";
@@ -57,7 +58,7 @@ describe("importJsonl", () => {
     });
   }
 
-  it("inserts rows with original uuid, provenance, status and hash", async () => {
+  it("inserts rows with original uuid, provenance, status and a recomputed hash", async () => {
     const db = dbWith(() => []);
     const report = await importJsonl({ db, embed, agentNames: [] }, [JSON.stringify(row)]);
     expect(report).toEqual({ inserted: 1, duplicates: 0 });
@@ -66,7 +67,26 @@ describe("importJsonl", () => {
     expect(insert?.params?.[3]).toBe(row.content);
     expect(JSON.parse(String(insert?.params?.[5]))).toEqual(row.provenance);
     expect(insert?.params?.[6]).toBe("active");
-    expect(insert?.params?.[7]).toBe("abc123");
+    // The file's content_hash ("abc123") is not trusted; sha256(content) wins.
+    expect(insert?.params?.[7]).toBe(createHash("sha256").update(row.content).digest("hex"));
+  });
+
+  it("dedupes on the recomputed hash, not the file's content_hash", async () => {
+    const h = createHash("sha256").update(row.content).digest("hex");
+    const twin = { ...row, id: "22222222-2222-4222-8222-222222222222", content_hash: "bogus" };
+    const db = dbWith((sql, params) => {
+      if (sql.includes("content_hash = $3")) {
+        if (params?.[0] === row.id) return []; // first row: nothing exists yet
+        // second row: dedupes only if the query carries the RECOMPUTED hash
+        return params?.[2] === h ? [{ id: row.id }] : [];
+      }
+      return [];
+    });
+    const report = await importJsonl(
+      { db, embed, agentNames: [] },
+      [JSON.stringify(row), JSON.stringify(twin)],
+    );
+    expect(report).toEqual({ inserted: 1, duplicates: 1 });
   });
 
   it("skips a row whose uuid or active hash already exists", async () => {
@@ -102,8 +122,8 @@ describe("importJsonl", () => {
     // superseded must wire to the SURVIVING tombstone, not the dead file uuid.
     const tombA = { ...row, id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", content: "[redacted]", content_hash: "tombhash" };
     const tombB = { ...row, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", content: "[redacted]", content_hash: "tombhash" };
-    const secretA = { ...row, id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", content: "secret one", superseded_by: tombA.id };
-    const secretB = { ...row, id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", content: "secret two", superseded_by: tombB.id };
+    const secretA = { ...row, id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", content: "secret one", status: "superseded", superseded_by: tombA.id };
+    const secretB = { ...row, id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", content: "secret two", status: "superseded", superseded_by: tombB.id };
     const db = dbWith((sql, params) => {
       if (sql.includes("content_hash = $3")) {
         // tombB's uuid is new, but its hash matches tombA (just inserted, active).
@@ -126,9 +146,24 @@ describe("importJsonl", () => {
     await expect(
       importJsonl(
         { db, embed, agentNames: [] },
-        [JSON.stringify({ ...row, superseded_by: "99999999-9999-4999-8999-999999999999" })],
+        [JSON.stringify({ ...row, status: "superseded", superseded_by: "99999999-9999-4999-8999-999999999999" })],
       ),
     ).rejects.toThrow(/superseded_by targets not found/);
+  });
+
+  it("rejects an active row that carries superseded_by", async () => {
+    await expect(
+      importJsonl(
+        { db: new FakeDb(), embed, agentNames: [] },
+        [JSON.stringify({ ...row, superseded_by: "22222222-2222-4222-8222-222222222222" })],
+      ),
+    ).rejects.toThrow(/line 1: active/);
+  });
+
+  it("rejects a superseded row without superseded_by", async () => {
+    await expect(
+      importJsonl({ db: new FakeDb(), embed, agentNames: [] }, [JSON.stringify({ ...row, status: "superseded" })]),
+    ).rejects.toThrow(/line 1: superseded/);
   });
 
   it("rejects a bad line with its number", async () => {

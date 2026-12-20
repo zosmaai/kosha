@@ -79,7 +79,6 @@ interface ParsedRow {
   superseded_by: string | null;
   provenance: Record<string, unknown>;
   created_at: string;
-  content_hash: string | null;
 }
 
 function parseRow(line: string, index: number): ParsedRow {
@@ -103,33 +102,29 @@ function parseRow(line: string, index: number): ParsedRow {
   }
   if (typeof row.content !== "string") fail("content must be a string");
   if (row.status !== "active" && row.status !== "superseded") fail("status must be active or superseded");
+  const supersededBy = (row.superseded_by as string | null) ?? null;
   if (
-    row.superseded_by !== null &&
-    (typeof row.superseded_by !== "string" || !UUID.test(row.superseded_by))
+    supersededBy !== null &&
+    (typeof row.superseded_by !== "string" || !UUID.test(supersededBy))
   ) {
     fail("superseded_by must be a uuid or null");
   }
+  // Internal consistency: the two fields must agree on the row's status.
+  if (row.status === "active" && supersededBy !== null) fail("active rows cannot have superseded_by");
+  if (row.status === "superseded" && supersededBy === null) fail("superseded rows must set superseded_by");
   if (!row.provenance || typeof row.provenance !== "object" || Array.isArray(row.provenance)) {
     fail("provenance must be an object");
   }
   if (typeof row.created_at !== "string") fail("created_at must be an ISO string");
-  if (
-    row.content_hash !== undefined &&
-    row.content_hash !== null &&
-    typeof row.content_hash !== "string"
-  ) {
-    fail("content_hash must be a string or null");
-  }
   return {
     id: row.id,
     entity: normalizeName(row.entity),
     category: row.category as Category,
     content: row.content,
     status: row.status,
-    superseded_by: (row.superseded_by as string | null) ?? null,
+    superseded_by: supersededBy,
     provenance: row.provenance as Record<string, unknown>,
     created_at: row.created_at,
-    content_hash: typeof row.content_hash === "string" ? row.content_hash : null,
   };
 }
 
@@ -173,7 +168,9 @@ export async function importJsonl(deps: ImportDeps, lines: string[]): Promise<Im
     const wired: { id: string; superseded_by: string }[] = [];
     for (const row of parsed) {
       const entityId = await resolveEntity(tx, row.entity, agentNames);
-      const hash = row.content_hash ?? createHash("sha256").update(row.content).digest("hex");
+      // Always recompute: the file's content_hash is untrusted, and dedupe is
+      // only consistent if every row's key is sha256(content).
+      const hash = createHash("sha256").update(row.content).digest("hex");
       const existing = await tx.query<{ id: string }>(
         `SELECT id FROM memories WHERE id = $1 OR (entity_id = $2 AND content_hash = $3 AND status = 'active') LIMIT 1`,
         [row.id, entityId, hash],
