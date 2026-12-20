@@ -7,6 +7,15 @@ import type { Category } from "./types";
  *  content is exactly this (spec §E3 — active-view erasure). */
 export const REDACTED_MARKER = "[redacted]";
 
+/** The target memory is not active (missing or already superseded). Callers
+ *  dispatch on instanceof, never on the message text. */
+export class MemoryNotActiveError extends Error {
+  constructor(message = "memory not found or already superseded") {
+    super(message);
+    this.name = "MemoryNotActiveError";
+  }
+}
+
 export interface RedactDeps {
   db: Db;
   embed: Embedder;
@@ -22,7 +31,7 @@ export async function redact(deps: RedactDeps, memoryId: string): Promise<{ tomb
     `SELECT id, entity_id, category FROM memories WHERE id = $1 AND status = 'active'`,
     [memoryId],
   );
-  if (rows.length === 0) throw new Error("memory not found or already superseded");
+  if (rows.length === 0) throw new MemoryNotActiveError();
   const row = rows[0];
   const vector = await deps.embed(REDACTED_MARKER);
   return deps.db.transaction(async (tx) => {
@@ -47,7 +56,7 @@ export async function redact(deps: RedactDeps, memoryId: string): Promise<{ tomb
         WHERE id = $2 AND status = 'active' RETURNING id`,
       [tombstoneId, memoryId],
     );
-    if (updated.length === 0) throw new Error("memory not found or already superseded");
+    if (updated.length === 0) throw new MemoryNotActiveError();
     return { tombstoneId };
   });
 }

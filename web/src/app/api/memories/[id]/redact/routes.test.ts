@@ -1,16 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 import { requireAgent } from "@/lib/agent-auth";
-import { redact } from "@kosha/redact";
+import { MemoryNotActiveError, redact } from "@kosha/redact";
 
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("@/lib/agent-auth", () => ({ requireAgent: vi.fn() }));
 vi.mock("@/lib/kosha", () => ({ koshaDeps: vi.fn(() => ({ db: {}, embed: async () => [0.1] })) }));
-vi.mock("@kosha/redact", () => ({ redact: vi.fn() }));
+vi.mock("@kosha/redact", () => ({
+  redact: vi.fn(),
+  MemoryNotActiveError: class MemoryNotActiveError extends Error {},
+}));
 
 const agent = { entity: "drill", email: "drill@kosha.local", viaToken: true };
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
-const post = () => POST(new Request("http://localhost/api/memories/x/redact", { method: "POST" }), ctx("m1"));
+const post = () =>
+  POST(new Request("http://localhost/api/memories/x/redact", { method: "POST" }),
+    ctx("11111111-1111-4111-8111-111111111111"));
 
 describe("redact API (Phase 9 / E3)", () => {
   beforeEach(() => {
@@ -38,9 +43,19 @@ describe("redact API (Phase 9 / E3)", () => {
     expect(redact).toHaveBeenCalledOnce();
   });
 
-  it("404s when the memory is missing or already superseded", async () => {
-    vi.mocked(redact).mockRejectedValue(new Error("memory not found or already superseded"));
+  it("404s when the library reports the memory not active", async () => {
+    // Dispatch is on the error TYPE, not the message: any message 404s.
+    vi.mocked(redact).mockRejectedValue(new MemoryNotActiveError("boom"));
     expect((await post()).status).toBe(404);
+  });
+
+  it("404s a malformed id without calling the library", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/memories/nope/redact", { method: "POST" }),
+      { params: Promise.resolve({ id: "not-a-uuid" }) },
+    );
+    expect(res.status).toBe(404);
+    expect(redact).not.toHaveBeenCalled();
   });
 
   it("500s when redaction fails for another reason", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Db } from "../src/db";
-import { REDACTED_MARKER, redact } from "../src/redact";
+import { MemoryNotActiveError, REDACTED_MARKER, redact } from "../src/redact";
 import { FakeDb } from "./fakes";
 
 const provenance = { session_id: null, machine: "web", cwd: "", model: null, by: "admin@x.com" };
@@ -44,10 +44,9 @@ describe("redact", () => {
     expect(update?.params).toEqual(["tomb1", "m1"]);
   });
 
-  it("throws when the memory is missing or already superseded", async () => {
-    await expect(
-      redact({ db: redactDb(false), embed: async () => [0.1], provenance }, "m1"),
-    ).rejects.toThrow(/not found or already superseded/);
+  it("throws MemoryNotActiveError when the memory is missing or already superseded", async () => {
+    const error = await redact({ db: redactDb(false), embed: async () => [0.1], provenance }, "m1").catch((e) => e);
+    expect(error).toBeInstanceOf(MemoryNotActiveError);
   });
 
   it("throws and leaves no tombstone when a concurrent supersede wins (UPDATE matches no row)", async () => {
