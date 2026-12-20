@@ -39,11 +39,15 @@ export async function redact(deps: RedactDeps, memoryId: string): Promise<{ tomb
       ],
     );
     const tombstoneId = inserted[0].id;
-    await tx.query(
+    // Check the UPDATE result: a concurrent supersede can commit between the
+    // SELECT above and this transaction — then no row is superseded, and the
+    // throw rolls the tombstone insert back (no orphan active [redacted]).
+    const updated = await tx.query<{ id: string }>(
       `UPDATE memories SET status = 'superseded', superseded_by = $1, updated_at = now()
-        WHERE id = $2 AND status = 'active'`,
+        WHERE id = $2 AND status = 'active' RETURNING id`,
       [tombstoneId, memoryId],
     );
+    if (updated.length === 0) throw new Error("memory not found or already superseded");
     return { tombstoneId };
   });
 }
