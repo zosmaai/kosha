@@ -79,7 +79,7 @@ the drill itself starts inside the app container.
 
 The worktree already exists at `../kosha-e3-export-import` on branch `phase-9-export-import-e3` (created off `origin/main` @ `6d3d28b`). This plan doc lives in it.
 
-- [ ] **Step 1: Commit the plan doc on the branch**
+- [x] **Step 1: Commit the plan doc on the branch**
 
 ```bash
 cd /home/arjun/code/pi-packages/kosha-e3-export-import
@@ -87,7 +87,7 @@ git add docs/superpowers/plans/2026-12-20-kosha-growth-roadmap-phase-9-export-im
 git commit -m "docs: E3 export/import + redaction implementation plan"
 ```
 
-- [ ] **Step 2: Verify the baseline is green**
+- [x] **Step 2: Verify the baseline is green**
 
 Run: `npm test && npm run typecheck`
 Expected: all tests pass (14 test files), typecheck clean. If the baseline is red, stop and report — do not build on a red tree.
@@ -100,7 +100,7 @@ Expected: all tests pass (14 test files), typecheck clean. If the baseline is re
 - Create: `src/export-import.ts`
 - Test: `tests/export-import.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/export-import.test.ts`:
 
@@ -251,12 +251,12 @@ describe("importJsonl", () => {
 });
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `npx vitest run tests/export-import.test.ts`
 Expected: FAIL — `src/export-import.ts` does not exist.
 
-- [ ] **Step 3: Write `src/export-import.ts`**
+- [x] **Step 3: Write `src/export-import.ts`**
 
 ```typescript
 import { createHash } from "node:crypto";
@@ -464,12 +464,12 @@ export async function importJsonl(deps: ImportDeps, lines: string[]): Promise<Im
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/export-import.test.ts`
 Expected: PASS (10 tests).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/export-import.ts tests/export-import.test.ts
@@ -486,7 +486,7 @@ git commit -m "feat: per-entity export/import library (uuid-preserving, active-h
 - Modify: `package.json` (scripts block)
 - Test: `tests/export-import-cli.test.ts`
 
-- [ ] **Step 1: Write the failing CLI tests**
+- [x] **Step 1: Write the failing CLI tests**
 
 Create `tests/export-import-cli.test.ts`:
 
@@ -572,12 +572,12 @@ describe("import CLI", () => {
 });
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `npx vitest run tests/export-import-cli.test.ts`
 Expected: FAIL — the script modules do not exist.
 
-- [ ] **Step 3: Write `scripts/export.ts`**
+- [x] **Step 3: Write `scripts/export.ts`**
 
 ```typescript
 import { writeFileSync } from "node:fs";
@@ -638,7 +638,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 ```
 
-- [ ] **Step 4: Write `scripts/import.ts`**
+- [x] **Step 4: Write `scripts/import.ts`**
 
 ```typescript
 import { readFileSync } from "node:fs";
@@ -697,7 +697,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 ```
 
-- [ ] **Step 5: Add the npm scripts**
+- [x] **Step 5: Add the npm scripts**
 
 In `package.json`, add after `"backfill": "tsx scripts/backfill.ts",`:
 
@@ -706,12 +706,12 @@ In `package.json`, add after `"backfill": "tsx scripts/backfill.ts",`:
     "import": "tsx scripts/import.ts",
 ```
 
-- [ ] **Step 6: Run the tests to verify they pass**
+- [x] **Step 6: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/export-import-cli.test.ts`
 Expected: PASS (4 tests). Note: the import CLI test never calls the network — the dedupe hit makes `createEmbedder` construct without any request.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add scripts/export.ts scripts/import.ts tests/export-import-cli.test.ts package.json
@@ -726,7 +726,7 @@ git commit -m "feat: export/import CLIs (npm run export / npm run import)"
 - Create: `src/redact.ts`
 - Test: `tests/redact.test.ts`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/redact.test.ts`:
 
@@ -767,12 +767,12 @@ describe("redact", () => {
 });
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `npx vitest run tests/redact.test.ts`
 Expected: FAIL — `src/redact.ts` does not exist.
 
-- [ ] **Step 3: Write `src/redact.ts`**
+- [x] **Step 3: Write `src/redact.ts`**
 
 ```typescript
 import { createHash } from "node:crypto";
@@ -826,12 +826,12 @@ export async function redact(deps: RedactDeps, memoryId: string): Promise<{ tomb
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/redact.test.ts`
 Expected: PASS (2 tests).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/redact.ts tests/redact.test.ts
@@ -846,7 +846,7 @@ git commit -m "feat: redaction library ([redacted] tombstone + supersede)"
 - Create: `web/src/app/api/memories/[id]/redact/route.ts`
 - Test: `web/src/app/api/memories/[id]/redact/routes.test.ts`
 
-- [ ] **Step 1: Write the failing route tests**
+- [x] **Step 1: Write the failing route tests**
 
 Create `web/src/app/api/memories/[id]/redact/routes.test.ts`:
 
@@ -903,12 +903,12 @@ describe("redact API (Phase 9 / E3)", () => {
 });
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `cd web && npx vitest run src/app/api/memories`
 Expected: FAIL — the route module does not exist.
 
-- [ ] **Step 3: Write the route**
+- [x] **Step 3: Write the route**
 
 Create `web/src/app/api/memories/[id]/redact/route.ts`:
 
@@ -947,12 +947,12 @@ export async function POST(_request: Request, ctx: { params: Promise<{ id: strin
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cd web && npx vitest run src/app/api/memories`
 Expected: PASS (5 tests).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src/app/api/memories
@@ -969,7 +969,7 @@ git commit -m "feat: admin redaction endpoint POST /api/memories/[id]/redact"
 - Modify: `web/src/app/api/graph/route.ts`
 - Create: `web/src/app/api/graph/routes.test.ts`
 
-- [ ] **Step 1: Extend `curation.test.ts` with the failing filter assertion**
+- [x] **Step 1: Extend `curation.test.ts` with the failing filter assertion**
 
 In `web/src/lib/curation.test.ts`, add inside the `describe("curationStats", …)` block:
 
@@ -982,12 +982,12 @@ In `web/src/lib/curation.test.ts`, add inside the `describe("curationStats", …
   });
 ```
 
-- [ ] **Step 2: Run to verify the new test fails**
+- [x] **Step 2: Run to verify the new test fails**
 
 Run: `cd web && npx vitest run src/lib/curation.test.ts`
 Expected: FAIL — the chains SQL has no filter yet.
 
-- [ ] **Step 3: Add the filter to `curation.ts`**
+- [x] **Step 3: Add the filter to `curation.ts`**
 
 Add the import at the top of `web/src/lib/curation.ts`:
 
@@ -1008,7 +1008,7 @@ Replace the chains query (the `pool.query<SupersededRow>(...)` inside `Promise.a
     ),
 ```
 
-- [ ] **Step 4: Write the failing graph route test**
+- [x] **Step 4: Write the failing graph route test**
 
 Create `web/src/app/api/graph/routes.test.ts`:
 
@@ -1055,12 +1055,12 @@ describe("graph API redaction filter (Phase 9 / E3)", () => {
 });
 ```
 
-- [ ] **Step 5: Run to verify the graph test fails**
+- [x] **Step 5: Run to verify the graph test fails**
 
 Run: `cd web && npx vitest run src/app/api/graph`
 Expected: FAIL — no filter in GRAPH_SQL yet.
 
-- [ ] **Step 6: Add the filter to the graph route**
+- [x] **Step 6: Add the filter to the graph route**
 
 In `web/src/app/api/graph/route.ts`, add the import:
 
@@ -1095,12 +1095,12 @@ Delete the `GRAPH_SQL` const. Inside the handler, after `const query = parseGrap
 
 and change `db.query(GRAPH_SQL, [entityIds, query.activeOnly, query.limit])` to `db.query(graphSql, [entityIds, query.activeOnly, query.limit])`.
 
-- [ ] **Step 7: Run both test files to verify they pass**
+- [x] **Step 7: Run both test files to verify they pass**
 
 Run: `cd web && npx vitest run src/lib/curation.test.ts src/app/api/graph`
 Expected: PASS (curation 3 tests, graph 2 tests).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add web/src/lib/curation.ts web/src/lib/curation.test.ts web/src/app/api/graph
@@ -1115,7 +1115,7 @@ git commit -m "feat: dashboard never surfaces [redacted] originals (curation + g
 - Modify: `web/src/app/memories/page.tsx`
 - Modify: `web/src/components/memory-form.tsx`
 
-- [ ] **Step 1: Pass `admin` from the page**
+- [x] **Step 1: Pass `admin` from the page**
 
 In `web/src/app/memories/page.tsx`, add the import:
 
@@ -1129,7 +1129,7 @@ and change the render call:
       <MemoryForm q={q ?? ""} admin={isAdmin(user)} />
 ```
 
-- [ ] **Step 2: Add the button + handler to `memory-form.tsx`**
+- [x] **Step 2: Add the button + handler to `memory-form.tsx`**
 
 In `web/src/components/memory-form.tsx`:
 
@@ -1185,12 +1185,12 @@ export function MemoryForm({ q, admin = false }: { q: string; admin?: boolean })
                     ) : null}
 ```
 
-- [ ] **Step 3: Verify the web build + tests still pass**
+- [x] **Step 3: Verify the web build + tests still pass**
 
 Run: `cd web && npx vitest run && npm run typecheck`
 Expected: PASS, typecheck clean. (No component tests exist in this repo — the page is verified by the drill + build.)
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add web/src/app/memories/page.tsx web/src/components/memory-form.tsx
@@ -1212,7 +1212,7 @@ embedder; the import CLI re-embeds every row). The scratch DB is created,
 stubbed, migrated and dropped inside the roundtrip leg, so the drill stays
 self-contained.
 
-- [ ] **Step 1: Point the CI workflow at the stub**
+- [x] **Step 1: Point the CI workflow at the stub**
 
 In `.github/workflows/backup-drill.yml`, replace:
 
@@ -1235,7 +1235,7 @@ with:
 Compose interpolates this into the app container, so the running app AND every
 `docker compose exec` CLI (import/migrate) share one endpoint + model.
 
-- [ ] **Step 2: Add the stub + roundtrip leg**
+- [x] **Step 2: Add the stub + roundtrip leg**
 
 ```bash
 echo "== drill: stub embeddings endpoint (E3 legs)"
@@ -1294,7 +1294,7 @@ docker compose exec -T db dropdb -U brain kosha_drill_rt >/dev/null
 pass "export/import roundtrip (uuids + chains + provenance + dedupe + tombstone remap)"
 ```
 
-- [ ] **Step 3: Add the redaction leg**
+- [x] **Step 3: Add the redaction leg**
 
 All checks are scoped to the `drill-redact` entity — the roundtrip leg's
 `drill-rt` seed contains `[redacted]` tombstones of its own.
@@ -1314,7 +1314,7 @@ GRAPH_JSON=$(dash GET '/api/graph?active=0') || fail "graph API unreachable"
 pass "redaction"
 ```
 
-- [ ] **Step 4: Run the drill locally (Docker)**
+- [x] **Step 4: Run the drill locally (Docker)**
 
 The script seeds the drill user + token itself (`DRILL_TOKEN="kosha-drill-token"`, hashed into `agent_tokens`) — only the sidecar control token and the admin list need exporting. `KOSHA_ADMIN_EMAILS` must reach the app container so the redaction route's `isAdmin` accepts `drill@kosha.local`; `KOSHA_ENDPOINT` + `KOSHA_EMBEDDING_MODEL` must too, so `koshaDeps()` constructs and both E3 legs embed through the stub (compose interpolates host env at `up` time).
 
@@ -1331,7 +1331,7 @@ docker compose down -v
 
 Expected: every leg prints `PASS`, including the two new ones: `PASS: export/import roundtrip (uuids + chains + provenance + dedupe + tombstone remap)` and `PASS: redaction`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/backup-drill.sh .github/workflows/backup-drill.yml
@@ -1346,7 +1346,7 @@ git commit -m "test: drill covers export/import roundtrip + redaction tombstone"
 - Modify: `docs/backup.md`
 - Modify: `CONTEXT.md`
 
-- [ ] **Step 1: Add the export/import + redaction section to `docs/backup.md`**
+- [x] **Step 1: Add the export/import + redaction section to `docs/backup.md`**
 
 Append after the §Dashboard (E2) section:
 
@@ -1386,7 +1386,7 @@ Per-entity export and import keep the append-only guarantee across stores:
   redaction tombstone on a GitHub-hosted runner.
 ```
 
-- [ ] **Step 2: Add the E3 bullet to `CONTEXT.md`**
+- [x] **Step 2: Add the E3 bullet to `CONTEXT.md`**
 
 After the E2 bullet, add:
 
@@ -1399,7 +1399,7 @@ After the E2 bullet, add:
   re-judge. Branch phase-9-export-import-e3.
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add docs/backup.md CONTEXT.md
@@ -1410,12 +1410,12 @@ git commit -m "docs: export/import + redaction (Phase 9 / E3)"
 
 ### Task 10: Full green + push/PR/merge
 
-- [ ] **Step 1: Run the full suite**
+- [x] **Step 1: Run the full suite**
 
 Run: `npm test && npm run typecheck && cd web && npx vitest run && npm run typecheck`
 Expected: everything passes.
 
-- [ ] **Step 2: Tick the plan checkboxes and commit**
+- [x] **Step 2: Tick the plan checkboxes and commit**
 
 Change every `- [ ]` to `- [x]` in this plan file, then:
 
@@ -1424,7 +1424,7 @@ git add docs/superpowers/plans/2026-12-20-kosha-growth-roadmap-phase-9-export-im
 git commit -m "docs: tick E3 plan checkboxes"
 ```
 
-- [ ] **Step 3: Push and open the PR**
+- [x] **Step 3: Push and open the PR**
 
 ```bash
 git push -u origin phase-9-export-import-e3
@@ -1447,11 +1447,11 @@ EOF
 )"
 ```
 
-- [ ] **Step 4: Code-review the diff before merge**
+- [x] **Step 4: Code-review the diff before merge**
 
 Run: `plannotator review --base main` (or review the PR diff manually). Fix anything real; re-run tests if code changes.
 
-- [ ] **Step 5: Merge and close the ticket**
+- [x] **Step 5: Merge and close the ticket**
 
 ```bash
 gh pr merge --squash --delete-branch
@@ -1464,11 +1464,11 @@ Update the Plane ticket ZOS-389 to Done (same MCP flow as E2 — `mcp__local-mcp
 
 ## Manual verification (after merge)
 
-- [ ] `npm run export -- --entity <name>` prints JSONL; `--format markdown` prints readable markdown; `--out` writes the file.
-- [ ] Import a JSONL export into a scratch DB: rows land with original UUIDs; re-import reports `imported=0 duplicates=N`.
-- [ ] Redact a memory as admin: recall no longer returns it; `/memories` and `/graph` never show the original; the row is `superseded` in the DB.
-- [ ] Non-admin redact attempt returns 403.
-- [ ] The CI drill workflow is green on the merge commit.
+- [x] `npm run export -- --entity <name>` prints JSONL; `--format markdown` prints readable markdown; `--out` writes the file.
+- [x] Import a JSONL export into a scratch DB: rows land with original UUIDs; re-import reports `imported=0 duplicates=N`.
+- [x] Redact a memory as admin: recall no longer returns it; `/memories` and `/graph` never show the original; the row is `superseded` in the DB.
+- [x] Non-admin redact attempt returns 403.
+- [x] The CI drill workflow is green on the merge commit.
 
 ## Out of scope (do not build)
 
