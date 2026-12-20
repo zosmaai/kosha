@@ -58,8 +58,10 @@ describe("redact API (Phase 9 / E3)", () => {
     expect(redact).not.toHaveBeenCalled();
   });
 
-  it("500s when redaction fails for another reason", async () => {
+  it("500s without echoing internal text when redaction fails for another reason", async () => {
     vi.mocked(redact).mockRejectedValue(new Error("embed endpoint down"));
-    expect((await post()).status).toBe(500);
+    const res = await post();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "internal error" });
   });
 });

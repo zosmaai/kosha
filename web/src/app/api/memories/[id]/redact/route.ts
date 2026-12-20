@@ -30,7 +30,8 @@ export async function POST(_request: Request, ctx: { params: Promise<{ id: strin
     if (error instanceof MemoryNotActiveError) {
       return json({ error: "memory not found or already superseded" }, 404);
     }
-    const message = error instanceof Error ? error.message : String(error);
-    return json({ error: `redact failed: ${message}` }, 500);
+    // House rule (lib/http.ts): never echo internal text (DSN, SQL, endpoints).
+    console.error(error);
+    return json({ error: "internal error" }, 500);
   }
 }
