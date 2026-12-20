@@ -31,4 +31,11 @@ describe("curationStats", () => {
     const stats = await curationStats(pool);
     expect(stats.orphans).toBe(0);
   });
+
+  it("excludes rows redacted by a [redacted] tombstone from chains", async () => {
+    const { pool, calls } = fakePool(() => []);
+    await curationStats(pool);
+    const chains = calls.find((sql) => sql.includes("superseded_by"));
+    expect(chains).toContain("s.content <> $1");
+  });
 });
