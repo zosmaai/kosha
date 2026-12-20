@@ -159,7 +159,7 @@ async function main(): Promise<void> {
     const values: string[] = [];
     const params: unknown[] = [];
     batch.forEach((e, i) => {
-      values.push(`($${i * 2 + 1}, $${i * 2 + 2})`);
+      values.push(`($${i * 2 + 1}, $${i * 2 + 2}, 'related')`);
       params.push(keyToUuid.get(e.from), keyToUuid.get(e.to));
     });
     await db.query(

@@ -859,7 +859,13 @@ Any generator or runner bug found here: fix with a failing test first (Task 2 fi
 
 ## Deviations (filled during execution)
 
-_(none yet)_
+1. **Task 1 Step 2 — web typecheck needs Next.js route types.** A fresh worktree has no `web/.next`, so `npm run typecheck` fails on `LayoutProps` in `web/src/app/layout.tsx`. Fix: run `cd web && npx next typegen` once; typecheck then passes. (Reported by the task requester; recorded here per instruction.)
+
+2. **Task 4 Step 2 — scratch clone moved out of the pi-packages monorepo.** The plan clones to `~/code/pi-packages/kosha-phase-10-proof`, but `~/code/pi-packages` is itself a monorepo with `workspaces: ["*"]`. Cloning there makes npm hoist kosha's deps into the shared `pi-packages/node_modules` and treats kosha as a workspace member: the first `npm ci` failed (EUSAGE, lockfile "out of sync") and a plain `npm install` modified the parent's tracked `package-lock.json` and hoisted `pg`/`tsx`/`vitest` into the shared tree — i.e. it touched another checkout, which the hard constraints forbid. Fix: clone to `~/code/kosha-phase-10-proof` (sibling of the live `~/code/kosha` service checkout, outside any workspace root), where `npm ci` succeeds cleanly. Restored the parent `package-lock.json` via git and removed the polluted clone; the parent `git status` is clean.
+
+3. **Task 4 Step 4 — `KOSHA_ENDPOINT` must include `/v1`.** `src/embed.ts` builds `${endpoint}/embeddings`, so the endpoint has to be `http://100.73.184.79:8001/v1` (matching `docs/server.md`, which gives the shape `http://<gpu-host>:8001/v1`), not the bare `http://100.73.184.79:8001`. With the bare host the embed probe returned 404. The plan's `<embed-endpoint>` placeholder is read as the `/v1`-suffixed base. Not a code change; recorded so the 1M run and `docs/bench.md` use the right shape.
+
+4. **Task 3/4 — bug in the plan's runner edge INSERT (fixed forward).** The plan's `scripts/bench-scale.ts` inserted edges with column list `(from_id, to_memory_id, kind)` but a two-expression tuple `VALUES ($1, $2)`, so Postgres rejected it: `INSERT has more target columns than expressions` (42601). The smoke run is the failing test. Fix: add the `'related'` literal to each tuple — `VALUES ($1, $2, 'related')` — matching the proven house style in `scripts/bench.ts:130`. Re-run of the smoke is the green check.
 
 ---
 
