@@ -70,7 +70,7 @@ const brokenEmbed: Embedder = async (): Promise<number[]> => {
 };
 
 /** Refuse to truncate anything that is not provably bench-owned. */
-async function assertBenchDb(db: Db): Promise<void> {
+export async function assertBenchDb(db: Db): Promise<void> {
   const [row] = await db.query<{ name: string }>("SELECT current_database() AS name");
   if (!row.name.includes("bench")) {
     throw new Error(`refusing: "${row.name}" is not a bench-owned database (name must include "bench")`);
