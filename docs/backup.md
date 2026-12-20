@@ -11,6 +11,10 @@ live data.
 
 Fresh volumes need nothing: `docker/db-init/10-replication-hba.sh` adds the
 replication pg_hba entry, and the app's startup migrate creates the role.
+One exception: a `file` destination needs its prefix directory to exist —
+wal-g refuses a missing prefix dir. Create it before the first push
+(`docker compose exec backup mkdir -p <prefix>`; the drill does this for
+`/backups/kosha-drill`).
 
 Existing volumes, once (runbook):
 
@@ -31,13 +35,19 @@ Destination shapes (D0 secret `backup.destination`):
 `{"type":"file","prefix":"/backups/kosha"}` or
 `{"type":"s3","prefix":"s3://bucket/kosha","accessKeyId":"...","secretAccessKey":"...","endpoint":"https://...","forcePathStyle":true}`
 (endpoint/forcePathStyle optional). The sidecar mounts the `backups` volume at
-`/backups`; a `file` prefix must live under it. After changing the
-`backup.destination` secret run `docker compose restart backup`: wal-receive
-resolves the destination only when it starts.
+`/backups`; a `file` prefix must live under it (and its directory must exist).
+No restart is needed after changing the `backup.destination` secret:
+wal-receive re-resolves it on every pass (~5s), and backup-push resolves per
+push.
 
 Required env: `KOSHA_DB_REPLICATION_PASSWORD`, `KOSHA_BACKUP_API_TOKEN`,
-`KOSHA_SECRETS_KEY`. Optional: `KOSHA_BACKUP_RETAIN_FULL` (default 7),
-`KOSHA_BACKUP_RPO_MS` (default 300000), `KOSHA_RESTORE_PORT` (default 8792).
+`KOSHA_SECRETS_KEY`. `KOSHA_BACKUP_API_TOKEN` is read by both the sidecar and
+the app service — an empty token makes the POST backup routes (backup-now,
+restore) answer 503; GET stays readable and PUT still writes rows. Optional:
+`KOSHA_BACKUP_API_URL` (default `http://backup:8793`),
+`KOSHA_BACKUP_RETAIN_FULL` (default 7), `KOSHA_BACKUP_RPO_MS` (default
+300000), `KOSHA_RESTORE_PORT` (default 8792), `KOSHA_ADMIN_EMAILS` (gates the
+admin actions on /backup).
 
 ## RPO and retention
 
@@ -54,9 +64,11 @@ order: on the live db run `SELECT pg_drop_replication_slot('walg');`, confirm
 streaming resumed in `docker compose logs backup`, then `POST /backups` for a
 fresh base backup and verify with a restore.
 
-Retention: after every successful `POST /backups`, the sidecar runs
-`wal-g delete retain FULL <KOSHA_BACKUP_RETAIN_FULL> --confirm`. Bucket
-lifecycle rules (if any) are the operator's call.
+Retention: after every successful push (manual `POST /backups` or a scheduled
+one), the sidecar runs `wal-g delete retain FULL <N> --confirm`, where N is
+the `backup.retention` settings row when present, else
+`KOSHA_BACKUP_RETAIN_FULL` (default 7). Bucket lifecycle rules (if any) are
+the operator's call.
 
 ## Backups (on-demand)
 
@@ -98,6 +110,31 @@ docker compose exec -T backup node --input-type=module -e "
 PITR granularity is the **whole cluster** — restoring into the live database
 is not the product (locked decision, roadmap rev 7).
 
+## Dashboard (Phase 9 / E2)
+
+The web dashboard owns backup configuration over `/api/backup`:
+
+- `GET /api/backup` — any signed-in caller: schedule, retention, whether a
+  destination is set, and the sidecar's backup list (the list degrades to
+  `backupsError` when the sidecar is unreachable; settings stay readable).
+- `PUT /api/backup` — admins only (`KOSHA_ADMIN_EMAILS`): patch
+  `backup.schedule` / `backup.retention` settings rows (null deletes a row)
+  and/or replace the `backup.destination` secret. The scheduler re-reads the
+  rows on its own 60s loop (independent of `KOSHA_BACKUP_RPO_MS`); schedule
+  changes take effect from the next matching minute — no restart. The
+  scheduler anchors a freshly-seen cron expression at first sighting, so
+  enabling one never fires an instant catch-up backup.
+- `POST /api/backup` — admins: trigger `wal-g push` now through the sidecar.
+- `POST /api/backup/restore` — admins: stage a restore-to-any-point
+  (`recoveryTargetTime`) through the sidecar. This NEVER touches live data:
+  it writes a marker into `backup-staging`; starting the restored instance
+  (`docker compose up -d db-restore`) and cutover stay manual runbook steps.
+
+The dashboard reaches the sidecar over the compose network only
+(`KOSHA_BACKUP_API_URL`, default `http://backup:8793`, bearer
+`KOSHA_BACKUP_API_TOKEN`); an empty token makes the POST routes answer 503 —
+GET still returns settings and PUT still writes rows.
+
 ## Disaster recovery
 
 Normal path: the sidecar decrypts `backup.destination` via D0. If the DB is
@@ -127,13 +164,20 @@ The sidecar decrypts the blob with that key and proceeds as normal.
 ## Drill
 
 `scripts/backup-drill.sh` (seed → backup → mutate → restore → verify, plus a
-PITR leg) is the E1 Done criterion. Run it per §Setup with the stack up;
-expected output ends with `DRILL PASS`.
+PITR leg) is the E1 Done criterion; its dashboard legs (settings, backup-now,
+PITR trigger via `/api/backup*`) are the E2 Done criterion. Run it per §Setup
+with the stack up; expected output ends with `DRILL PASS`.
 
 Warning: the drill overwrites the `backup.destination` secret (to a
-`/backups/kosha-drill` file prefix) and creates a `drill` table in the target
-database. Run it against a scratch stack, not a live deployment, or restore
-the real destination secret afterwards.
+`/backups/kosha-drill` file prefix), creates a `drill` table in the target
+database, and writes `backup.retention=3` plus `backup.schedule='0 4 * * *'`
+settings rows. Run it against a scratch stack, not a live deployment — or
+restore the real destination secret and clear the backup settings rows
+afterwards (a leftover retention row of 3 would prune production backups to 3).
+
+CI: `.github/workflows/backup-drill.yml` runs the same drill on a
+GitHub-hosted Docker runner (push-to-main + workflow_dispatch, dummies only —
+no tailnet, no secrets).
 
 ## Limits
 
@@ -143,3 +187,5 @@ the real destination secret afterwards.
 - The sidecar reads the db volume read-only; if a future WAL-G release needs
   write access to PGDATA during backup-push, revisit the mount (drill covers
   the current behavior).
+- The dashboard's restore picker stages a separate instance — never the live
+database; cutover stays a manual runbook step.

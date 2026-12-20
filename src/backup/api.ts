@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { createDb } from "../db";
 import { decryptSecret, getSecret, loadSecretsKey } from "../secrets";
 import { buildWalgEnv, parseDestination } from "./env";
+import { cronMatchesWindow } from "../schedule";
+import { getBackupConfig } from "./config";
 import { clearHandoffFiles, HttpError, stageRestore, type RestoreRequest } from "./restore";
 
 export { HttpError };
@@ -164,6 +166,133 @@ async function resolveDestination(deps: ApiDeps, dr?: { secretsKey: string; dest
   }
 }
 
+/** Serializes the two push callers: a manual POST /backups and a due
+ *  scheduler tick must not run two base backups concurrently. */
+let pushLock: Promise<void> = Promise.resolve();
+
+/** One backup push + retention prune, shared by POST /backups and the
+ *  scheduler loop (Phase 9 / E2). Concurrent callers serialize on pushLock.
+ *  Effective retention: the `backup.retention` settings row, else the
+ *  KOSHA_BACKUP_RETAIN_FULL env default (deps.retainFull). A settings read
+ *  failure never fails the backup — env default stands. */
+export async function runBackupPush(deps: ApiDeps): Promise<{ ok: true; retainError?: string }> {
+  const held = pushLock;
+  let release!: () => void;
+  pushLock = new Promise<void>((r) => (release = r));
+  await held;
+  try {
+    return await runBackupPushOnce(deps);
+  } finally {
+    release();
+  }
+}
+
+async function runBackupPushOnce(deps: ApiDeps): Promise<{ ok: true; retainError?: string }> {
+  const env = await resolveDestination(deps);
+  // backup-push runs as kosha_replicator: PG* come from the compose env
+  // (migrate.ts grants pg_backup_start/stop + pg_switch_wal to the role),
+  // and the destination env (WALG_*/AWS_*) must be merged in too, or
+  // wal-g has no storage configured.
+  await deps.run(["backup-push", deps.pgdata], { ...env, PGDATA: deps.pgdata });
+  let retention = deps.retainFull;
+  try {
+    const cfg = await getBackupConfig(deps.db);
+    if (cfg.retention !== undefined) retention = cfg.retention;
+  } catch {
+    // settings read failed: env default stands
+  }
+  if (retention > 0) {
+    try {
+      await deps.run(["delete", "retain", "FULL", String(retention), "--confirm"], env);
+    } catch (err) {
+      // The push already succeeded: 502-ing here would make the caller
+      // retry and duplicate the base backup. Report, don't fail.
+      deps.log(`retain failed: ${(err as Error).message}`);
+      return { ok: true, retainError: (err as Error).message };
+    }
+  }
+  return { ok: true };
+}
+
+/** True when a scheduled backup is due: a null cursor fires (the scheduler
+ *  leaves it null only for a schedule present at the first tick), then only
+ *  when a cron minute falls in (lastRun, now]. */
+export function backupDue(expr: string, lastRun: Date | null, now: Date): boolean {
+  if (lastRun === null) return true;
+  return cronMatchesWindow(expr, lastRun, now);
+}
+
+/** Scheduled-backup loop (Phase 9 / E2): every `intervalMs` (default 60s),
+ *  fire runBackupPush when the configured cron has a matching minute since
+ *  the last run. A schedule present at the first tick fires immediately
+ *  (Decision 1 — one extra base backup, retention prunes it); a schedule
+ *  written after startup anchors at the moment the loop first sees it, so it
+ *  fires at the next matching minute, never immediately. A failed push
+ *  advances the cursor to the failed minute, so the retry waits for the next
+ *  matching minute instead of re-firing every tick (a first-tick failure
+ *  keeps lastRun null and retries each tick until it lands). The cursor is
+ *  in-memory: a sidecar restart costs at most one missed/extra window (the
+ *  WAL keepalive keeps shipping regardless — cadence wobble is not data
+ *  loss). Concurrent pushes are skipped, not queued; runBackupPush also
+ *  serializes a manual POST /backups against a due tick. Returns a stop fn. */
+export function startBackupScheduler(
+  deps: ApiDeps,
+  opts: { intervalMs?: number; now?: () => Date; log?: (line: string) => void } = {},
+): () => void {
+  const intervalMs = opts.intervalMs ?? 60_000;
+  const now = opts.now ?? (() => new Date());
+  const log = opts.log ?? deps.log;
+  let lastRun: Date | null = null;
+  let lastExpr: string | null = null; // expr seen on the previous tick (null = none)
+  let firstTick = true;
+  let inFlight = false;
+  const tick = async (): Promise<void> => {
+    if (inFlight) return;
+    let expr: string | null;
+    try {
+      expr = (await getBackupConfig(deps.db)).schedule ?? null;
+    } catch (err) {
+      log(`schedule read failed: ${(err as Error).message}`);
+      return;
+    }
+    const nowAt = now();
+    if (!expr) {
+      // absent/off: reset the cursor so a later re-add anchors fresh
+      lastExpr = null;
+      lastRun = null;
+      firstTick = false;
+      return;
+    }
+    if (firstTick) {
+      // present at startup: fire now (Decision 1); lastRun stays null until
+      // the push succeeds, so a failed first push retries next tick
+      firstTick = false;
+      lastExpr = expr;
+    } else if (lastExpr !== expr) {
+      // appeared or changed after startup: anchor at the moment it is seen —
+      // the next matching minute fires, not this tick
+      lastExpr = expr;
+      lastRun = nowAt;
+    }
+    if (!backupDue(expr, lastRun, nowAt)) return;
+    inFlight = true;
+    try {
+      await runBackupPush(deps);
+      lastRun = nowAt;
+      log("scheduled backup pushed");
+    } catch (err) {
+      log(`scheduled backup failed: ${(err as Error).message}`);
+      // A failed window must not re-fire every tick: advance the cursor to
+      // the failed minute so the retry waits for the next matching minute.
+      if (lastRun !== null) lastRun = nowAt;
+    } finally {
+      inFlight = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), intervalMs);
+  return () => clearInterval(timer);
+}
+
 export function createApiServer(deps: ApiDeps): Server {
   return createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
@@ -183,23 +312,7 @@ export function createApiServer(deps: ApiDeps): Server {
         return send(200, JSON.parse(out));
       }
       if (req.method === "POST" && path === "/backups") {
-        const env = await resolveDestination(deps);
-        // backup-push runs as kosha_replicator: PG* come from the compose env
-        // (migrate.ts grants pg_backup_start/stop + pg_switch_wal to the role),
-        // and the destination env (WALG_*/AWS_*) must be merged in too, or
-        // wal-g has no storage configured.
-        await deps.run(["backup-push", deps.pgdata], { ...env, PGDATA: deps.pgdata });
-        if (deps.retainFull > 0) {
-          try {
-            await deps.run(["delete", "retain", "FULL", String(deps.retainFull), "--confirm"], env);
-          } catch (err) {
-            // The push already succeeded: 502-ing here would make the caller
-            // retry and duplicate the base backup. Report, don't fail.
-            deps.log(`retain failed: ${(err as Error).message}`);
-            return send(200, { ok: true, retainError: (err as Error).message });
-          }
-        }
-        return send(200, { ok: true });
+        return send(200, await runBackupPush(deps));
       }
       if (req.method === "POST" && path === "/restore") {
         // Clear handoff files before validation: a request that fails here
@@ -253,8 +366,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const keepalive = setInterval(() => {
     db.query("SELECT pg_switch_wal()").catch((err: Error) => deps.log(`keepalive failed: ${err.message}`));
   }, Number(process.env.KOSHA_BACKUP_RPO_MS ?? 300000));
+  const stopScheduler = startBackupScheduler(deps);
   const shutdown = () => {
     clearInterval(keepalive);
+    stopScheduler();
     server.close();
     db.close().finally(() => process.exit(0));
   };

@@ -14,6 +14,7 @@ const nav = [
   { href: "/memories", label: "Memories", hint: "Recall and write" },
   { href: "/users", label: "People", hint: "Who can sign in" },
   { href: "/sources", label: "Sources", hint: "What kosha pulls" },
+  { href: "/backup", label: "Backup", hint: "Schedule, retention, restore" },
   { href: "/settings", label: "Settings", hint: "Recall and judge knobs" },
   { href: "/setup", label: "Connect", hint: "MCP and session upload" },
 ];
