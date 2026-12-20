@@ -71,6 +71,37 @@ describe("scale-gen", () => {
     for (const m of sup) expect(keys.has(m.superseded_by as string)).toBe(true);
   });
 
+  // Regression tests for the 1M recall@5=0 defects (option A redesign).
+  it("uses only query words that appear in the relevant memory content", () => {
+    // websearch_to_tsquery ANDs every query word: a word absent from the
+    // memory content zeroes the FTS arm (the 1M run matched 0 rows).
+    const c = generateScaleCorpus(OPTS);
+    const contentOf = new Map(c.memories.map((m) => [m.key, m.content.toLowerCase()]));
+    for (const q of c.queries) {
+      const words = q.query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      expect(words.length).toBeGreaterThan(0);
+      for (const w of words) {
+        for (const k of q.relevant) expect(contentOf.get(k)!.includes(w)).toBe(true);
+      }
+    }
+  });
+
+  it("gives every query a word that identifies exactly its relevant memories", () => {
+    // At ~41k near-identical memories per topic the relevant labels must be
+    // distinctive, not tied with the cluster: some query word must hit exactly
+    // the relevant set (per-cluster anchor). OPTS is 1 query per cluster, so
+    // the anchor set equals the relevant set.
+    const c = generateScaleCorpus(OPTS);
+    for (const q of c.queries) {
+      const words = q.query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      const identifies = words.some((w) => {
+        const hits = c.memories.filter((m) => m.content.toLowerCase().includes(w));
+        return hits.length === q.relevant.length && q.relevant.every((k) => hits.some((m) => m.key === k));
+      });
+      expect(identifies).toBe(true);
+    }
+  });
+
   it("rejects invalid options", () => {
     expect(() => generateScaleCorpus({ memories: 0, queries: 1, seed: 1 })).toThrow();
     expect(() => generateScaleCorpus({ memories: 99, queries: 1, seed: 1 })).toThrow();

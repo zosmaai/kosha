@@ -11,7 +11,8 @@
  * Env (needed): KOSHA_BENCH_DSN, KOSHA_ENDPOINT, KOSHA_EMBEDDING_MODEL,
  * KOSHA_EMBEDDING_DIM, KOSHA_DECISION_ENDPOINT.
  * Env (optional): KOSHA_SCALE_MEMORIES (default 1000000, >= 100),
- * KOSHA_SCALE_QUERIES (default 64, 1-10000), KOSHA_SCALE_SEED (default 42,
+ * KOSHA_SCALE_QUERIES (default 64, 1-72: scale-gen caps at 3 per topic so the
+ * relevant sets stay FTS-disjoint), KOSHA_SCALE_SEED (default 42,
  * integer), KOSHA_SCALE_EMBED_CONCURRENCY (default 8, 1-64),
  * KOSHA_RECALL_MIN_SCORE / KOSHA_RECALL_FUSION_WEIGHTS (override recall
  * knobs, same validation as bench.ts), KOSHA_LLM_MODEL / KOSHA_JUDGE_MODEL

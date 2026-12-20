@@ -4,14 +4,22 @@
  * Same options produce a deep-equal corpus (mulberry32 seeded).
  *
  * Design: memories belong to topic clusters (a fixed pool of company-memory
- * topics). A query paraphrases one cluster's topic. Relevant labels are a
- * sample of that cluster's memories. Noise labels are same-entity memories
- * from other clusters. About 2% of memories are superseded (scale leak
- * check). Link edges join consecutive memories within a cluster (canonical
- * order). That is the same related-edge shape production emits
- * (src/edges.ts), so link paths are exercised at 1M. Fictional company
- * "Harborline", same as tests/fixtures/bench-corpus.json. Synthetic only,
- * never real corpus data.
+ * topics). Each query labels 3 sampled cluster memories as relevant; those
+ * memories carry the cluster's unique anchor word plus a per-query tag, and
+ * the query text uses only words present in that content, so
+ * websearch_to_tsquery (which ANDs every word) matches exactly the relevant
+ * set at any density. Without the anchor, ~41k near-identical memories per
+ * topic tie in vector and FTS space and recall collapses toward 0 at 1M
+ * (verified defect, option A redesign). Up to 3 queries per topic keep the
+ * tags unique; more is rejected loudly instead of silently tying. Relevant labels exclude superseded
+ * memories: the recall pipeline filters status='active', so a superseded
+ * label could never surface and would cap recall by construction. Noise
+ * labels are same-entity memories from other clusters. About 2% of memories
+ * are superseded (scale leak check). Link edges join consecutive memories
+ * within a cluster (canonical order). That is the same related-edge shape
+ * production emits (src/edges.ts), so link paths are exercised at 1M.
+ * Fictional company "Harborline", same as tests/fixtures/bench-corpus.json.
+ * Synthetic only, never real corpus data.
  */
 
 export interface ScaleEntity { name: string; kind: "human" | "agent"; bio: string }
@@ -53,6 +61,23 @@ const TOPICS = [
   "hiring plan", "budget cycle", "vendor renewal", "compliance audit",
 ] as const;
 
+// One unique anchor word per topic. None of these appears anywhere else in
+// generated content (checked against topics, details, scopes, names, and
+// every other word pool below), so a query containing the anchor matches
+// only that cluster's anchored memories — at any memories-per-topic density.
+const ANCHORS = [
+  "lantern", "beacon", "compass", "cinder", "driftwood", "ember",
+  "fathom", "glimmer", "hollow", "juniper", "kestrel", "lumen",
+  "mosaic", "nimbus", "onyx", "pinnacle", "quartz", "ravel",
+  "summit", "tundra", "umber", "vellum", "wren", "xenon",
+] as const;
+
+// Up to 3 queries can share one topic (64 queries / 24 topics). The tag
+// makes each of their relevant sets FTS-disjoint: without it, 9 anchored
+// memories tie and only ~3/5 of the labels can surface in top-5.
+const TAGS = ["draft", "final", "copy"] as const;
+const MAX_QUERIES_PER_TOPIC = TAGS.length;
+
 const DETAILS = [
   "confirmed in the last quarterly review",
   "changed after the March incident",
@@ -87,10 +112,14 @@ const AGENT_NAMES = ["oncall-bot", "deploy-bot", "docs-bot", "security-bot", "bu
 
 const CATEGORIES = ["fact", "lesson", "howto"] as const;
 
+// Query words come only from words guaranteed present in the anchored memory
+// content (topic + anchor + "memo"): websearch_to_tsquery ANDs every word,
+// so a word absent from the content zeroes the FTS arm (verified 1M defect:
+// "current state" / "last reviewed" matched 0 rows).
 const QUERY_TEMPLATES = [
-  (topic: string) => `What is the current state of ${COMPANY}'s ${topic}?`,
-  (topic: string) => `How does ${COMPANY} handle ${topic}?`,
-  (topic: string) => `When was ${COMPANY}'s ${topic} last reviewed?`,
+  (topic: string, anchor: string, tag: string) => `${topic} ${anchor} ${tag} memo`,
+  (topic: string, anchor: string, tag: string) => `${anchor} ${tag} memo ${topic}`,
+  (topic: string, anchor: string, tag: string) => `${topic} memo ${tag} ${anchor}`,
 ];
 
 function mulberry32(seed: number): () => number {
@@ -125,18 +154,23 @@ function key(i: number): string {
 function contentFor(
   category: (typeof CATEGORIES)[number],
   topic: string,
+  marked: string | null,
   detail: string,
   scope: string,
   clause: string,
   serial: string,
 ): string {
+  // Anchored (relevant) memories carry the cluster anchor word and query tag
+  // so a query containing them matches exactly this memory set;
+  // non-anchored content is unchanged.
+  const subject = marked === null ? topic : `${topic} ${marked}`;
   switch (category) {
     case "fact":
-      return `${COMPANY}'s ${topic} ${scope}: ${detail}, ${clause} (ref ${serial}).`;
+      return `${COMPANY}'s ${subject} ${scope}: ${detail}, ${clause} (ref ${serial}).`;
     case "lesson":
-      return `The ${topic} lesson ${scope}: ${detail}, ${clause} (ref ${serial}).`;
+      return `The ${subject} lesson ${scope}: ${detail}, ${clause} (ref ${serial}).`;
     case "howto":
-      return `For ${topic} ${scope}, ${detail}, ${clause} (ref ${serial}).`;
+      return `For ${subject} ${scope}, ${detail}, ${clause} (ref ${serial}).`;
   }
 }
 
@@ -149,6 +183,12 @@ export function generateScaleCorpus(opts: ScaleGenOptions): ScaleCorpus {
   }
   if (!Number.isInteger(opts.seed)) {
     throw new Error(`scale-gen: seed must be an integer, got ${opts.seed}`);
+  }
+  if (opts.queries > TOPICS.length * MAX_QUERIES_PER_TOPIC) {
+    throw new Error(
+      `scale-gen: queries must be <= ${TOPICS.length * MAX_QUERIES_PER_TOPIC} ` +
+      `(${MAX_QUERIES_PER_TOPIC} per topic keep the relevant sets FTS-disjoint), got ${opts.queries}`,
+    );
   }
   const rng = mulberry32(opts.seed);
   const n = opts.memories;
@@ -179,9 +219,49 @@ export function generateScaleCorpus(opts: ScaleGenOptions): ScaleCorpus {
     });
   }
 
+  // Superseded pass first: relevant labels must exclude superseded memories
+  // (the recall pipeline filters status='active', so a superseded label could
+  // never surface and would cap recall by construction).
+  const supersededKeys = new Set<string>();
+  for (let i = 0; i < n; i += 1) {
+    if (rng() < 0.02) supersededKeys.add(key(i));
+  }
+
+  // Query structure pass before content generation: the anchor must be
+  // embedded in exactly the relevant memories, so their keys are picked
+  // first. Clusters round-robin; every second query is entity-scoped and
+  // picks its entity from the cluster's members, then relevant labels from
+  // that entity's members only, so the entity filter can never hide a
+  // relevant label.
+  const planned: { cluster: number; tag: string; entity?: string; relevant: string[] }[] = [];
+  for (let q = 0; q < opts.queries; q += 1) {
+    const c = q % clusterCount;
+    const members: { k: string; e: string }[] = [];
+    for (let i = c; i < n; i += clusterCount) {
+      members.push({ k: key(i), e: entities[i % entities.length].name });
+    }
+    const scoped = q % 2 === 0;
+    let entity: string | undefined;
+    let relevantPool = members;
+    if (scoped) {
+      const entitySet = [...new Set(members.map((m) => m.e))];
+      entity = pick(rng, entitySet);
+      relevantPool = members.filter((m) => m.e === entity);
+    }
+    relevantPool = relevantPool.filter((m) => !supersededKeys.has(m.k));
+    const picked = sample(rng, relevantPool, Math.min(3, relevantPool.length));
+    planned.push({ cluster: c, tag: TAGS[Math.floor(q / clusterCount) % TAGS.length], entity, relevant: picked.map((m) => m.k) });
+  }
+  // key -> "anchor tag memo" marker for the anchored (relevant) memories.
+  const markedByKey = new Map<string, string>();
+  for (const p of planned) {
+    for (const k of p.relevant) markedByKey.set(k, `${ANCHORS[p.cluster]} ${p.tag} memo`);
+  }
+
   const memories: ScaleMemory[] = [];
   for (let i = 0; i < n; i += 1) {
-    const topic = TOPICS[i % clusterCount];
+    const cluster = i % clusterCount;
+    const topic = TOPICS[cluster];
     const detail = pick(rng, DETAILS);
     const scope = pick(rng, SCOPES);
     const category = CATEGORIES[i % CATEGORIES.length];
@@ -193,8 +273,8 @@ export function generateScaleCorpus(opts: ScaleGenOptions): ScaleCorpus {
       key: key(i),
       entity: entities[i % entities.length].name,
       category,
-      content: contentFor(category, topic, detail, scope, clause, String(i + 1)),
-      superseded_by: rng() < 0.02 ? replacement : null,
+      content: contentFor(category, topic, markedByKey.get(key(i)) ?? null, detail, scope, clause, String(i + 1)),
+      superseded_by: supersededKeys.has(key(i)) ? replacement : null,
     });
   }
 
@@ -213,48 +293,31 @@ export function generateScaleCorpus(opts: ScaleGenOptions): ScaleCorpus {
   }
   const clusterOf = (k: string): number => (parseInt(k.slice(1), 10) - 1) % clusterCount;
 
-  // Queries: clusters round-robin. Every second query is entity-scoped. A
-  // scoped query picks its entity from the cluster's members first, then takes
-  // relevant labels from that entity's members only, so the entity filter can
-  // never hide a relevant label. Unscoped queries also get noise labels, so
-  // noiseRate is not diluted by empty noise lists.
+  // Noise labels: same-entity memories from other clusters (scoped) or any
+  // other-cluster memory (unscoped), so noiseRate is not diluted.
   const queries: ScaleQuery[] = [];
-  for (let q = 0; q < opts.queries; q += 1) {
-    const c = q % clusterCount;
-    const members: { k: string; e: string }[] = [];
-    for (let i = c; i < n; i += clusterCount) {
-      members.push({ k: key(i), e: entities[i % entities.length].name });
-    }
-    const scoped = q % 2 === 0;
-    let entity: string | undefined;
-    let relevantPool = members;
-    if (scoped) {
-      const entitySet = [...new Set(members.map((m) => m.e))];
-      entity = pick(rng, entitySet);
-      relevantPool = members.filter((m) => m.e === entity);
-    }
-    const picked = sample(rng, relevantPool, Math.min(3, relevantPool.length));
-    const relevant = picked.map((m) => m.k);
-    const relevantSet = new Set(relevant);
+  for (let q = 0; q < planned.length; q += 1) {
+    const p = planned[q];
+    const relevantSet = new Set(p.relevant);
     let noise: string[] = [];
-    if (entity) {
-      const candidates = (byEntity.get(entity) ?? []).filter(
-        (k) => clusterOf(k) !== c && !relevantSet.has(k),
+    if (p.entity) {
+      const candidates = (byEntity.get(p.entity) ?? []).filter(
+        (k) => clusterOf(k) !== p.cluster && !relevantSet.has(k),
       );
       noise = sample(rng, candidates, Math.min(5, candidates.length));
       if (noise.length < 5) {
-        const taken = new Set([...relevant, ...noise]);
-        const global = memories.map((m) => m.key).filter((k) => !taken.has(k) && clusterOf(k) !== c);
+        const taken = new Set([...p.relevant, ...noise]);
+        const global = memories.map((m) => m.key).filter((k) => !taken.has(k) && clusterOf(k) !== p.cluster);
         noise = [...noise, ...sample(rng, global, 5 - noise.length)];
       }
     } else {
-      const global = memories.map((m) => m.key).filter((k) => !relevantSet.has(k) && clusterOf(k) !== c);
+      const global = memories.map((m) => m.key).filter((k) => !relevantSet.has(k) && clusterOf(k) !== p.cluster);
       noise = sample(rng, global, Math.min(5, global.length));
     }
     queries.push({
-      query: QUERY_TEMPLATES[q % QUERY_TEMPLATES.length](TOPICS[c]),
-      entity,
-      relevant,
+      query: QUERY_TEMPLATES[q % QUERY_TEMPLATES.length](TOPICS[p.cluster], ANCHORS[p.cluster], p.tag),
+      entity: p.entity,
+      relevant: p.relevant,
       noise,
     });
   }
