@@ -135,6 +135,40 @@ The dashboard reaches the sidecar over the compose network only
 `KOSHA_BACKUP_API_TOKEN`); an empty token makes the POST routes answer 503 —
 GET still returns settings and PUT still writes rows.
 
+## Export/import + redaction (Phase 9 / E3)
+
+Per-entity export and import keep the append-only guarantee across stores:
+
+- `npm run export -- --entity <name> [--format jsonl|markdown] [--out <file>]`
+  dumps every row of one entity (active + superseded, chains intact) as JSONL
+  (importable) or markdown (human-readable, not re-parsed). Exports re-emit
+  redacted originals verbatim — export files contain original content until
+  retention expires.
+- `npm run import -- --file <export.jsonl>` inserts rows with their original
+  UUIDs (re-keying would break `superseded_by` chains), keeping provenance,
+  status and created_at. Rows are re-embedded, so `KOSHA_ENDPOINT` +
+  `KOSHA_EMBEDDING_MODEL` must be reachable. Import never updates an existing
+  row: a row whose UUID already exists, or whose `(entity, content_hash)`
+  matches an ACTIVE row, is skipped as a duplicate — a superseded memory with
+  identical text never blocks a new active one. Import does not re-judge
+  (documented exception — restored rows keep their original provenance).
+  Chains are wired after insert in one transaction; a file referencing an
+  unknown `superseded_by` fails the whole import.
+- Redaction (admin-only, `POST /api/memories/<id>/redact`): supersedes a
+  memory with a `[redacted]` tombstone. Recall and the dashboard (curation
+  chains, graph) never surface the original again — but the original row and
+  its content stay in the DB and in backups until retention expires. That is
+  an honest limit: byte-level erasure would require breaking append-only,
+  which is rejected. Audit trail (provenance) survives. Redaction requires
+  `KOSHA_ADMIN_EMAILS` set — an empty admin list makes every signed-in user
+  an admin. It supersedes only the targeted row: an earlier version of the
+  same memory (A superseded by B, then B redacted) still shows up in curation
+  chains and the graph, and cannot be redacted afterwards (redaction needs an
+  active row).
+- CI: the drill (`.github/workflows/backup-drill.yml`) covers the
+  export/import roundtrip (uuids + chains + provenance + dedupe) and the
+  redaction tombstone on a GitHub-hosted runner.
+
 ## Disaster recovery
 
 Normal path: the sidecar decrypts `backup.destination` via D0. If the DB is
