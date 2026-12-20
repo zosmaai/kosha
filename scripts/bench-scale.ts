@@ -96,6 +96,8 @@ async function main(): Promise<void> {
   // entities.name UNIQUE constraint and stale rows survive. backfilled_files
   // references entities, so it must go too (Postgres FK rule).
   await db.query("TRUNCATE memory_edges, memories, backfilled_files, entities");
+  // Drop the HNSW index migrations just created; bulk-built after seeding instead.
+  await db.query("DROP INDEX IF EXISTS memories_hnsw");
   const embed = createEmbedder({ endpoint, embeddingModel, embeddingDim });
   const rerank: Reranker = createReranker({
     decisionEndpoint,
@@ -154,6 +156,12 @@ async function main(): Promise<void> {
       console.log(`seeded ${start + batch.length}/${corpus.memories.length}`);
     }
   }
+  // Index deferral: incremental HNSW maintenance over 1M inserts is infeasible
+  // (10-40h). Seed without it, then one bulk build. shortcut: default
+  // maintenance_work_mem, since /dev/shm is 64MB and caps the parallel build.
+  const idxT0 = performance.now();
+  await db.query("CREATE INDEX memories_hnsw ON memories USING hnsw (embedding vector_cosine_ops)");
+  console.log(`built HNSW index in ${((performance.now() - idxT0) / 1000).toFixed(0)}s`);
   for (let start = 0; start < corpus.edges.length; start += EDGE_BATCH) {
     const batch = corpus.edges.slice(start, start + EDGE_BATCH);
     const values: string[] = [];

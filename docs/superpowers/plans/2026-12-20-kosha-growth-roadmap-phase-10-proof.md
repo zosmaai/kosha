@@ -867,6 +867,8 @@ Any generator or runner bug found here: fix with a failing test first (Task 2 fi
 
 4. **Task 3/4 — bug in the plan's runner edge INSERT (fixed forward).** The plan's `scripts/bench-scale.ts` inserted edges with column list `(from_id, to_memory_id, kind)` but a two-expression tuple `VALUES ($1, $2)`, so Postgres rejected it: `INSERT has more target columns than expressions` (42601). The smoke run is the failing test. Fix: add the `'related'` literal to each tuple — `VALUES ($1, $2, 'related')` — matching the proven house style in `scripts/bench.ts:130`. Re-run of the smoke is the green check.
 
+5. **Task 4/5 — HNSW index deferral for the 1M run (perf fix-forward).** The plan's runner lets `runMigrations` create `memories_hnsw` (schema.sql:26) and then seeds 1M rows against it. Incremental HNSW maintenance over 1M inserts is infeasibly slow (graph work per insert), so the runner now drops `memories_hnsw` right after migrations, seeds without it, and bulk-builds it once after seeding. The GIN index `memories_fts` (on a STORED generated tsvector) is left to fastupdate and is not deferred. Query-time measurement is unaffected: the index exists at query time either way. Smoke re-run at N=2000 is the green check.
+
 ---
 
 ### Task 5: The 1M run on devserver
