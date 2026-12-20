@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     // OR binds looser than AND.
     const redactionFilter = query.activeOnly
       ? ""
-      : ` AND NOT EXISTS (SELECT 1 FROM memories s WHERE s.id = m.superseded_by AND s.content = '${REDACTED_MARKER}')`;
+      : ` AND NOT EXISTS (SELECT 1 FROM memories s WHERE s.id = m.superseded_by AND s.content = $4)`;
     const graphSql = `
       SELECT id, entity_id, category, content, status, superseded_by,
              provenance->>'session_id' AS session_id, provenance->>'machine' AS machine,
@@ -38,6 +38,8 @@ export async function GET(request: Request) {
       query.entities,
       query.activeOnly,
       perEntityCap(query.limit, entities.length),
+      // $4 exists only with the redaction filter — pg rejects param-count mismatch.
+      ...(query.activeOnly ? [] : [REDACTED_MARKER]),
     ]);
     // derives-from edges target packets, not memory nodes; the canvas shows related only
     const edges = await db.query<{ from_id: string; to_memory_id: string }>(
