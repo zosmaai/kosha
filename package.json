@@ -16,6 +16,8 @@
     "test:watch": "vitest",
     "migrate": "tsx scripts/migrate.ts",
     "backfill": "tsx scripts/backfill.ts",
+    "export": "tsx scripts/export.ts",
+    "import": "tsx scripts/import.ts",
     "backfill:seed": "tsx scripts/seed-backfill-state.ts",
     "bench": "tsx scripts/bench.ts",
     "worker": "tsx scripts/worker.ts",
