@@ -345,6 +345,77 @@ describe("scheduled backups + retention override (Phase 9 / E2)", () => {
     }
   });
 
+  it("startBackupScheduler advances the cursor on failure — retry waits for the next matching minute", async () => {
+    vi.useFakeTimers();
+    try {
+      let now = new Date(2026, 11, 20, 3, 58, 0);
+      const db = new FakeDb((sql) =>
+        sql.includes("FROM secrets")
+          ? [{ blob: BLOB }]
+          : sql.includes("FROM settings")
+            ? [{ key: "backup.schedule", value: "0 4 * * *" }]
+            : [],
+      );
+      let attempts = 0;
+      const d = deps({
+        db,
+        run: async (args) => {
+          if (args[0] === "backup-push") {
+            attempts += 1;
+            if (attempts > 1) throw new Error("destination unreachable"); // first push succeeds
+          }
+          return "";
+        },
+      });
+      const stop = startBackupScheduler(d, { intervalMs: 60_000, now: () => now });
+      now = new Date(2026, 11, 20, 3, 59, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick 03:59: first tick fires (Decision 1), succeeds -> lastRun 03:59
+      now = new Date(2026, 11, 20, 4, 0, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick 04:00: due, fails -> cursor advances to 04:00
+      now = new Date(2026, 11, 20, 4, 1, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick 04:01: (04:00, 04:01] no match -> no retry
+      now = new Date(2026, 11, 20, 4, 2, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // still no match
+      expect(attempts).toBe(2); // one success + one failure, no per-minute retry storm
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("startBackupScheduler retries a failed first-tick push each tick until it lands", async () => {
+    vi.useFakeTimers();
+    try {
+      let now = new Date(2026, 11, 20, 3, 59, 0);
+      const db = new FakeDb((sql) =>
+        sql.includes("FROM secrets")
+          ? [{ blob: BLOB }]
+          : sql.includes("FROM settings")
+            ? [{ key: "backup.schedule", value: "0 4 * * *" }]
+            : [],
+      );
+      let attempts = 0;
+      const d = deps({
+        db,
+        run: async (args) => {
+          if (args[0] === "backup-push") {
+            attempts += 1;
+            if (attempts < 2) throw new Error("destination unreachable"); // first push fails
+          }
+          return "";
+        },
+      });
+      const stop = startBackupScheduler(d, { intervalMs: 60_000, now: () => now });
+      await vi.advanceTimersByTimeAsync(60_000); // tick 03:59: first tick fires, fails -> lastRun stays null
+      now = new Date(2026, 11, 20, 4, 0, 0);
+      await vi.advanceTimersByTimeAsync(60_000); // tick 04:00: lastRun null -> due again, succeeds
+      expect(attempts).toBe(2);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("startBackupScheduler never fires without a schedule row", async () => {
     vi.useFakeTimers();
     try {

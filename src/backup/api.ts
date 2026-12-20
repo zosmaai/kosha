@@ -227,7 +227,10 @@ export function backupDue(expr: string, lastRun: Date | null, now: Date): boolea
  *  the last run. A schedule present at the first tick fires immediately
  *  (Decision 1 — one extra base backup, retention prunes it); a schedule
  *  written after startup anchors at the moment the loop first sees it, so it
- *  fires at the next matching minute, never immediately. The cursor is
+ *  fires at the next matching minute, never immediately. A failed push
+ *  advances the cursor to the failed minute, so the retry waits for the next
+ *  matching minute instead of re-firing every tick (a first-tick failure
+ *  keeps lastRun null and retries each tick until it lands). The cursor is
  *  in-memory: a sidecar restart costs at most one missed/extra window (the
  *  WAL keepalive keeps shipping regardless — cadence wobble is not data
  *  loss). Concurrent pushes are skipped, not queued; runBackupPush also
@@ -279,6 +282,9 @@ export function startBackupScheduler(
       log("scheduled backup pushed");
     } catch (err) {
       log(`scheduled backup failed: ${(err as Error).message}`);
+      // A failed window must not re-fire every tick: advance the cursor to
+      // the failed minute so the retry waits for the next matching minute.
+      if (lastRun !== null) lastRun = nowAt;
     } finally {
       inFlight = false;
     }

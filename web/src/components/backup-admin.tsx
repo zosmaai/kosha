@@ -29,18 +29,30 @@ export function BackupAdmin() {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const reload = useCallback(async () => {
-    const response = await fetch("/api/backup");
-    const body = (await response.json()) as Payload & { error?: string };
-    if (!response.ok) throw new Error(body.error ?? `load failed: ${response.status}`);
+  const applyPayload = useCallback((body: Payload) => {
     setPayload(body);
     setSchedule(body.schedule ?? "");
     setRetention(body.retention === null ? "" : String(body.retention));
   }, []);
 
+  const reload = useCallback(async () => {
+    const response = await fetch("/api/backup");
+    const body = (await response.json()) as Payload & { error?: string };
+    if (!response.ok) throw new Error(body.error ?? `load failed: ${response.status}`);
+    applyPayload(body);
+  }, [applyPayload]);
+
+  // settings-form.tsx shape: setState only inside .then, never synchronously
+  // in the effect body (react-hooks/set-state-in-effect).
   useEffect(() => {
-    reload().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
-  }, [reload]);
+    fetch("/api/backup")
+      .then(async (response) => {
+        const body = (await response.json()) as Payload & { error?: string };
+        if (!response.ok) throw new Error(body.error ?? `load failed: ${response.status}`);
+        applyPayload(body);
+      })
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+  }, [applyPayload]);
 
   async function call(method: "PUT" | "POST", path: string, body?: unknown): Promise<void> {
     setBusy(true);
