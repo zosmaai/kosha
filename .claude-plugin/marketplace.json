@@ -7,7 +7,7 @@
     {
       "name": "kosha",
       "source": "./connectors/claude",
-      "description": "Ship Claude Code sessions to kosha company memory."
+      "description": "Kosha company memory for Claude Code: shared memory across pi, Claude Code and opencode, recall without noise, restore to any point."
     }
   ],
   "description": "Kosha company memory for Claude Code: inject team memory, capture durable turns, ship sessions."
