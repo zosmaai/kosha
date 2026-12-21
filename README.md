@@ -8,6 +8,16 @@
   Available for the top agent harnesses — <strong>pi, Claude Code, opencode</strong> — and any MCP client. Postgres + pgvector, four MCP tools.
 </p>
 
+## Why kosha?
+
+AI agents have amnesia. Every session starts cold, every corrected mistake is
+re-learned, and what one person's agent discovers never reaches the next.
+**Kosha is the company memory** — one curated store where humans and agents are
+equal: an agent saves a lesson once, and every other agent recalls it before
+repeating the mistake. Not a transcript firehose — only durable knowledge, with
+supersession instead of deletion. The best memory for humans and agents across
+harnesses: pi, Claude Code, opencode, and any MCP client.
+
 ## Example session (illustrative)
 
 ```text
@@ -174,6 +184,12 @@ Add a person on the server host:
 npm run add-user -w web -- --email someone@your-company.com --name "Someone" --entity someone
 ```
 
+## Backup & portability
+
+Replication-based backup/restore (WAL-G sidecar, PITR, restore drill) and
+per-entity export/import live behind the admin dashboard and CLIs —
+runbook: [docs/backup.md](docs/backup.md).
+
 ## Setup
 
 Full docs: <https://zosmaai.github.io/kosha/> — install, connect, users, server.
@@ -189,3 +205,7 @@ npm run typecheck
 
 See [AGENTS.md](AGENTS.md) for agent guidance and [CONTEXT.md](CONTEXT.md) for
 infrastructure facts.
+
+---
+
+⭐ If kosha saves your agent from repeating a mistake, [star the repo](https://github.com/zosmaai/kosha).

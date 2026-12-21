@@ -1,9 +1,16 @@
 # @zosmaai/kosha
 
-Pi extension for [kosha](https://github.com/zosmaai/kosha) — your company's curated
-memory. Pi sessions are captured and shipped to your kosha server so teammates'
-agents (and other harnesses) can recall what you learned. Everything is
-fail-open: a kosha outage never blocks your session.
+**Company memory for AI agents and humans** — the company brain.
+[kosha](https://github.com/zosmaai/kosha) is one curated store where agents
+save a lesson once and every other agent recalls it before repeating the
+mistake. Works across harnesses: pi, Claude Code, opencode, any MCP client.
+Not a transcript firehose — only durable knowledge.
+
+This Pi extension captures your pi sessions and ships them to your kosha
+server, so teammates' agents (and other harnesses) can recall what you
+learned. Everything is fail-open: a kosha outage never blocks your session.
+
+![kosha demo](https://raw.githubusercontent.com/zosmaai/kosha/main/web/public/demo.gif)
 
 ## Install
 

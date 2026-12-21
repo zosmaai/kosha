@@ -1,14 +1,23 @@
 {
   "name": "@zosmaai/kosha",
-  "version": "0.1.0",
-  "description": "Pi extension for kosha \u2014 company memory: session sync to your kosha server, fail-open",
+  "version": "0.1.1",
+  "description": "Company memory for AI agents and humans — the company brain: one curated shared store (Postgres + pgvector) for pi, Claude Code, opencode and any MCP client. Session sync, fail-open.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zosmaai/kosha.git"
+  },
+  "homepage": "https://github.com/zosmaai/kosha",
   "keywords": [
     "pi-package",
-    "kosha",
+    "company-memory",
+    "company-brain",
     "memory",
-    "ai-agents"
+    "ai-agents",
+    "llm-memory",
+    "mcp",
+    "knowledge"
   ],
   "files": [
     "src",
@@ -18,6 +27,7 @@
     "access": "public"
   },
   "pi": {
+    "image": "https://raw.githubusercontent.com/zosmaai/kosha/main/docs/images/banner.png",
     "extensions": [
       "./src/index.ts"
     ]
