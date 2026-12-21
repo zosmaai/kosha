@@ -53,6 +53,19 @@ async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T) => P
   return results;
 }
 
+export async function withRetry<T>(fn: () => Promise<T>, attempts: number, backoffMs: number): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, backoffMs));
+    }
+  }
+  throw lastError;
+}
+
 function positiveInt(name: string, value: number, max?: number): number {
   if (!Number.isInteger(value) || value < 1 || (max !== undefined && value > max)) {
     throw new Error(`${name} must be an integer${max ? ` 1-${max}` : " >= 1"}, got ${value}`);
@@ -107,7 +120,7 @@ async function main(): Promise<void> {
 
   const failures = { embed: 0, rerank: 0 };
   const countedEmbed: Embedder = async (text) => {
-    try { return await embed(text); } catch (e) { failures.embed++; throw e; }
+    try { return await withRetry(() => embed(text), 3, 5000); } catch (e) { failures.embed++; throw e; }
   };
   // Probe both endpoints once up front. A dead endpoint would otherwise make
   // every query quietly degrade while still printing plausible numbers.
@@ -196,7 +209,7 @@ async function main(): Promise<void> {
   let judgeCalls = 0;
   const countedRerank: Reranker = async (input) => {
     judgeCalls += 1;
-    try { return await rerank(input); } catch (e) { failures.rerank++; throw e; }
+    try { return await withRetry(() => rerank(input), 3, 5000); } catch (e) { failures.rerank++; throw e; }
   };
   const supersededKeys = new Set(superseded.map((s) => s.key));
   const leakSet = new Set<string>();
