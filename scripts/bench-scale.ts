@@ -105,6 +105,15 @@ async function main(): Promise<void> {
   // Guard BEFORE any DDL/migrations: a misconfigured DSN must never touch another database.
   await assertBenchDb(db);
   await db.query('CREATE TABLE IF NOT EXISTS "user" (id text PRIMARY KEY)');
+  // A previous run may have left rows behind: the migration's incremental
+  // HNSW build over stale rows takes hours and wedges the runner before the
+  // bulk-build path is ever reached. Clear leftovers first; on a fresh
+  // database the tables do not exist yet and 42P01 is expected.
+  try {
+    await db.query("TRUNCATE memory_edges, memories, backfilled_files, entities");
+  } catch (err) {
+    if ((err as { code?: string }).code !== "42P01") throw err;
+  }
   await runMigrations(db, embeddingDim);
   // Same reset as scripts/bench.ts seed(). Without it a second run dies on the
   // entities.name UNIQUE constraint and stale rows survive. backfilled_files
