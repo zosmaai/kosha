@@ -879,6 +879,8 @@ Any generator or runner bug found here: fix with a failing test first (Task 2 fi
 
 10. **Gate re-runs 2026-12-21, part 2 — two runner fixes (code).** (a) `1eec3e1`: a transient `ETIMEDOUT` from the embedding endpoint at ~430k killed run 3; `withRetry` (3 attempts, 5s backoff) now wraps embed and rerank calls; startup probes stay single-attempt. (b) `2c5c5f9`: run 4 wedged for 48 min inside `runMigrations` because run 3 left 434k rows in `kosha_scale_bench` and the migration's incremental `CREATE INDEX memories_hnsw` over stale rows is the slow path the bench avoids; the runner now truncates leftovers before migrating (42P01 ignored on fresh DBs). The 8 parallel build workers also pegged devserver at load 40, starving ssh/psql — a symptom of the same wedge.
 
+11. **1M published run config (ZOS-390, launched 2026-12-22 01:20 local).** After the 480k gate passed (recall@5 0.661), the 1M run launched at `KOSHA_SCALE_EMBED_CONCURRENCY=16` — lowered from the gate's 32 at the user's request to protect the server — with `maintenance_work_mem='8GB'` and the index build kept at 8 parallel workers (raising workers is what stresses the box; the 8-worker build completed cleanly at 480k). Honest cost: seeding ~16h at ~17/s (vs ~8h at concurrency 32), plus a multi-hour bulk index build. The published seed-throughput number must state concurrency=16. Isolated DB `kosha_scale_bench`, tmux session `scale1m`, fixed log `/tmp/kosha-scale-1m.log` (no date rotation — that false-fired the 480k watch).
+
 ---
 
 ### Task 5: The 1M run on devserver
