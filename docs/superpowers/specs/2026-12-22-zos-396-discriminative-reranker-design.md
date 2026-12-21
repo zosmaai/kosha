@@ -43,12 +43,17 @@ New `RUBRIC`, same 5 levels, axis = whether the memory contains the knowledge
 the query asks for:
 
 ```
-0  irrelevant — no connection to what the query asks
-1  topically related, but does not contain the asked-for knowledge
-2  contains part of the asked-for knowledge, or useful context for answering it
-3  directly answers the query
-4  this is the thing being asked for
+0  irrelevant — contains nothing the query asks for
+1  topically related — shares the query's subject, contains none of the asked-for knowledge
+2  partial — contains some of the asked-for knowledge
+3  direct — contains the asked-for knowledge in full
+4  exact — this is precisely the knowledge the query asks for
 ```
+
+Level 2 must not carry an "or useful context" clause: that wording is exactly
+what let topical noise score ≥2 under the old rubric, and `minScore=2` cuts at
+the 1↔2 seam. The boundary guidance below is the single source of truth for
+that seam.
 
 Instructions gain a two-step decision procedure and boundary guidance at the
 seam that `minScore=2` actually cuts (1 vs 2):
@@ -75,12 +80,20 @@ failed decision call keeps RRF order (`src/recall.ts`).
   can audit each relabel without re-deriving it.
 - Held-out split preserved positionally: queries 1–16 tuning, 17–21 held out
   (the split `scripts/bench.ts` already documents).
-- Noise lists unchanged. No new memories, entities, or edges unless relabeling
-  cannot lift the tuning ceiling above the pinned floor.
-- Expected tuning ceiling after relabel: ~0.5 (mean of min(|relevant|,5)/5 for
-  sets of size 2–4), versus ~0.29 today.
+- Noise lists unchanged. No new memories, entities, or edges (fallback if the
+  measured floor still cannot be met is noted in the plan, not gated here).
+- **Why expansion still matters after the rubric fix:** the ~0.29 cap was an
+  artifact of the non-discriminative state — noise filled full 5-hit windows,
+  and `precisionInTopK` divides by window length. Once the rubric is
+  discriminative and `minScore=2` filters noise, windows shrink and precision is
+  no longer capped that way. Size-1 relevant sets still make precision@5 coarse
+  (1.0 or 0.2 per query) and leave recall@5 no headroom; sets of 2–4 make both
+  gates measure realistic multi-fact behavior.
 - `tests/bench-corpus.test.ts` invariants must keep passing (unique ids, known
-  entities/categories, disjoint relevant/noise, one superseded memory).
+  entities/categories, disjoint relevant/noise, one superseded memory), plus one
+  new structural assertion: every tuning query (indices 0–15) has
+  `relevant.length >= 2`. That guards the relabel itself, which is the quantity
+  the expansion is for — not a derived ceiling figure.
 
 ### 3. Bench floor + separation check (`scripts/bench.ts`)
 
@@ -92,19 +105,29 @@ failed decision call keeps RRF order (`src/recall.ts`).
 - **Capture scores:** extend the existing `countedRerank` wrapper (which already
   counts failures per arm) to also record, per query, each scored hit's
   fixture-id → score for the full arm. No extra judge calls.
-- **Held-out separation:** for the held-out queries (17–21), compute mean score
-  of relevant-labeled top-K hits vs mean score of noise-labeled top-K hits
-  (queries contributing no labeled hit on one side are skipped). Gate:
-  mean relevant > mean noise, strictly. This is the ticket's acceptance
-  criterion, verifiable in the same run that checks the floors. Per-query
-  separation prints in the report (tuning queries included, informational) so
-  a single bad query is visible, not averaged away.
-- **Precision floor:** after the measurement run, add `precisionAtK` to
-  `TARGETS` at measured-minus-0.05 (rounded down to a 0.05 step) and enforce it
-  in `gateMisses` alongside recall and noise. Anti-flake: pin only after **two
-  consecutive passing bench runs** (the decision model is stochastic; one
-  passing run proves nothing). If the two runs disagree by more than the margin,
-  widen the margin rather than pinning a flaky floor.
+- **Held-out separation:** computed over the **captured pool scores** (pre-
+  `minScore`-filter — that is what `countedRerank` sees, so noise scores stay
+  observable even when the rubric works). Pool all scored hits across the
+  held-out queries by label (relevant-labeled vs noise-labeled, by fixture id);
+  gate: mean(relevant scores) > mean(noise scores), strictly. If either side is
+  empty across all held-out queries, the gate fails — separation that cannot be
+  observed is not separation. Per-query separation prints in the report (tuning
+  queries included, informational) so a single bad query is visible, not
+  averaged away.
+- **Split encoding:** the tuning/held-out split currently lives only in a
+  comment being replaced. Add `const HELD_OUT_FROM = 16` to `scripts/bench.ts`
+  (queries at index ≥ 16 are held out) as the single source shared by the
+  separation gate and the fixture test.
+- **Precision floor:** the gated quantity is the existing full-arm mean over
+  all 21 queries (same as the recall and noise gates — no separate slice).
+  After the measurement run, add `precisionAtK` to `TARGETS` at
+  measured-minus-0.05 (rounded down to a 0.05 step) and enforce it in
+  `gateMisses` alongside recall and noise; keep print/gate/report naming
+  consistent (`precisionAtK` in `TARGETS`, `precisionInTopK` in arm reports —
+  do not rename the report field). Anti-flake: pin only after **two consecutive
+  passing bench runs** (the decision model is stochastic; one passing run proves
+  nothing). If the two runs disagree by more than the margin, widen the margin
+  rather than pinning a flaky floor.
 - Replace the 2026-12-19 drop-rationale comment block with a short restoration
   note (date, ticket, what changed).
 - Update published numbers: `README.md` Benchmarks section and `docs/bench.md`
@@ -117,19 +140,20 @@ No change to the degrade-safe contract. Rerank failure → RRF order
 (`src/recall.ts`); `minScore` filtering stays in recall; the bench still probes
 both endpoints up front and counts embed/rerank failures per arm. A decision
 endpoint that is down must not silently pass the new gates — the existing
-endpoint probe already fails the run on a dead judge.
+endpoint probe already fails the run on a dead judge. Score capture must guard
+on arm name ("full" only) and must not touch `uuidToFixture` during the
+pre-seed endpoint probe (TDZ).
 
 ### Testing
 
 - `tests/reranker.test.ts`: update the expected `criteria` array; assert the
   instructions contain the containment-axis line and still name the query only
   (hit text stays out of instructions).
-- `tests/bench-metrics.test.ts` / new: unit-test the separation mean (skip
-  rules) with a small synthetic input — bench-metrics is pure and testable
-  without a DB.
-- `tests/bench-corpus.test.ts`: keep passing as-is; add an assertion that the
-  tuning ceiling (mean min(|relevant|,5)/5 over queries 1–16) is ≥ 0.45, so a
-  future relabel-down cannot silently re-cap the gate.
+- Extend existing `tests/bench-metrics.test.ts` with the separation-mean logic
+  (pool-by-label, empty-side-fails rule) on a small synthetic input —
+  bench-metrics is pure and testable without a DB.
+- `tests/bench-corpus.test.ts`: keep passing as-is; add the structural
+  assertion from §2 (every tuning query has `relevant.length >= 2`).
 - `npm test` + `npm run typecheck` green at every commit (fresh worktree:
   `npm ci` once, then `npm run build -w web` before typecheck).
 - Full acceptance: devserver bench run (tmux, `kosha_bench`, probe
