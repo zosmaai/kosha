@@ -229,6 +229,12 @@ npm run typecheck
 See [AGENTS.md](AGENTS.md) for agent guidance and [CONTEXT.md](CONTEXT.md) for
 infrastructure facts.
 
+## Try kosha on Glama
+
+[kosha's Glama MCP server listing](https://glama.ai/mcp/servers/zosmaai/kosha):
+browse the tools and quality score, and test the server online with
+[MCP Inspector](https://glama.ai/mcp/inspector) before installing.
+
 ---
 
 ⭐ If kosha saves your agent from repeating a mistake, [star the repo](https://github.com/zosmaai/kosha).
