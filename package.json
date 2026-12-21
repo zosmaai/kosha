@@ -20,6 +20,7 @@
     "import": "tsx scripts/import.ts",
     "backfill:seed": "tsx scripts/seed-backfill-state.ts",
     "bench": "tsx scripts/bench.ts",
+    "bench:scale": "tsx scripts/bench-scale.ts",
     "worker": "tsx scripts/worker.ts",
     "sources": "tsx scripts/sources.ts",
     "backup-api": "tsx src/backup/api.ts"
