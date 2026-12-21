@@ -142,6 +142,29 @@ fails is counted failed and skipped — backfill is a re-runnable batch job,
 so chunk failure is by design. Config and env keys: [docs/setup.md](docs/setup.md);
 design: [the spec](docs/superpowers/specs/2026-12-13-kosha-decision-layer-design.md).
 
+## Benchmarks
+
+Retrieval quality proven by ablation + scale — not "best in class" (no
+outside baseline yet). Method, pinned model ids, and exact reproduction
+commands: [docs/bench.md](docs/bench.md).
+
+**Ablation** — synthetic fixture corpus, 2026-12-22:
+
+| arm | recall@5 | precision@5 | noise | p50 (ms) | p95 (ms) |
+|---|---|---|---|---|---|
+| full | 1.000 | 0.267 | 0.229 | 3995 | 5329 |
+
+**Scale** — 1,000,000 memories + link edges, seed 42, 2026-12-22,
+devserver:
+
+| metric | value |
+|---|---|
+| recall@5 | 0.745 |
+| noise | 0.000 |
+| p50 / p95 (ms) | 8984 / 12067 |
+| judge throughput | 0.11 decisions/s |
+| seed throughput | 237 memories/s |
+
 ## Web
 
 ![Overview](docs/images/overview.png)
