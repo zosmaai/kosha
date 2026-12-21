@@ -873,6 +873,10 @@ Any generator or runner bug found here: fix with a failing test first (Task 2 fi
 
 7. **Execution — the referenced sub-skills are not installed on this machine.** There is no `executing-plans` or `finishing-a-development-branch` skill under `~/.pi/agent/skills` (searched the whole home directory). Executed the plan task-by-task manually (checkboxes + this Deviations section) and opened the PR with the standard `gh` flow instead.
 
+8. **Task 5 ops — bench DB host is the tailnet IP, and the density gate config.** `docker port company-brain-db` maps 5432 to `100.98.23.124:5435` (tailnet bind), not `127.0.0.1` — a DSN with the loopback host gets ECONNREFUSED. The de-risking gate for the redesigned generator runs at N=240,000 (24 topics x 10,000/topic, ~1/4 of 1M density) with 64 queries, seed 42, and `KOSHA_SCALE_EMBED_CONCURRENCY=32` for speed (gate only; the published 1M run uses the default 8 so the seed-throughput number stays comparable). The gate must show recall@5 clearly above 0 and non-zero FTS match counts before the 1M re-run starts.
+
+9. **Gate re-runs 2026-12-21 — three ops deviations, no code change.** (a) The first 480k gate run died at 302k with a `memories_entity_id_fkey` violation: a push to main triggered the CI bench workflow on the same devserver runner, which truncated the shared `kosha_bench` mid-seed. Fix: the scale gate now runs on an isolated `kosha_scale_bench` database (same container, same guard). (b) The container's default 64MB `/dev/shm` starved the parallel HNSW build (3+ hours, unfinished, devserver hung under load and was rebooted); recreated `company-brain-db` with `--shm-size=8g` (named volume preserved) and set `maintenance_work_mem='4GB'`, `max_parallel_maintenance_workers=8` on `kosha_bench`/`kosha_scale_bench`. (c) Density clarification: `scale-gen` scales `entityCount = ceil(n/5000)` (480k → 96 entities, 1M → 200), so per-entity density is constant at 5,000; the density axis that grows with n is per-topic (24 topics fixed): 10k/topic at 240k, 20k at 480k, ~41.7k at 1M. The 480k step remains the right midpoint on that axis.
+
 ---
 
 ### Task 5: The 1M run on devserver
