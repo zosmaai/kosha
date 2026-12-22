@@ -41,6 +41,18 @@ npm run migrate       # apply DDL (needs KOSHA_DSN)
 npm run backfill -- --sessions '<glob>' --entity <name>
 ```
 
+## Company memory
+
+Before deciding where work runs (machine, deployment, rendering) or how the
+company does something established, recall from company memory first:
+
+```bash
+node ~/.config/kosha/sync.mjs recall --query "<what you need>"
+```
+
+Write durable outcomes back with the `remember` MCP tool (or
+`sync.mjs capture` for session turns). Never store raw transcripts.
+
 ## Conventions
 
 - Config key `kosha` in `~/.pi/agent/settings.json`, overridable by `KOSHA_*`
