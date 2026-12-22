@@ -53,6 +53,10 @@ describe("createReranker", () => {
     expect(qs[0].instructions).toContain("deploy steps");
     // Hit text travels in state only, not also in the instructions.
     expect(qs[0].instructions).not.toContain("use niri");
+    // Each question names its own state key so drex can discriminate the
+    // hits inside one shared state (ZOS-396 blocker fix, review 13 intact).
+    expect(qs[0].instructions).toContain("r_0");
+    expect(qs[1].instructions).toContain("r_1");
     expect(body.state).toBe("r_0: use niri\nr_1: use ghostty");
   });
 

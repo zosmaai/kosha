@@ -18,10 +18,13 @@ const RUBRIC = [
 ] as const;
 
 /** Two-step decision procedure + boundary guidance at the seam minScore=2 cuts. */
-function instructionsFor(query: string): string {
+function instructionsFor(query: string, key: string): string {
   return [
     "How relevant is this memory to the query?",
     "",
+    // Name this hit's state key: with all hit text in one shared state, drex
+    // returns identical scores for unlabelled questions (ZOS-396 blocker).
+    `Score the memory labelled ${key} in the state: does it contain knowledge that answers the query?`,
     "1. Identify the knowledge the query asks for.",
     "2. Check whether this memory contains that knowledge.",
     "",
@@ -49,8 +52,8 @@ export function createReranker(cfg: Parameters<typeof decisionTarget>[0], fetchI
       id: `r_${i}`,
       type: "score",
       // The hit text travels once, in state (r_<i>); instructions name the
-      // task and query only (review 13).
-      instructions: instructionsFor(query),
+      // task, query and this hit's state key only (review 13).
+      instructions: instructionsFor(query, `r_${i}`),
       criteria: [...RUBRIC],
     }));
     const state = hits.map((hit, i) => `r_${i}: ${hit.text.slice(0, RERANK_TEXT_CAP)}`).join("\n");
