@@ -46,6 +46,9 @@ export const auth = betterAuth({
       consentPage: "/mcp-consent",
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
+      // opencode (and Cursor, older Claude Code) omit application_type; infer
+      // native from an http loopback callback so they can register.
+      clientRegistrationDefaultApplicationType: "infer",
       // The whole identity story: the token carries the entity, so no tool needs a lookup.
       customAccessTokenClaims: ({ user }) => {
         // Null for client-credentials tokens: fail closed rather than mint a subject-less token.
