@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { mean, noiseRate, percentile, precisionInTopK, recallAtK } from "../scripts/bench-metrics";
+import {
+  HELD_OUT_FROM,
+  mean,
+  noiseRate,
+  percentile,
+  precisionInTopK,
+  recallAtK,
+  scorePoolByLabel,
+  separationPasses,
+} from "../scripts/bench-metrics";
 
 describe("recallAtK", () => {
   it("counts relevant hits in top-k", () => {
@@ -50,5 +59,41 @@ describe("mean", () => {
   it("averages values and returns 0 for empty input", () => {
     expect(mean([1, 2, 3])).toBe(2);
     expect(mean([])).toBe(0);
+  });
+});
+
+describe("HELD_OUT_FROM", () => {
+  it("splits the shipped corpus into 16 tuning queries and 5 held-out ones", () => {
+    expect(HELD_OUT_FROM).toBe(16);
+  });
+});
+
+describe("scorePoolByLabel", () => {
+  it("pools scores by each query's own labels, skipping unlabeled ids", () => {
+    const pool = scorePoolByLabel([
+      { relevant: ["a"], noise: ["b"], scores: [{ id: "a", score: 3 }, { id: "b", score: 0 }, { id: "c", score: 2 }] },
+      { relevant: ["b"], noise: ["a"], scores: [{ id: "b", score: 2 }, { id: "a", score: 1 }] },
+    ]);
+    // Same ids on both sides under different queries: (query, label) is the key.
+    expect(pool.relevant).toEqual([3, 2]);
+    expect(pool.noise).toEqual([0, 1]);
+  });
+
+  it("returns empty pools when no scores are captured", () => {
+    expect(scorePoolByLabel([{ relevant: ["a"], noise: ["b"], scores: [] }])).toEqual({ relevant: [], noise: [] });
+  });
+});
+
+describe("separationPasses", () => {
+  it("passes only when relevant mean is strictly above noise mean", () => {
+    expect(separationPasses({ relevant: [2, 3], noise: [0, 1] })).toBe(true);
+    expect(separationPasses({ relevant: [2], noise: [2] })).toBe(false);
+    expect(separationPasses({ relevant: [1], noise: [2] })).toBe(false);
+  });
+
+  it("fails when either side is empty", () => {
+    expect(separationPasses({ relevant: [], noise: [0] })).toBe(false);
+    expect(separationPasses({ relevant: [2], noise: [] })).toBe(false);
+    expect(separationPasses({ relevant: [], noise: [] })).toBe(false);
   });
 });
