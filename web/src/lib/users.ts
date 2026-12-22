@@ -19,7 +19,14 @@ export interface CreatedUser {
 }
 
 const ENTITY_RE = /^[a-z0-9][a-z0-9-]*$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function isEmail(value: string): boolean {
+  if (/\s/.test(value)) return false;
+  const at = value.indexOf("@");
+  if (at <= 0 || at !== value.lastIndexOf("@")) return false;
+  const domain = value.slice(at + 1);
+  const dot = domain.indexOf(".");
+  return dot > 0 && dot < domain.length - 1;
+}
 
 export function validateNewUser(
   input: NewUserInput,
@@ -29,7 +36,7 @@ export function validateNewUser(
   const name = (input.name ?? "").trim();
   const entity = (input.entity ?? "").trim().toLowerCase();
 
-  if (!EMAIL_RE.test(email)) throw new UserInputError("email is not well formed");
+  if (!isEmail(email)) throw new UserInputError("email is not well formed");
   const domain = email.split("@")[1];
   const allowed = opts.allowedDomains.map((d) => d.toLowerCase());
   if (allowed.length > 0 && !allowed.includes(domain)) {

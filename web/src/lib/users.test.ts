@@ -14,6 +14,8 @@ describe("validateNewUser", () => {
 
   it("rejects a malformed email", () => {
     expect(() => validateNewUser({ email: "nope", name: "X", entity: "x" }, opts)).toThrow(UserInputError);
+    expect(() => validateNewUser({ email: "a@b@zosma.ai", name: "X", entity: "x" }, opts)).toThrow(UserInputError);
+    expect(() => validateNewUser({ email: "a@zosma", name: "X", entity: "x" }, opts)).toThrow(UserInputError);
   });
 
   it("rejects an email outside the allowed domains", () => {
