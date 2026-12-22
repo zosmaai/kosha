@@ -1011,8 +1011,9 @@ Queries dropped below 2 relevant gained a new truthful memory (m42–m48).
 |---|---|---|---|---|---|---|---|
 | baseline (old rubric) | 2026-12-22 | 31 memories | 1.000 | 0.267 | 0.229 | rel 3.252 (n=5) / noise 3.252 (n=10) | FAIL (expected) |
 | run 1 (new rubric) | 2026-12-22 | 41 memories | 1.000 | 0.371 | 0.143 | rel 3.708 (n=5) / noise 3.708 (n=10) | FAIL — separation gate (stop rule) |
-| run 2 (new rubric) | | 41 memories | | | | | |
-| pinned (floor active) | | 41 memories | | | | | |
+| run 1 (audited fixture, 48 memories) | 2026-12-22 | 48 memories | 0.905 | 0.343 | 0.010 | rel 3.532 (n=5) / noise 0.596 (n=10) | PASS — full arm meets targets |
+| run 2 (audited fixture, 48 memories) | 2026-12-22 | 48 memories | 0.905 | 0.343 | 0.010 | rel 3.532 (n=5) / noise 0.596 (n=10) | PASS — full arm meets targets |
+| pinned (floor active) | | | | | | | |
 
 Baseline gate line (verbatim):
 
@@ -1025,10 +1026,12 @@ Seeded: 4 entities, 31 memories, 3 edges, 21 queries. Full arm p50/p95: 3851/387
 Pinned run targets line (verbatim):
 
 ```
-<from /tmp/kosha-bench-pinned.log>
+targets      >= 0.8      >= 0.25 <= 0.25
 ```
 
-Precision floor computation: p1 = `<>`, p2 = `<>`, measured = `<>`, margin = `<>`, **floor = `<>`**.
+Pinned run full arm: recall@5 0.905, precision@5 0.343, noise 0.010, p50/p95 5172/5326 ms; held-out separation rel 3.532 (n=5) / noise 0.596 (n=10) PASS.
+
+Precision floor computation: p1 = `0.343`, p2 = `0.343`, measured = `0.343`, margin = `0.05`, **floor = `0.25`** (k = floor((34−5)/5) = 5 → 5·5/100).
 
 ## Deviations (filled during execution)
 

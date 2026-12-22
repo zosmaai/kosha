@@ -51,8 +51,16 @@ KOSHA_SCALE_MEMORIES=1000000 npm run bench:scale # scale (devserver, tmux)
 
 ## Metrics
 
-recall@5, precision@5 (informational, the fixture caps it, see the TARGETS
-comment in `scripts/bench.ts`), noise rate, p50/p95 per-query latency, judge
-throughput (decisions/s during the query phase), seed throughput
-(memories/s). Targets gate the fixture ablation only. The scale run reports
-honest numbers without a gate.
+recall@5, precision@5, noise rate, held-out separation, p50/p95 per-query
+latency, judge throughput (decisions/s during the query phase), seed
+throughput (memories/s). Targets gate the fixture ablation only: recall@5
+≥ 0.8, precision@5 ≥ 0.25, noise ≤ 0.25, and held-out separation (mean
+pre-minScore rerank score of relevant-labeled hits strictly above noise-labeled
+hits, pooled per query across the held-out slice `HELD_OUT_FROM` in
+`scripts/bench-metrics.ts`). The reranker rubric scores knowledge containment
+(does the memory contain what the query asks for), not lexical overlap. The
+scale run reports honest numbers without a gate.
+
+Ablation numbers above are **(self-reported)** — transcribed from the pinned
+devserver run on 2026-12-22 (full arm recall@5 0.905, precision@5 0.343,
+noise 0.010); reproduce them with the commands in this file.

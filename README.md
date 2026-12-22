@@ -158,11 +158,11 @@ Retrieval quality proven by ablation + scale — not "best in class" (no
 outside baseline yet). Method, pinned model ids, and exact reproduction
 commands: [docs/bench.md](docs/bench.md).
 
-**Ablation** — synthetic fixture corpus, 2026-12-22:
+**Ablation** — synthetic fixture corpus, 2026-12-22 **(self-reported; reproduce with the commands in [docs/bench.md](docs/bench.md))**:
 
 | arm | recall@5 | precision@5 | noise | p50 (ms) | p95 (ms) |
 |---|---|---|---|---|---|
-| full | 1.000 | 0.267 | 0.229 | 3995 | 5329 |
+| full | 0.905 | 0.343 | 0.010 | 5172 | 5326 |
 
 **Scale** — 1,000,000 memories + link edges, seed 42, 2026-12-22,
 devserver:
