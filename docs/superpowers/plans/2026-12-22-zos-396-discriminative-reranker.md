@@ -25,7 +25,7 @@
 - **Devserver scratch checkout:** `~/code/kosha-zos-396` — outside `~/code/pi-packages` (which is an npm workspace root; phase-10 deviation 2), never the live `~/code/kosha` service checkout.
 - **Pinned model set (never assume, probe first):** embeddings `embeddinggemma-2` dim 768 at `http://100.73.184.79:8001/v1` (the base MUST include `/v1` — `src/embed.ts` appends `/embeddings`, phase-10 deviation 3). Decision endpoint `http://100.73.184.79:5040/v1` (drex on cachyos; if it refuses, check `drex.service` on cachyos before anything else). `KOSHA_JUDGE_MODEL` unset in bench runs.
 - **Secret handling:** the DB password stays in the run shell only (`docker inspect ... POSTGRES_PASSWORD`), never written into a committed file or chat. The commands below build the DSN inside the remote shell so no secret is printed.
-- **Fixture facts:** 31 memories today; 10 queries (q1, q3, q4, q5, q8, q9, q11, q13, q15, q16) have no truthful existing second label and each gain one new memory (m32–m41 → **31 → 41 memories**). q14 gains the truthful relabel m03. m29 is reworded and superseded by m28; m30 is superseded by m31. Noise lists and edges are unchanged.
+- **Fixture facts:** 31 memories today; 10 queries (q1, q3, q4, q5, q8, q9, q11, q13, q15, q16) have no truthful existing second label and each gain one new memory (m32–m41 → **31 → 41 memories**). q14 gains the truthful relabel m03. m29 is reworded and superseded by m28; m30 is superseded by m31. Noise lists and edges are unchanged. *(Superseded by the label-truthfulness audit: the fixture ended at **48 memories** (m32–m48); see the audit table under Measurements.)*
 - **Labels stay truthful:** a memory is relevant iff it contains knowledge the query asks for, not because it shares words. The justification table below is part of the audit trail.
 - **Bench baseline (current rubric, from the A3 run):** full arm recall@5 1.000, precision@5 0.267, noise 0.229. Baseline diagnosis (Task 3) re-measures the *score inversion* directly with score capture.
 
@@ -577,6 +577,8 @@ git commit -m "feat: containment-axis reranker rubric with 1↔2 seam guidance (
 
 ### Task 5: Fixture expansion + invariant tests (`tests/fixtures/bench-corpus.json`, `tests/bench-corpus.test.ts`)
 
+**Executed with deviation:** the label-truthfulness audit added m42–m48 on top of the planned m32–m41, so the final fixture is **48 memories / 21 queries** (not 41); the post-review label-rule consistency fix also re-added m34 to q04 and m36 to q08. Final counts and per-query justifications: the audit table under Measurements.
+
 **Files:**
 - Modify: `tests/fixtures/bench-corpus.json`
 - Test: `tests/bench-corpus.test.ts`
@@ -984,7 +986,13 @@ memories in state keyed `r_<i>`, one score question per key, current
 `instructionsFor` + RUBRIC) against drex; scores below the 1↔2 seam got a manual
 read of memory text vs query intent, with the decision model judging keep/demote.
 Truthfulness rule: a relevant label is over-generous iff the memory does not
-contain the knowledge the query asks for. Noise lists unchanged (no noise label
+contain the knowledge the query asks for. Consistent scope rule (post-review
+Fix 1, owner decision): **steps in the operation's own workflow (including
+required before/after steps) are in scope; adjacent-topic facts that merely
+share the subject are not.** Under that rule the q04/m34 ("post-rotation
+steps") and q08/m36 ("restore prerequisite") demotions were retracted — they
+are workflow steps, same shape as the added m43/m45 — while q06/m25 stays
+demoted (adjacency fact, not a workflow step). Noise lists unchanged (no noise label
 scored ≥ 2; no demoted memory is plainly noise — all share the query's subject).
 Queries dropped below 2 relevant gained a new truthful memory (m42–m48).
 
@@ -993,11 +1001,11 @@ Queries dropped below 2 relevant gained a new truthful memory (m42–m48).
 | q01 when can we deploy to staging? | m01, m32 | — | — |
 | q02 how do I deploy to production safely? | m03 | m04 (1.34; outage lesson, not safe-deploy knowledge) | m42 jonas/howto: canary-failure response = safe-deploy knowledge |
 | q03 why did the production outage happen? | m04, m33 | — | — |
-| q04 how do I rotate the staging credentials? | m14 | m34 (1.36; post-rotation steps, not the rotation itself) | m43 maya/howto: key invalidation = rotation knowledge |
+| q04 how do I rotate the staging credentials? | m14, m34 (re-added, Fix 1) | — (m34 demotion retracted: post-rotation step is workflow scope) | m43 maya/howto: key invalidation = rotation knowledge |
 | q05 what is ticket HBN-4412 about? | m15, m35 | — | — |
 | q06 what is the portal revamp status? | m18 | m07 (1.05; roadmap focus, not status), m08 (0.93; survey demand, not status), m25 (1.30; beta count, not status) | m44 lin/fact: current revamp status |
 | q07 how long are database backups kept? | m09, m22 | — | — |
-| q08 how do I restore the database? | m10 | m36 (1.47; restore prerequisite, not the restore procedure) | m45 jonas/howto: post-restore verification = restore knowledge |
+| q08 how do I restore the database? | m10, m36 (re-added, Fix 1) | — (m36 demotion retracted: restore prerequisite is workflow scope) | m45 jonas/howto: post-restore verification = restore knowledge |
 | q09 who reviews deploy script changes? | m11, m37 | — | — |
 | q10 what is the on-call rotation? | m17 | m24 (0.53; escalation policy, not the rotation) | m46 maya/fact: rotation structure |
 | q11 what are the API rate limits? | m20, m38 | — | — |
@@ -1014,6 +1022,8 @@ Queries dropped below 2 relevant gained a new truthful memory (m42–m48).
 | run 1 (audited fixture, 48 memories) | 2026-12-22 | 48 memories | 0.905 | 0.343 | 0.010 | rel 3.532 (n=5) / noise 0.596 (n=10) | PASS — full arm meets targets |
 | run 2 (audited fixture, 48 memories) | 2026-12-22 | 48 memories | 0.905 | 0.343 | 0.010 | rel 3.532 (n=5) / noise 0.596 (n=10) | PASS — full arm meets targets |
 | pinned (floor active) | | | | | | | |
+
+Run 1 and run 2 above were two separate invocations of `npm run bench` (fresh seed + full arm walk each) — the anti-flake rule requires two consecutive passing runs, not one run measured twice.
 
 Baseline gate line (verbatim):
 
@@ -1036,3 +1046,5 @@ Precision floor computation: p1 = `0.343`, p2 = `0.343`, measured = `0.343`, mar
 ## Deviations (filled during execution)
 
 1. **BLOCKER at Task 6, Run 1 — held-out separation gate FAIL, root cause found.** Run 1 (new rubric, 41 memories): recall@5 1.000, precision@5 0.371, noise 0.143 (recall/noise gates pass), but held-out separation 3.708 vs 3.708 — exact tie. Per-query sep means are identical on both sides for **all 21 queries** in both the baseline and Run 1: the decision endpoint returns bit-identical scores for every question in one `decide()` call when the hit text lives only in `state` (verified directly: identical instructions + state-distinct hits → same score 3.6733 for both; text moved into per-hit instructions → 3.807 vs 0.029, discriminative). The reranker's "hit text travels in state only" design (src/reranker.ts, pinned by tests/reranker.test.ts `not.toContain("use niri")`) is invisible to this model, so rerank scores are constant per query and separation can never pass. The plan's Task 4 rubric rewrite keeps that structure, so the plan's expected PASS is unachievable without changing the question structure (hit text into per-hit instructions, or one decide() per hit) — a deviation requiring owner decision. Stopped per Task 6 Step 2; no thresholds tuned.
+2. **Variant A applied (owner decision) — keyed questions instead of shared-state-only hit text.** Root cause (entry 1): drex returns identical scores for all questions in one `decide()` call when hit text lives only in `state` — identical questions, identical scores. The fix must make each question's text visible to the model. Two variants were A/B tested: **A** (keyed questions — each hit's text stays in state under its own `r_<i>` key, and each question's instructions name that key: "Score the memory labelled r_<i> in the state") and **B** (hit text moved into per-hit instructions). A/B numbers (pre-audit fixture): A — held-out separation 3.709 vs 0.592, recall@5 0.798; B — 3.732 vs 0.515, recall@5 0.798. Both variants failed the recall@5 gate pre-audit (fixture labels too generous); the separation gate passed for both. A chosen: same cost (one `decide()` call per query, unchanged), review 13 invariant preserved (hit text travels in state, not instructions), and no injection surface (memory text never enters instructions). Owner sign-off: A/B decision in chat + inbox thread `zos-396-reranker`. Branches: `zos-396-ab-reranker` (c4f68d9, variant A) and `zos-396-ab-reranker-b` (6fc1c60, variant B). A applied to this plan branch as c4f68d9.
+3. **Label-truthfulness audit (post c4f68d9) — fixture 41 → 48 memories.** The audit judged every tuning query's relevant+noise memories against drex and demoted over-generous labels. Final counts after the post-review consistency fix (Fix 1): **7 demotions** (m04, m07, m08, m25, m24, m23, m21), **7 additions** (m42–m48) — the initial audit demoted 9 and added 7, but the m34/m36 demotions were retracted under the consistent workflow-scope rule (q04/q08 re-added; see the audit table under Measurements for per-query justifications). q14/m03 kept with the plan's approved justification ("watch the canary for ten minutes" = 600-second default) despite a low-confidence judge lean (drex 0.92, judge lean 0.68 demote @ 0.36 confidence) — flagged for possible owner revisit.
