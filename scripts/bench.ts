@@ -41,16 +41,14 @@ import {
 } from "./bench-metrics";
 
 const K = 5;
-// Floors from the A1 doc's baseline section (spec defaults), recalibrated
-// 2026-12-19: precision@5 was dropped from the hard gate because the fixture
-// caps it — relevant sets are 1-4 memories per query (23 labels over 16 tuning
-// queries), so mean precision@5 cannot exceed ~0.29 without shrinking the
-// window via the score-threshold knob, and the current decision model scores
-// noise memories >= relevant ones, so the threshold cannot shrink it (measured
-// slice precision 0.288 = exactly the ceiling). Recall and noise floors still
-// pass today (1.0 / 0.229) and catch regressions. Restoring a precision floor
-// needs a discriminative reranker — tracked as a follow-up work item.
-const TARGETS = { recallAtK: 0.8, noiseRate: 0.25 };
+// Floors (ZOS-396, 2026-12-22): precision@5 was dropped 2026-12-19 because the
+// old rubric was not discriminative (noise scored >= relevant, so minScore
+// could not shrink the window) and the fixture's size-1 relevant sets made
+// mean precision@5 sit at the non-discriminative ceiling (~0.29); the cap was
+// conditional on window length, not structural. Restored after the rubric axis
+// moved to knowledge containment and tuning relevant sets grew to >= 2,
+// pinned at measured-minus-margin after two consecutive passing runs.
+const TARGETS = { recallAtK: 0.8, noiseRate: 0.25, precisionAtK: 0.25 };
 
 interface Corpus {
   entities: { name: string; kind: string; bio: string }[];
@@ -298,7 +296,7 @@ async function main(): Promise<void> {
       (r.supersededLeaks.length ? `  LEAK: ${r.supersededLeaks.join(",")}` : "") + degraded,
     );
   }
-  console.log(`targets      >= ${TARGETS.recallAtK}${"(info)".padStart(13)} <= ${TARGETS.noiseRate}`);
+  console.log(`targets      >= ${TARGETS.recallAtK}${`>= ${TARGETS.precisionAtK}`.padStart(13)} <= ${TARGETS.noiseRate}`);
   console.log(
     `held-out separation (q${HELD_OUT_FROM + 1}-${corpus.queries.length}, pre-minScore pool): ` +
     (heldOutPool.relevant.length && heldOutPool.noise.length
@@ -358,6 +356,7 @@ async function main(): Promise<void> {
   const gateMisses = [
     fullReport.recallAtK < TARGETS.recallAtK ? `recall@${K} ${fullReport.recallAtK.toFixed(3)} < ${TARGETS.recallAtK}` : null,
     fullReport.noiseRate > TARGETS.noiseRate ? `noise ${fullReport.noiseRate.toFixed(3)} > ${TARGETS.noiseRate}` : null,
+    fullReport.precisionInTopK < TARGETS.precisionAtK ? `precision@${K} ${fullReport.precisionInTopK.toFixed(3)} < ${TARGETS.precisionAtK}` : null,
     !heldOutPasses
       ? heldOutPool.relevant.length === 0 || heldOutPool.noise.length === 0
         ? "held-out separation unobservable (one side empty)"
