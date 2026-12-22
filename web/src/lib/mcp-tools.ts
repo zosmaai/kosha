@@ -165,7 +165,7 @@ function registerTools(server: McpServer): void {
 }
 
 export function buildServer(): McpServer {
-  const server = new McpServer({ name: "kosha", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "kosha", version: "0.1.1" }, { instructions: INSTRUCTIONS });
   registerTools(server);
   return server;
 }

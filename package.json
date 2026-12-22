@@ -1,6 +1,6 @@
 {
   "name": "@zosmaai/kosha",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Kosha — curated, centralised company memory. Harness-neutral; pi is one client. One Postgres.",
   "license": "MIT",
