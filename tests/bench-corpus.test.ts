@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { HELD_OUT_FROM } from "../scripts/bench-metrics";
 
 interface Fixture {
   company: string;
@@ -33,12 +34,31 @@ describe("bench corpus fixture", () => {
     for (const m of corpus.memories) expect(["fact", "lesson", "howto"]).toContain(m.category);
   });
 
-  it("has exactly one superseded memory pointing at an active one", () => {
+  it("has superseded memories that point at active ones and are never labeled relevant", () => {
     const superseded = corpus.memories.filter((m) => m.superseded_by !== null);
-    expect(superseded.length).toBe(1);
-    const target = corpus.memories.find((m) => m.id === superseded[0].superseded_by);
-    expect(target).toBeDefined();
-    expect(target!.superseded_by).toBeNull();
+    expect(superseded.length).toBeGreaterThan(0);
+    for (const s of superseded) {
+      const target = corpus.memories.find((m) => m.id === s.superseded_by);
+      expect(target, `superseded_by target for ${s.id}`).toBeDefined();
+      expect(target!.superseded_by).toBeNull();
+    }
+    const supersededIds = new Set(superseded.map((m) => m.id));
+    for (const q of corpus.queries) {
+      expect(q.relevant.filter((id) => supersededIds.has(id))).toEqual([]);
+    }
+  });
+
+  it("gives every tuning query at least two relevant memories", () => {
+    for (let i = 0; i < HELD_OUT_FROM; i++) {
+      const q = corpus.queries[i];
+      expect(q, `query index ${i} missing`).toBeDefined();
+      expect(q.relevant.length, q.query).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("splits into tuning and held-out queries at HELD_OUT_FROM", () => {
+    expect(corpus.queries.slice(0, HELD_OUT_FROM)).toHaveLength(HELD_OUT_FROM);
+    expect(corpus.queries.length).toBeGreaterThan(HELD_OUT_FROM);
   });
 
   it("labels every query with existing, disjoint relevant/noise ids", () => {

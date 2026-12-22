@@ -35,9 +35,19 @@
     { "id": "m26", "entity": "jonas", "category": "howto", "content": "To add a staging namespace, copy the template in infra/templates", "superseded_by": null },
     { "id": "m27", "entity": "maya", "category": "fact", "content": "Staging deploys after 14:00 UTC avoid the morning build queue", "superseded_by": null },
     { "id": "m28", "entity": "jonas", "category": "fact", "content": "Harborline's deploy_canary_wait flag defaults to 600 seconds", "superseded_by": null },
-    { "id": "m29", "entity": "jonas", "category": "fact", "content": "Harborline's deploy_canary_wait flag defaults to 600 seconds", "superseded_by": null },
-    { "id": "m30", "entity": "maya", "category": "fact", "content": "Harborline's headquarters is in Berlin", "superseded_by": null },
-    { "id": "m31", "entity": "maya", "category": "fact", "content": "Harborline moved its headquarters from Berlin to Lisbon in 2026", "superseded_by": null }
+    { "id": "m29", "entity": "jonas", "category": "fact", "content": "Harborline's deploy_canary_wait flag used to default to 300 seconds before the 2026 change", "superseded_by": "m28" },
+    { "id": "m30", "entity": "maya", "category": "fact", "content": "Harborline's headquarters is in Berlin", "superseded_by": "m31" },
+    { "id": "m31", "entity": "maya", "category": "fact", "content": "Harborline moved its headquarters from Berlin to Lisbon in 2026", "superseded_by": null },
+    { "id": "m32", "entity": "maya", "category": "fact", "content": "Staging deploys can start no earlier than 10:00 UTC and must finish before 18:00 UTC", "superseded_by": null },
+    { "id": "m33", "entity": "jonas", "category": "lesson", "content": "A misconfigured canary timeout triggered the March 2026 production outage", "superseded_by": null },
+    { "id": "m34", "entity": "maya", "category": "howto", "content": "After rotating the staging API keys, update the staging secrets in Vault and restart the worker fleet", "superseded_by": null },
+    { "id": "m35", "entity": "lin", "category": "fact", "content": "HBN-4412 is the portal login bug ticket, blocked on the auth provider fix until Q1", "superseded_by": null },
+    { "id": "m36", "entity": "jonas", "category": "howto", "content": "Before restoring a database, stop the application pods so no writes arrive during the restore", "superseded_by": null },
+    { "id": "m37", "entity": "maya", "category": "fact", "content": "Deploy script pull requests are tagged sre-review for jonas to pick up", "superseded_by": null },
+    { "id": "m38", "entity": "maya", "category": "fact", "content": "The API rate limit for burst traffic is 60 requests per second per key", "superseded_by": null },
+    { "id": "m39", "entity": "jonas", "category": "fact", "content": "Staging's Kubernetes 1.29 cluster is scheduled to upgrade to 1.30 in Q1 2027", "superseded_by": null },
+    { "id": "m40", "entity": "maya", "category": "fact", "content": "Harborline's Lisbon headquarters is in the Santos district", "superseded_by": null },
+    { "id": "m41", "entity": "lin", "category": "howto", "content": "To reach customer support during an active outage, page the on-call via #support or email support@harborline.example", "superseded_by": null }
   ],
   "edges": [
     { "from": "m03", "to": "m28" },
@@ -45,22 +55,22 @@
     { "from": "m17", "to": "m24" }
   ],
   "queries": [
-    { "query": "when can we deploy to staging?", "relevant": ["m01"], "noise": ["m27", "m02"] },
+    { "query": "when can we deploy to staging?", "relevant": ["m01", "m32"], "noise": ["m27", "m02"] },
     { "query": "how do I deploy to production safely?", "entity": "jonas", "relevant": ["m03", "m04"], "noise": ["m01", "m16"] },
-    { "query": "why did the production outage happen?", "relevant": ["m04"], "noise": ["m16", "m13"] },
-    { "query": "how do I rotate the staging credentials?", "relevant": ["m14"], "noise": ["m20", "m13"] },
-    { "query": "what is ticket HBN-4412 about?", "relevant": ["m15"], "noise": ["m25", "m12"] },
+    { "query": "why did the production outage happen?", "relevant": ["m04", "m33"], "noise": ["m16", "m13"] },
+    { "query": "how do I rotate the staging credentials?", "relevant": ["m14", "m34"], "noise": ["m20", "m13"] },
+    { "query": "what is ticket HBN-4412 about?", "relevant": ["m15", "m35"], "noise": ["m25", "m12"] },
     { "query": "what is the portal revamp status?", "relevant": ["m07", "m08", "m18", "m25"], "noise": ["m12", "m15"] },
     { "query": "how long are database backups kept?", "relevant": ["m09", "m22"], "noise": ["m10", "m19"] },
-    { "query": "how do I restore the database?", "relevant": ["m10"], "noise": ["m09", "m22"] },
-    { "query": "who reviews deploy script changes?", "relevant": ["m11"], "noise": ["m03", "m17"] },
+    { "query": "how do I restore the database?", "relevant": ["m10", "m36"], "noise": ["m09", "m22"] },
+    { "query": "who reviews deploy script changes?", "relevant": ["m11", "m37"], "noise": ["m03", "m17"] },
     { "query": "what is the on-call rotation?", "relevant": ["m17", "m24"], "noise": ["m05", "m01"] },
-    { "query": "what are the API rate limits?", "relevant": ["m20"], "noise": ["m14", "m13"] },
+    { "query": "what are the API rate limits?", "relevant": ["m20", "m38"], "noise": ["m14", "m13"] },
     { "query": "when is the production deploy freeze?", "relevant": ["m02", "m23"], "noise": ["m01", "m27"] },
-    { "query": "what Kubernetes version does staging run?", "relevant": ["m13"], "noise": ["m16", "m26"] },
-    { "query": "what is the deploy_canary_wait default?", "relevant": ["m28"], "noise": ["m29", "m20"] },
-    { "query": "where is Harborline's headquarters?", "relevant": ["m31"], "noise": ["m30"] },
-    { "query": "how do I contact Harborline customer support?", "relevant": ["m21"], "noise": ["m17", "m05"] }
+    { "query": "what Kubernetes version does staging run?", "relevant": ["m13", "m39"], "noise": ["m16", "m26"] },
+    { "query": "what is the deploy_canary_wait default?", "relevant": ["m28", "m03"], "noise": ["m29", "m20"] },
+    { "query": "where is Harborline's headquarters?", "relevant": ["m31", "m40"], "noise": ["m30"] },
+    { "query": "how do I contact Harborline customer support?", "relevant": ["m21", "m41"], "noise": ["m17", "m05"] }
     ,{ "query": "who signs off lifting a deploy freeze early?", "relevant": ["m23"], "noise": ["m02", "m04"] }
     ,{ "query": "where do deploy results get posted?", "relevant": ["m05"], "noise": ["m24", "m17"] }
     ,{ "query": "how do I add a new staging namespace?", "relevant": ["m26"], "noise": ["m13", "m01"] }
