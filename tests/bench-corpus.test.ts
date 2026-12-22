@@ -41,6 +41,8 @@ describe("bench corpus fixture", () => {
       const target = corpus.memories.find((m) => m.id === s.superseded_by);
       expect(target, `superseded_by target for ${s.id}`).toBeDefined();
       expect(target!.superseded_by).toBeNull();
+      // Seeding resolves superseded_by by content match; identical content would be ambiguous.
+      expect(s.content).not.toBe(target!.content);
     }
     const supersededIds = new Set(superseded.map((m) => m.id));
     for (const q of corpus.queries) {

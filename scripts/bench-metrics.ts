@@ -70,3 +70,48 @@ export function separationPasses(pool: { relevant: number[]; noise: number[] }):
   if (pool.relevant.length === 0 || pool.noise.length === 0) return false;
   return mean(pool.relevant) > mean(pool.noise);
 }
+
+/** Maps the held-out queries to their captured pre-minScore scores.
+ * Query i (>= heldOutFrom) pairs with the fullScores key heldOutFrom + j, the
+ * same offset bench.ts uses when it stores scores under `currentQuery`. */
+export function heldOutScores(
+  queries: { relevant: string[]; noise: string[] }[],
+  heldOutFrom: number,
+  scoresByQuery: Map<number, { id: string; score: number }[]>,
+): QueryScores[] {
+  return queries.slice(heldOutFrom).map((q, j) => ({
+    relevant: q.relevant,
+    noise: q.noise,
+    scores: scoresByQuery.get(heldOutFrom + j) ?? [],
+  }));
+}
+
+export interface FullArmGateReport {
+  recallAtK: number;
+  precisionInTopK: number;
+  noiseRate: number;
+  embedFailures: number;
+  rerankFailures: number;
+}
+
+/** Full-arm gate misses. A degraded arm (embed/rerank failures) fails the
+ * gate too: recall() swallows those failures, so the numbers alone look fine. */
+export function gateMisses(
+  full: FullArmGateReport,
+  targets: { recallAtK: number; noiseRate: number; precisionAtK: number },
+  k: number,
+  heldOut: { passes: boolean; relevant: number[]; noise: number[] },
+): string[] {
+  return [
+    full.recallAtK < targets.recallAtK ? `recall@${k} ${full.recallAtK.toFixed(3)} < ${targets.recallAtK}` : null,
+    full.noiseRate > targets.noiseRate ? `noise ${full.noiseRate.toFixed(3)} > ${targets.noiseRate}` : null,
+    full.precisionInTopK < targets.precisionAtK ? `precision@${k} ${full.precisionInTopK.toFixed(3)} < ${targets.precisionAtK}` : null,
+    full.embedFailures > 0 ? `full arm embed failures: ${full.embedFailures}` : null,
+    full.rerankFailures > 0 ? `full arm rerank failures: ${full.rerankFailures}` : null,
+    !heldOut.passes
+      ? heldOut.relevant.length === 0 || heldOut.noise.length === 0
+        ? "held-out separation unobservable (one side empty)"
+        : `held-out separation ${mean(heldOut.relevant).toFixed(3)} <= ${mean(heldOut.noise).toFixed(3)}`
+      : null,
+  ].filter((miss): miss is string => miss !== null);
+}

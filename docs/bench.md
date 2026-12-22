@@ -61,6 +61,6 @@ hits, pooled per query across the held-out slice `HELD_OUT_FROM` in
 (does the memory contain what the query asks for), not lexical overlap. The
 scale run reports honest numbers without a gate.
 
-Ablation numbers above are **(self-reported)** — transcribed from the pinned
+Ablation numbers in the README Benchmarks section are **(self-reported)** — transcribed from the pinned
 devserver run on 2026-12-22 (full arm recall@5 0.905, precision@5 0.343,
 noise 0.010); reproduce them with the commands in this file.

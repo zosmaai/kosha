@@ -30,7 +30,9 @@ import { recall } from "../src/recall";
 import type { MemoryHit } from "../src/types";
 import { runMigrations } from "./migrate";
 import {
+  gateMisses,
   HELD_OUT_FROM,
+  heldOutScores,
   mean,
   noiseRate,
   percentile,
@@ -275,13 +277,7 @@ async function main(): Promise<void> {
     perQueryByArm.set(arm.name, perQuery.map((r) => ({ recall: r.recall, precision: r.precision, noise: r.noise, hits: r.hits })));
   }
 
-  const heldOutPool = scorePoolByLabel(
-    corpus.queries.slice(HELD_OUT_FROM).map((q, j) => ({
-      relevant: q.relevant,
-      noise: q.noise,
-      scores: fullScores.get(HELD_OUT_FROM + j) ?? [],
-    })),
-  );
+  const heldOutPool = scorePoolByLabel(heldOutScores(corpus.queries, HELD_OUT_FROM, fullScores));
   const heldOutPasses = separationPasses(heldOutPool);
   const heldOutRelevantMean = mean(heldOutPool.relevant);
   const heldOutNoiseMean = mean(heldOutPool.noise);
@@ -353,21 +349,17 @@ async function main(): Promise<void> {
   const leaks = reports.flatMap((r) => r.supersededLeaks);
   if (leaks.length) throw new Error(`superseded memories leaked into results: ${leaks.join(",")}`);
   const fullReport = reports.find((r) => r.name === "full")!;
-  const gateMisses = [
-    fullReport.recallAtK < TARGETS.recallAtK ? `recall@${K} ${fullReport.recallAtK.toFixed(3)} < ${TARGETS.recallAtK}` : null,
-    fullReport.noiseRate > TARGETS.noiseRate ? `noise ${fullReport.noiseRate.toFixed(3)} > ${TARGETS.noiseRate}` : null,
-    fullReport.precisionInTopK < TARGETS.precisionAtK ? `precision@${K} ${fullReport.precisionInTopK.toFixed(3)} < ${TARGETS.precisionAtK}` : null,
-    !heldOutPasses
-      ? heldOutPool.relevant.length === 0 || heldOutPool.noise.length === 0
-        ? "held-out separation unobservable (one side empty)"
-        : `held-out separation ${heldOutRelevantMean.toFixed(3)} <= ${heldOutNoiseMean.toFixed(3)}`
-      : null,
-  ].filter((miss): miss is string => miss !== null);
-  if (gateMisses.length > 0) {
-    console.error(`bench GATE FAILED (full arm): ${gateMisses.join("; ")}`);
+  const gateMissesList = gateMisses(
+    fullReport,
+    TARGETS,
+    K,
+    { passes: heldOutPasses, relevant: heldOutPool.relevant, noise: heldOutPool.noise },
+  );
+  if (gateMissesList.length > 0) {
+    console.error(`bench GATE FAILED (full arm): ${gateMissesList.join("; ")}`);
     process.exitCode = 1;
   }
-  console.log(gateMisses.length === 0 ? "bench complete — full arm meets targets" : "bench complete");
+  console.log(gateMissesList.length === 0 ? "bench complete — full arm meets targets" : "bench complete");
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) void main();

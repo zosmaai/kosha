@@ -56,7 +56,10 @@ export function createReranker(cfg: Parameters<typeof decisionTarget>[0], fetchI
       instructions: instructionsFor(query, `r_${i}`),
       criteria: [...RUBRIC],
     }));
-    const state = hits.map((hit, i) => `r_${i}: ${hit.text.slice(0, RERANK_TEXT_CAP)}`).join("\n");
+    const state = hits
+      // Collapse newlines: a memory containing "\nr_1: " must not forge a label line in state.
+      .map((hit, i) => `r_${i}: ${hit.text.replace(/\s*\n\s*/g, " ").slice(0, RERANK_TEXT_CAP)}`)
+      .join("\n");
     const answers = await decide(endpoint, timeoutMs, state, questions, fetchImpl);
     return hits.map((hit, i) => ({ id: hit.id, score: (answers[`r_${i}`] as ScoreAnswer).score }));
   };
