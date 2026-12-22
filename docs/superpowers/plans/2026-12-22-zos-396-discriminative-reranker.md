@@ -979,16 +979,18 @@ The scratch checkout `~/code/kosha-zos-396` on devserver is outside the service 
 
 | run | date | fixture | full recall@5 | full precision@5 | full noise | held-out separation (rel mean n / noise mean n) | gate result |
 |---|---|---|---|---|---|---|---|
-| baseline (old rubric) | | 31 memories | | | | | expected FAIL |
-| run 1 (new rubric) | | 41 memories | | | | | |
+| baseline (old rubric) | 2026-12-22 | 31 memories | 1.000 | 0.267 | 0.229 | rel 3.252 (n=5) / noise 3.252 (n=10) | FAIL (expected) |
+| run 1 (new rubric) | 2026-12-22 | 41 memories | 1.000 | 0.371 | 0.143 | rel 3.708 (n=5) / noise 3.708 (n=10) | FAIL — separation gate (stop rule) |
 | run 2 (new rubric) | | 41 memories | | | | | |
 | pinned (floor active) | | 41 memories | | | | | |
 
 Baseline gate line (verbatim):
 
 ```
-<from /tmp/kosha-bench-baseline.log>
+bench GATE FAILED (full arm): held-out separation 3.252 <= 3.252
 ```
+
+Seeded: 4 entities, 31 memories, 3 edges, 21 queries. Full arm p50/p95: 3851/3877 ms. Exit code 1 expected (gate failure); the `tee` pipe masks it in the wrapper — the GATE FAILED line above is the evidence.
 
 Pinned run targets line (verbatim):
 
@@ -1000,4 +1002,4 @@ Precision floor computation: p1 = `<>`, p2 = `<>`, measured = `<>`, margin = `<>
 
 ## Deviations (filled during execution)
 
-1. ...
+1. **BLOCKER at Task 6, Run 1 — held-out separation gate FAIL, root cause found.** Run 1 (new rubric, 41 memories): recall@5 1.000, precision@5 0.371, noise 0.143 (recall/noise gates pass), but held-out separation 3.708 vs 3.708 — exact tie. Per-query sep means are identical on both sides for **all 21 queries** in both the baseline and Run 1: the decision endpoint returns bit-identical scores for every question in one `decide()` call when the hit text lives only in `state` (verified directly: identical instructions + state-distinct hits → same score 3.6733 for both; text moved into per-hit instructions → 3.807 vs 0.029, discriminative). The reranker's "hit text travels in state only" design (src/reranker.ts, pinned by tests/reranker.test.ts `not.toContain("use niri")`) is invisible to this model, so rerank scores are constant per query and separation can never pass. The plan's Task 4 rubric rewrite keeps that structure, so the plan's expected PASS is unachievable without changing the question structure (hit text into per-hit instructions, or one decide() per hit) — a deviation requiring owner decision. Stopped per Task 6 Step 2; no thresholds tuned.
