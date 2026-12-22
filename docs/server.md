@@ -12,8 +12,12 @@ From a clone of this repo:
 
 ```bash
 cp .env.example .env   # fill in KOSHA_ENDPOINT + model ids, then:
-docker compose up -d
+docker compose pull && docker compose up -d
 ```
+
+`docker compose pull` fetches the published `ghcr.io/zosmaai/kosha` image
+(pin a version with `KOSHA_IMAGE_TAG=0.1.1` in `.env`); omit it to build the app
+from source.
 
 Serves on `:8791` (override `KOSHA_PORT` in `.env`). Postgres+pgvector and the
 app are both containers; the schema migration runs on boot. Everything below is

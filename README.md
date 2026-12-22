@@ -45,7 +45,19 @@ migration runs on boot.
 
 ```bash
 git clone https://github.com/zosmaai/kosha && cd kosha
-docker compose up -d
+docker compose pull && docker compose up -d
+```
+
+The app image is published to GHCR as `ghcr.io/zosmaai/kosha` (`latest`, `edge`,
+or a version tag) — `docker compose pull` fetches it instead of building the app
+locally. Run the app container against your own Postgres without a clone:
+
+```bash
+docker run -d --name kosha -p 8791:8791 \
+  -e KOSHA_DSN=postgres://brain:<password>@<db-host>:5432/brain \
+  -e KOSHA_ENDPOINT=http://<gpu-host>:8001/v1 \
+  -e KOSHA_LLM_MODEL=<model> -e KOSHA_EMBEDDING_MODEL=<model> \
+  ghcr.io/zosmaai/kosha:latest
 ```
 
 Before the first memory write, set `KOSHA_ENDPOINT` plus real model ids in `.env`

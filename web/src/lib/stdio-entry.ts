@@ -47,7 +47,7 @@ function registerTools(server: McpServer): void {
     "whoami",
     {
       title: "Who am I",
-      description: "Which kosha entity this connection writes as. Use it to check the connection.",
+      description: "Report which kosha entity this authenticated connection writes as: returns the entity name, email, user id and the available tools. Read-only, no arguments; use it to check the connection or before a write to confirm whose memory it will be. To read everything memory holds about a person or agent, use `profile` instead.",
       inputSchema: z.object({}),
     },
     stub("whoami"),
@@ -58,7 +58,7 @@ function registerTools(server: McpServer): void {
     {
       title: "Recall",
       description:
-        "Search company memory for knowledge learned anywhere: durable facts, mistakes not to repeat, and procedures that already work. Use it before asking a person and before solving something that may already be solved.",
+        "Search company memory across every entity for durable facts, lessons and how-to. Read-only; returns up to `limit` matches (default 10, max 50) newest first, each with category, entity, date and id — or 'No company memory matched.' Use it before asking a person or re-solving something that may already have been solved; to list everything about one entity rather than search, use `profile`. On error it degrades to an unavailability message rather than failing the task.",
       inputSchema: z.object({
         query: z.string().min(1).describe("What you want to know. Natural language; specific terms help."),
         entity: z.string().max(200).optional().describe("Only memories belonging to this person or agent."),
@@ -81,7 +81,7 @@ function registerTools(server: McpServer): void {
     {
       title: "Remember",
       description:
-        "Store one durable piece of knowledge, visible to every agent and person. Remember only what a colleague or future agent would need: durable facts, settled decisions, corrections, mistakes not to repeat, fixed procedures. Do NOT store routine progress, greetings, or transient debugging. Dedupe and supersession are automatic.",
+        "Store one durable piece of knowledge, visible to every agent and person. Remember only what a colleague or future agent would need: durable facts, settled decisions, corrections, mistakes not to repeat, fixed procedures. Do NOT store routine progress, greetings, or transient debugging. Dedupe and supersession are automatic: a duplicate stores nothing, a correction supersedes the earlier entry (kept, marked superseded — not deleted), and the call returns the stored memory id and any superseded ids. A durability check may refuse low-signal text. Use `recall` first to see whether it is already known.",
       inputSchema: z.object({
         category: CATEGORY.describe(CATEGORY_DESCRIPTION),
         content: z
@@ -120,7 +120,7 @@ function registerTools(server: McpServer): void {
     {
       title: "Profile",
       description:
-        "Everything memory holds about one person or agent, grouped by category, newest first. Use it when taking over someone's work or to see what an agent has accumulated.",
+        "Everything memory holds about one person or agent, grouped by category and newest first; returns a text profile truncated at 200 entries, or 'No company memory for <entity>'. Read-only. Use it when taking over someone's work, to see what an agent has accumulated, or to list one entity's memories instead of searching — for a cross-entity search use `recall`.",
       inputSchema: z.object({
         entity: z.string().max(200).describe("Person or agent name."),
         category: CATEGORY.optional().describe(CATEGORY_DESCRIPTION),
