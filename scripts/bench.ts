@@ -29,19 +29,28 @@ import { createReranker, type Reranker } from "../src/reranker";
 import { recall } from "../src/recall";
 import type { MemoryHit } from "../src/types";
 import { runMigrations } from "./migrate";
-import { mean, noiseRate, percentile, precisionInTopK, recallAtK } from "./bench-metrics";
+import {
+  gateMisses,
+  HELD_OUT_FROM,
+  heldOutScores,
+  mean,
+  noiseRate,
+  percentile,
+  precisionInTopK,
+  recallAtK,
+  scorePoolByLabel,
+  separationPasses,
+} from "./bench-metrics";
 
 const K = 5;
-// Floors from the A1 doc's baseline section (spec defaults), recalibrated
-// 2026-12-19: precision@5 was dropped from the hard gate because the fixture
-// caps it — relevant sets are 1-4 memories per query (23 labels over 16 tuning
-// queries), so mean precision@5 cannot exceed ~0.29 without shrinking the
-// window via the score-threshold knob, and the current decision model scores
-// noise memories >= relevant ones, so the threshold cannot shrink it (measured
-// slice precision 0.288 = exactly the ceiling). Recall and noise floors still
-// pass today (1.0 / 0.229) and catch regressions. Restoring a precision floor
-// needs a discriminative reranker — tracked as a follow-up work item.
-const TARGETS = { recallAtK: 0.8, noiseRate: 0.25 };
+// Floors (ZOS-396, 2026-12-22): precision@5 was dropped 2026-12-19 because the
+// old rubric was not discriminative (noise scored >= relevant, so minScore
+// could not shrink the window) and the fixture's size-1 relevant sets made
+// mean precision@5 sit at the non-discriminative ceiling (~0.29); the cap was
+// conditional on window length, not structural. Restored after the rubric axis
+// moved to knowledge containment and tuning relevant sets grew to >= 2,
+// pinned at measured-minus-margin after two consecutive passing runs.
+const TARGETS = { recallAtK: 0.8, noiseRate: 0.25, precisionAtK: 0.25 };
 
 interface Corpus {
   entities: { name: string; kind: string; bio: string }[];
@@ -206,6 +215,17 @@ async function main(): Promise<void> {
   const uuidToFixture = await seed(db, embed, corpus);
   console.log(`seeded ${corpus.entities.length} entities, ${corpus.memories.length} memories, ${corpus.edges.length} edges, ${corpus.queries.length} queries`);
 
+  // Capture pre-minScore rerank scores per query for the full arm only: the
+  // held-out separation gate needs the noise scores minScore would filter out.
+  // Defined after seed() so the pre-seed endpoint probe never touches uuidToFixture (TDZ).
+  const fullScores = new Map<number, { id: string; score: number }[]>();
+  let currentQuery = -1;
+  const capturingRerank: Reranker = async (input) => {
+    const scored = await countedRerank(input);
+    fullScores.set(currentQuery, scored.map((s) => ({ id: uuidToFixture.get(s.id) ?? s.id, score: s.score })));
+    return scored;
+  };
+
   const perQueryByArm = new Map<string, { recall: number; precision: number; noise: number; hits: MemoryHit[] }[]>();
   const arms: ArmSpec[] = [
     { name: "full" },
@@ -219,9 +239,13 @@ async function main(): Promise<void> {
     failures.rerank = 0;
     const armDb = arm.stripFts ? new StripFtsDb(db) : db;
     const armEmbed = arm.noEmbed ? brokenEmbed : countedEmbed; // fts-only: throws by design, uncounted
-    const armRerank = arm.name === "no-judge" ? undefined : countedRerank;
+    const armRerank = arm.name === "no-judge" ? undefined : arm.name === "full" ? capturingRerank : countedRerank;
     const perQuery: { q: Corpus["queries"][number]; recall: number; precision: number; noise: number; ms: number; hits: MemoryHit[] }[] = [];
-    for (const q of corpus.queries) {
+    for (const [qi, q] of corpus.queries.entries()) {
+      if (arm.name === "full") {
+        currentQuery = qi;
+        fullScores.delete(qi);
+      }
       const t0 = performance.now();
       const hits = await recall(
         { db: armDb, embed: armEmbed, rerank: armRerank, minScore, weights },
@@ -253,6 +277,11 @@ async function main(): Promise<void> {
     perQueryByArm.set(arm.name, perQuery.map((r) => ({ recall: r.recall, precision: r.precision, noise: r.noise, hits: r.hits })));
   }
 
+  const heldOutPool = scorePoolByLabel(heldOutScores(corpus.queries, HELD_OUT_FROM, fullScores));
+  const heldOutPasses = separationPasses(heldOutPool);
+  const heldOutRelevantMean = mean(heldOutPool.relevant);
+  const heldOutNoiseMean = mean(heldOutPool.noise);
+
   console.log("");
   console.log(`arm          recall@${K}  precision@${K}  noise     p50(ms)  p95(ms)  failures`);
   for (const r of reports) {
@@ -263,7 +292,14 @@ async function main(): Promise<void> {
       (r.supersededLeaks.length ? `  LEAK: ${r.supersededLeaks.join(",")}` : "") + degraded,
     );
   }
-  console.log(`targets      >= ${TARGETS.recallAtK}${"(info)".padStart(13)} <= ${TARGETS.noiseRate}`);
+  console.log(`targets      >= ${TARGETS.recallAtK}${`>= ${TARGETS.precisionAtK}`.padStart(13)} <= ${TARGETS.noiseRate}`);
+  console.log(
+    `held-out separation (q${HELD_OUT_FROM + 1}-${corpus.queries.length}, pre-minScore pool): ` +
+    (heldOutPool.relevant.length && heldOutPool.noise.length
+      ? `relevant ${heldOutRelevantMean.toFixed(3)} (n=${heldOutPool.relevant.length}) ` +
+        `vs noise ${heldOutNoiseMean.toFixed(3)} (n=${heldOutPool.noise.length}) — ${heldOutPasses ? "PASS" : "FAIL"}`
+      : "unobservable (one side empty) — FAIL"),
+  );
   console.log("arms are ablations of full (\"full minus X\"); fts-only/vector-only keep the judge");
   console.log(`pinned: embeddings=${embeddingModel} dim=${embeddingDim} decision=${decisionEndpoint}` +
     ` minScore=${minScore} weights=${weights.join(",")}` +
@@ -271,10 +307,17 @@ async function main(): Promise<void> {
     (env.KOSHA_LLM_MODEL ? ` llm=${env.KOSHA_LLM_MODEL}` : ""));
 
   console.log("");
-  console.log("per-query (full arm):");
+  console.log("per-query (full arm; * = held-out; sep = pre-minScore pool means):");
   for (const [i, r] of (perQueryByArm.get("full") ?? []).entries()) {
     const top = r.hits.slice(0, K).map((h) => uuidToFixture.get(h.id) ?? h.id).join(",");
-    console.log(`q${String(i + 1).padStart(2, "0")} r=${r.recall.toFixed(3)} p=${r.precision.toFixed(3)} n=${r.noise.toFixed(3)} top=${top || "-"}`);
+    const q = corpus.queries[i];
+    const pool = scorePoolByLabel([{ relevant: q.relevant, noise: q.noise, scores: fullScores.get(i) ?? [] }]);
+    const side = (v: number[]) => `${v.length ? mean(v).toFixed(2) : "-"}(${v.length})`;
+    console.log(
+      `q${String(i + 1).padStart(2, "0")}${i >= HELD_OUT_FROM ? "*" : " "} r=${r.recall.toFixed(3)}` +
+      ` p=${r.precision.toFixed(3)} n=${r.noise.toFixed(3)} sep rel=${side(pool.relevant)}` +
+      ` noise=${side(pool.noise)} top=${top || "-"}`,
+    );
   }
 
   mkdirSync("bench-results", { recursive: true });
@@ -291,6 +334,14 @@ async function main(): Promise<void> {
     edges: corpus.edges.length,
     knobs: { minScore, weights },
     targets: TARGETS,
+    separation: {
+      heldOutFrom: HELD_OUT_FROM,
+      relevantMean: heldOutRelevantMean,
+      noiseMean: heldOutNoiseMean,
+      relevantN: heldOutPool.relevant.length,
+      noiseN: heldOutPool.noise.length,
+      passes: heldOutPasses,
+    },
     arms: reports,
   }, null, 2));
 
@@ -298,15 +349,17 @@ async function main(): Promise<void> {
   const leaks = reports.flatMap((r) => r.supersededLeaks);
   if (leaks.length) throw new Error(`superseded memories leaked into results: ${leaks.join(",")}`);
   const fullReport = reports.find((r) => r.name === "full")!;
-  const gateMisses = [
-    fullReport.recallAtK < TARGETS.recallAtK ? `recall@${K} ${fullReport.recallAtK.toFixed(3)} < ${TARGETS.recallAtK}` : null,
-    fullReport.noiseRate > TARGETS.noiseRate ? `noise ${fullReport.noiseRate.toFixed(3)} > ${TARGETS.noiseRate}` : null,
-  ].filter((miss): miss is string => miss !== null);
-  if (gateMisses.length > 0) {
-    console.error(`bench GATE FAILED (full arm): ${gateMisses.join("; ")}`);
+  const gateMissesList = gateMisses(
+    fullReport,
+    TARGETS,
+    K,
+    { passes: heldOutPasses, relevant: heldOutPool.relevant, noise: heldOutPool.noise },
+  );
+  if (gateMissesList.length > 0) {
+    console.error(`bench GATE FAILED (full arm): ${gateMissesList.join("; ")}`);
     process.exitCode = 1;
   }
-  console.log(gateMisses.length === 0 ? "bench complete — full arm meets targets" : "bench complete");
+  console.log(gateMissesList.length === 0 ? "bench complete — full arm meets targets" : "bench complete");
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) void main();
