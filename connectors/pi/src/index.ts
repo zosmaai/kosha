@@ -89,7 +89,7 @@ export default function koshaExtension(pi: ExtensionAPI): void {
   pi.on("before_agent_start", async (event, ctx) => {
     // Custom-message runs arrive without a prompt; keep lastPrompt a string so
     // agent_settled's trim() never sees undefined.
-    lastPrompt = typeof event.prompt === "string" ? event.prompt : "";
+    lastPrompt = event.messageType === "user" ? event.prompt : "";
     lastReply = "";
     const query = lastPrompt.trim();
     if (!query) return;
