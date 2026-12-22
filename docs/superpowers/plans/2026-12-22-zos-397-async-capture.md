@@ -79,10 +79,12 @@ const row = { id: "q1", entity: "arjun", provenance: { machine: "capture", sessi
 const ok = { stored: [], rejected: 0, unvalidated: 0 };
 
 /** FakeDb answering SELECT-from-queue with `rows`; everything else returns []. */
-function queueDb(rows: Record<string, unknown>[], handler?: (sql: string) => void) {
+function queueDb(rows: Record<string, unknown>[]) {
   return new FakeDb((sql) => {
-    handler?.(sql);
-    if (sql.includes("FROM capture_queue") && sql.trimStart().startsWith("SELECT")) return rows;
+    if (sql.includes("FROM capture_queue") && sql.trimStart().startsWith("SELECT")) {
+      expect(sql).toContain("FOR UPDATE SKIP LOCKED");
+      return rows;
+    }
     return [];
   });
 }
@@ -90,9 +92,9 @@ function queueDb(rows: Record<string, unknown>[], handler?: (sql: string) => voi
 describe("enqueueCapture", () => {
   it("inserts one row and returns its id", async () => {
     const db = new FakeDb(() => [{ id: "q1" }]);
-    expect(await enqueueCapture(db, "arjun", { machine: "capture" }, row.turns)).toBe("q1");
+    expect(await enqueueCapture(db, "arjun", { session_id: null, machine: "capture" }, row.turns)).toBe("q1");
     const ins = db.calls.find((c) => c.sql.includes("INSERT INTO capture_queue"))!;
-    expect(ins.params).toEqual(["arjun", JSON.stringify({ machine: "capture" }), JSON.stringify(row.turns)]);
+    expect(ins.params).toEqual(["arjun", JSON.stringify({ session_id: null, machine: "capture" }), JSON.stringify(row.turns)]);
   });
 });
 
@@ -106,10 +108,10 @@ describe("drainOnce", () => {
 
   it("claims, runs capture, deletes on success", async () => {
     const capture = vi.fn(async () => ok);
-    const db = queueDb([row], (sql) => expect(sql).toContain("FOR UPDATE SKIP LOCKED"));
+    const db = queueDb([row]);
     expect(await drainOnce({ db, capture })).toBe(true);
     expect(capture).toHaveBeenCalledWith(row);
-    const claimed = db.calls.find((c) => c.sql.includes("status = 'processing'"))!;
+    const claimed = db.calls.find((c) => c.sql.includes("SET status = 'processing'"))!;
     expect(claimed.params).toEqual(["q1"]);
     expect(db.calls.some((c) => c.sql.includes("DELETE FROM capture_queue"))).toBe(true);
   });
@@ -117,7 +119,7 @@ describe("drainOnce", () => {
   it("requeues when the outcome is unvalidated (outage never drops)", async () => {
     const db = queueDb([row]);
     await drainOnce({ db, capture: async () => ({ stored: [], rejected: 0, unvalidated: 2 }) });
-    const re = db.calls.find((c) => c.sql.includes("status = 'queued'"))!;
+    const re = db.calls.find((c) => c.sql.includes("SET status = 'queued'"))!;
     expect(re.params).toEqual(["q1"]);
     expect(db.calls.some((c) => c.sql.includes("DELETE"))).toBe(false);
   });
@@ -126,7 +128,7 @@ describe("drainOnce", () => {
     const db = queueDb([row]);
     await drainOnce({ db, capture: async () => { throw new Error("llm down"); }, log: () => {} });
     expect(db.calls.some((c) => c.sql.includes("DELETE"))).toBe(false);
-    expect(db.calls.some((c) => c.sql.includes("status = 'queued'"))).toBe(false);
+    expect(db.calls.some((c) => c.sql.includes("SET status = 'queued'"))).toBe(false);
   });
 
   it("marks failed and skips capture at MAX_ATTEMPTS", async () => {
@@ -148,6 +150,7 @@ describe("startCaptureDrain", () => {
     const slow = vi.fn(async () => { started(); await gateOpen; return ok; });
     const db = queueDb([row]);
     const stop = startCaptureDrain({ db, capture: slow }, 1000);
+    await vi.advanceTimersByTimeAsync(1000); // arm the first tick
     await startedP; // first drain is mid-flight
     await vi.advanceTimersByTimeAsync(10_000); // unguarded ticks would pile up here
     expect(slow).toHaveBeenCalledTimes(1);
@@ -176,7 +179,8 @@ import type { Db } from "./db";
 export interface QueueRow {
   id: string;
   entity: string;
-  provenance: Record<string, unknown>;
+  /** Exactly what parseCapture returns — remember()'s provenance needs the typed fields. */
+  provenance: { session_id: string | null; machine: string };
   turns: CaptureTurn[];
   attempts: number;
 }
@@ -194,7 +198,7 @@ export const STALE_MINUTES = 5;
 export async function enqueueCapture(
   db: Db,
   entity: string,
-  provenance: Record<string, unknown>,
+  provenance: { session_id: string | null; machine: string },
   turns: CaptureTurn[],
 ): Promise<string> {
   const rows = await db.query<{ id: string }>(
@@ -213,6 +217,9 @@ export interface DrainDeps {
 
 /** Drain one row. Returns false when the queue is empty. */
 export async function drainOnce(deps: DrainDeps): Promise<boolean> {
+  // shortcut: FOR UPDATE SKIP LOCKED runs in autocommit — the lock releases
+  // before the claim UPDATE below. Safe for one web process; upgrade to a
+  // single UPDATE...RETURNING claim if a second drainer ever appears.
   const rows = await deps.db.query<QueueRow>(
     `SELECT id, entity, provenance, turns, attempts
        FROM capture_queue
@@ -416,43 +423,50 @@ import { startCaptureDrain } from "@kosha/capture-queue";
 import { runtimeDeps } from "@/lib/kosha";
 
 /** ZOS-397: drain the capture queue in the web process. register() runs once
- *  per server process; the drainer is self-scheduling and never overlaps. */
+ *  per server process; the drainer is self-scheduling and never overlaps.
+ *  Deps are captured at boot — dashboard judge-endpoint changes need a restart. */
 export async function register(): Promise<void> {
-  const deps = await runtimeDeps();
-  startCaptureDrain({
-    db: deps.db,
-    capture: async (row) => {
-      const outcome = await captureTurns(
-        {
-          distill: deps.distill,
-          validate: deps.validate,
-          remember: (category, content) =>
-            remember(
-              {
-                db: deps.db,
-                cfg: deps.cfg,
-                embed: deps.embed,
-                judge: deps.judge,
-                // Stamps the route used to apply: by must stay the caller,
-                // validation forced "run" (captureTurns never calls remember
-                // without a validator), cwd/model unset for captures.
-                provenance: { ...row.provenance, by: row.entity, validation: "run", cwd: "", model: null },
-              },
-              { category, content, entity: row.entity },
-            ),
-        },
-        { turns: row.turns },
-      );
-      // Best-effort linkage (spec §B1): a lost edge never fails the capture.
-      try {
-        await linkStored(deps.db, null, outcome.stored.flatMap((r) => ("id" in r ? [r.id] : [])));
-      } catch {
-        // ignore — B2 can re-derive edges from memories + provenance
-      }
-      return outcome;
-    },
-    log: (line) => console.log(line),
-  });
+  try {
+    const deps = await runtimeDeps();
+    startCaptureDrain({
+      db: deps.db,
+      capture: async (row) => {
+        const outcome = await captureTurns(
+          {
+            distill: deps.distill,
+            validate: deps.validate,
+            remember: (category, content) =>
+              remember(
+                {
+                  db: deps.db,
+                  cfg: deps.cfg,
+                  embed: deps.embed,
+                  judge: deps.judge,
+                  // Stamps the route used to apply: by must stay the caller,
+                  // validation forced "run" (captureTurns never calls remember
+                  // without a validator), cwd/model unset for captures.
+                  provenance: { ...row.provenance, by: row.entity, validation: "run", cwd: "", model: null },
+                },
+                { category, content, entity: row.entity },
+              ),
+          },
+          { turns: row.turns },
+        );
+        // Best-effort linkage (spec §B1): a lost edge never fails the capture.
+        try {
+          await linkStored(deps.db, null, outcome.stored.flatMap((r) => ("id" in r ? [r.id] : [])));
+        } catch {
+          // ignore — B2 can re-derive edges from memories + provenance
+        }
+        return outcome;
+      },
+      log: (line) => console.log(line),
+    });
+  } catch (error) {
+    // A bad config must not prevent the server from booting (register() throwing
+    // aborts prepare()); the route keeps enqueueing, the drain just never starts.
+    console.error(`[capture-queue] drain not started: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 ```
 
@@ -507,12 +521,33 @@ git commit -m "feat: drain capture queue from instrumentation; stale comments (Z
 
 Shell — no unit test; verified by the Task 6 bench run. Syntax-check after editing.
 
-- [ ] **Step 1: Extend the cleanup trap**
+- [ ] **Step 1: Replace the cleanup trap**
 
-In the `cleanup()` function, after the existing supersede UPDATE, add (queue rows are transient — DELETE is correct here, the no-hard-deletes rule governs `memories`):
+Replace the whole `cleanup()` function in `scripts/capture-metrics.sh` with:
 
 ```bash
-  psql "$KOSHA_DSN" -q -c "DELETE FROM capture_queue WHERE provenance->>'session_id' = '$RUN'" >/dev/null
+cleanup() {
+  # Queue rows are transient — DELETE them (the no-hard-deletes invariant
+  # governs memories). Deleting a 'processing' row does NOT stop the in-flight
+  # worker, so wait for it to settle before superseding what it writes.
+  if ! psql "$KOSHA_DSN" -q -c "DELETE FROM capture_queue WHERE provenance->>'session_id' = '$RUN' AND status = 'queued'" >/dev/null; then
+    echo "CLEANUP FAILED: queued capture_queue rows for $RUN may remain" >&2
+    exit 1
+  fi
+  deadline=$(( $(date +%s) + 60 ))
+  while [ "$(psql "$KOSHA_DSN" -tAc "SELECT count(*) FROM capture_queue WHERE provenance->>'session_id' = '$RUN' AND status = 'processing'")" -gt 0 ] \
+        && [ "$(date +%s)" -lt "$deadline" ]; do sleep 2; done
+  # Supersession only — never DELETE memories. A failed supersede must be loud:
+  # leaked synthetic rows would stay in production recall.
+  if ! psql "$KOSHA_DSN" -q -c "UPDATE memories SET status='superseded', updated_at=now() WHERE provenance->>'session_id' = '$RUN' AND status='active'" >/dev/null; then
+    echo "CLEANUP FAILED: rows for $RUN may still be active — supersede them manually" >&2
+    exit 1
+  fi
+  if ! psql "$KOSHA_DSN" -q -c "DELETE FROM capture_queue WHERE provenance->>'session_id' = '$RUN'" >/dev/null; then
+    echo "CLEANUP FAILED: capture_queue rows for $RUN may remain" >&2
+    exit 1
+  fi
+}
 ```
 
 - [ ] **Step 2: Add the drain wait**
