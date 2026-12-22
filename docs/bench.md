@@ -62,5 +62,5 @@ hits, pooled per query across the held-out slice `HELD_OUT_FROM` in
 scale run reports honest numbers without a gate.
 
 Ablation numbers in the README Benchmarks section are **(self-reported)** — transcribed from the pinned
-devserver run on 2026-12-22 (full arm recall@5 0.905, precision@5 0.343,
+devserver run on 2026-12-22 (full arm recall@5 0.889, precision@5 0.343,
 noise 0.010); reproduce them with the commands in this file.

@@ -162,7 +162,7 @@ commands: [docs/bench.md](docs/bench.md).
 
 | arm | recall@5 | precision@5 | noise | p50 (ms) | p95 (ms) |
 |---|---|---|---|---|---|
-| full | 0.905 | 0.343 | 0.010 | 5172 | 5326 |
+| full | 0.889 | 0.343 | 0.010 | 5639 | 9511 |
 
 **Scale** — 1,000,000 memories + link edges, seed 42, 2026-12-22,
 devserver:

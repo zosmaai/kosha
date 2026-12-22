@@ -1021,7 +1021,7 @@ Queries dropped below 2 relevant gained a new truthful memory (m42–m48).
 | run 1 (new rubric) | 2026-12-22 | 41 memories | 1.000 | 0.371 | 0.143 | rel 3.708 (n=5) / noise 3.708 (n=10) | FAIL — separation gate (stop rule) |
 | run 1 (audited fixture, 48 memories) | 2026-12-22 | 48 memories | 0.905 | 0.343 | 0.010 | rel 3.532 (n=5) / noise 0.596 (n=10) | PASS — full arm meets targets |
 | run 2 (audited fixture, 48 memories) | 2026-12-22 | 48 memories | 0.905 | 0.343 | 0.010 | rel 3.532 (n=5) / noise 0.596 (n=10) | PASS — full arm meets targets |
-| pinned (floor active) | | | | | | | |
+| pinned (floor active) | 2026-12-22 | 48 memories | 0.889 | 0.343 | 0.010 | rel 3.532 (n=5) / noise 0.596 (n=10) | PASS — floor re-derived unchanged at 0.25 |
 
 Run 1 and run 2 above were two separate invocations of `npm run bench` (fresh seed + full arm walk each) — the anti-flake rule requires two consecutive passing runs, not one run measured twice.
 
@@ -1041,7 +1041,7 @@ targets      >= 0.8      >= 0.25 <= 0.25
 
 Pinned run full arm: recall@5 0.905, precision@5 0.343, noise 0.010, p50/p95 5172/5326 ms; held-out separation rel 3.532 (n=5) / noise 0.596 (n=10) PASS.
 
-Precision floor computation: p1 = `0.343`, p2 = `0.343`, measured = `0.343`, margin = `0.05`, **floor = `0.25`** (k = floor((34−5)/5) = 5 → 5·5/100).
+Precision floor computation (re-derived after the label-rule fix, two fresh runs, identical numbers): p1 = `0.343`, p2 = `0.343`, measured = `0.343`, margin = `0.05`, **floor = `0.25`** (k = floor((0.343 − 0.05) / 0.05) = floor(5.86) = 5 → 5·5/100 = 0.25). Floor unchanged from the e07979a pin; recall@5 moved 0.905 → 0.889 because q04/q08 now carry 3 relevant labels each (m34/m36 re-added) and only 2 of each reach the top 5.
 
 ## Deviations (filled during execution)
 
