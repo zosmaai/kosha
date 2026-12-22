@@ -20,6 +20,7 @@ services:
       retries: 30
   app:
     build: .
+    image: ghcr.io/zosmaai/kosha:${KOSHA_IMAGE_TAG:-latest}
     volumes:
       - secrets:/data
     depends_on:
@@ -46,6 +47,7 @@ services:
       - "${KOSHA_PORT:-8791}:8791"
   worker:
     build: .
+    image: ghcr.io/zosmaai/kosha:${KOSHA_IMAGE_TAG:-latest}
     restart: unless-stopped # a transient DB blip must not kill the loop for good
     depends_on:
       db:
