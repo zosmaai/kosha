@@ -57,6 +57,7 @@ docker run -d --name kosha -p 8791:8791 \
   -e KOSHA_DSN=postgres://brain:<password>@<db-host>:5432/brain \
   -e KOSHA_ENDPOINT=http://<gpu-host>:8001/v1 \
   -e KOSHA_LLM_MODEL=<model> -e KOSHA_EMBEDDING_MODEL=<model> \
+  -e KOSHA_EMBEDDING_DIM=768 \
   ghcr.io/zosmaai/kosha:latest
 ```
 

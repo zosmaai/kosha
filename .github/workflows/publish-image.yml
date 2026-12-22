@@ -1,7 +1,7 @@
 name: publish-image
 
 # Publishes the kosha app image to GHCR: ghcr.io/zosmaai/kosha
-# Tags: v1.2.3 -> 1.2.3, 1.2, latest; main -> main, latest; manual dispatch -> main, latest.
+# Tags: v1.2.3 -> 1.2.3, 1.2, latest; main -> edge, latest; manual dispatch -> edge, latest.
 on:
   push:
     branches: [main]
@@ -28,7 +28,7 @@ jobs:
         with:
           images: ghcr.io/zosmaai/kosha
           tags: |
-            type=ref,event=branch
+            type=raw,value=edge,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
