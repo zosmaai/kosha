@@ -40,12 +40,16 @@ describe("createReranker", () => {
     expect(Object.keys(body.questions)).toEqual(["r_0", "r_1"]);
     expect(qs.every((q) => q.type === "score")).toBe(true);
     expect(qs[0].criteria).toEqual([
-      "no lexical overlap",
-      "topic overlap but different knowledge",
-      "same topic, useful context",
-      "directly answers the query",
-      "this is the thing being asked for",
+      "irrelevant — contains nothing the query asks for",
+      "topically related — shares the query's subject, contains none of the asked-for knowledge",
+      "partial — contains some of the asked-for knowledge",
+      "direct — contains the asked-for knowledge in full",
+      "exact — this is precisely the knowledge the query asks for",
     ]);
+    expect(qs[0].instructions).toContain("1. Identify the knowledge the query asks for.");
+    expect(qs[0].instructions).toContain("2. Check whether this memory contains that knowledge.");
+    expect(qs[0].instructions).toContain("it is 2 or higher");
+    expect(qs[0].instructions).toContain("it is 1 or lower");
     expect(qs[0].instructions).toContain("deploy steps");
     // Hit text travels in state only, not also in the instructions.
     expect(qs[0].instructions).not.toContain("use niri");

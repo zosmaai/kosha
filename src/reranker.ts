@@ -7,13 +7,30 @@ import { decisionTarget, decide, type DecisionQuestion } from "./decision";
 
 export const RERANK_TEXT_CAP = 500;
 
+// Axis: does the memory contain the knowledge the query asks for? (ZOS-396)
+// minScore=2 cuts at the 1↔2 seam, so level 2 carries no "useful context" clause.
 const RUBRIC = [
-  "no lexical overlap",
-  "topic overlap but different knowledge",
-  "same topic, useful context",
-  "directly answers the query",
-  "this is the thing being asked for",
+  "irrelevant — contains nothing the query asks for",
+  "topically related — shares the query's subject, contains none of the asked-for knowledge",
+  "partial — contains some of the asked-for knowledge",
+  "direct — contains the asked-for knowledge in full",
+  "exact — this is precisely the knowledge the query asks for",
 ] as const;
+
+/** Two-step decision procedure + boundary guidance at the seam minScore=2 cuts. */
+function instructionsFor(query: string): string {
+  return [
+    "How relevant is this memory to the query?",
+    "",
+    "1. Identify the knowledge the query asks for.",
+    "2. Check whether this memory contains that knowledge.",
+    "",
+    "Topical similarity alone is not relevance; shared wording must neither raise nor lower the score.",
+    "If the memory contains any of the asked-for knowledge it is 2 or higher; if it contains none and only shares the subject it is 1 or lower.",
+    "",
+    `Query: ${query}`,
+  ].join("\n");
+}
 
 export interface RerankHit {
   id: string;
@@ -33,7 +50,7 @@ export function createReranker(cfg: Parameters<typeof decisionTarget>[0], fetchI
       type: "score",
       // The hit text travels once, in state (r_<i>); instructions name the
       // task and query only (review 13).
-      instructions: `How relevant is this memory to the query?\n\nQuery: ${query}`,
+      instructions: instructionsFor(query),
       criteria: [...RUBRIC],
     }));
     const state = hits.map((hit, i) => `r_${i}: ${hit.text.slice(0, RERANK_TEXT_CAP)}`).join("\n");
