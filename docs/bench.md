@@ -63,4 +63,4 @@ scale run reports honest numbers without a gate.
 
 Ablation numbers in the README Benchmarks section are **(self-reported)** — transcribed from the pinned
 devserver run on 2026-12-22 (full arm recall@5 0.889, precision@5 0.343,
-noise 0.010); reproduce them with the commands in this file.
+noise 0.010); reproduce them with the commands in this file. Raw output of the two pinned runs is archived in `docs/launch/kosha-bench-run1.log` and `docs/launch/kosha-bench-run2.log`.
