@@ -171,7 +171,8 @@ async function main() {
           if (!prompt.trim() && !reply.trim()) process.exit(0);
           const prov = payload.provenance ?? {};
           // Map {prompt, reply} (spec §4 stdin shape) onto the turns shape the
-          // route consumes (spec §1). 60s: distill + validate + embed + judge.
+          // route consumes (spec §1). ZOS-397: the route returns 202 after a
+          // durable enqueue; the 60s timeout is now a harmless upper bound.
           await api(cfg, "POST", "/api/capture", {
             turns: [{ role: "user", text: prompt }, { role: "assistant", text: reply }],
             provenance: { machine: prov.machine ?? "capture", session_id: prov.session_id ?? null },

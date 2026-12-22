@@ -125,3 +125,18 @@ CREATE TABLE IF NOT EXISTS settings (
 DO $$ BEGIN
   EXECUTE format('ALTER DATABASE %I SET hnsw.iterative_scan = relaxed_order', current_database());
 END $$;
+
+-- Live capture queue (ZOS-397): raw turns awaiting async distill/validate/remember.
+-- Transient machinery, not memory: completed rows are deleted; failed rows stay for inspection.
+CREATE TABLE IF NOT EXISTS capture_queue (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entity      text NOT NULL,
+  provenance  jsonb NOT NULL,
+  turns       jsonb NOT NULL,
+  status      text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'processing', 'failed')),
+  attempts    integer NOT NULL DEFAULT 0,
+  claimed_at  timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS capture_queue_pending ON capture_queue (created_at) WHERE status <> 'failed';

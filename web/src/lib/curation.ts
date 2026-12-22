@@ -14,7 +14,8 @@ export interface SourceRow { entity: string; files: number; inserted: number; fa
 /**
  * Curation state for the dashboard (spec §B3): superseded chains, orphan
  * insights (active memories with no links of either kind), per-source ingest
- * counts. captureTurns is synchronous, so there is no "pending" state to show.
+ * counts. Captured turns are queued async (ZOS-397, capture_queue), so there
+ * is no synchronous "pending" state to show here.
  */
 export async function curationStats(pool: Pick<pg.Pool, "query">) {
   const [chains, orphans, sources] = await Promise.all([
