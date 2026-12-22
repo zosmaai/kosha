@@ -14,10 +14,24 @@ TOKEN="$(node -e "console.log(JSON.parse(require('fs').readFileSync('$SYNC_JSON'
 RUN="capture-metrics-$(date +%s)"
 
 cleanup() {
-  # Supersession only — never DELETE (no-hard-deletes invariant). A failed
-  # supersede must be loud: leaked synthetic rows would stay in production recall.
+  # Queue rows are transient — DELETE them (the no-hard-deletes invariant
+  # governs memories). Deleting a 'processing' row does NOT stop the in-flight
+  # worker, so wait for it to settle before superseding what it writes.
+  if ! psql "$KOSHA_DSN" -q -c "DELETE FROM capture_queue WHERE provenance->>'session_id' = '$RUN' AND status = 'queued'" >/dev/null; then
+    echo "CLEANUP FAILED: queued capture_queue rows for $RUN may remain" >&2
+    exit 1
+  fi
+  deadline=$(( $(date +%s) + 60 ))
+  while [ "$(psql "$KOSHA_DSN" -tAc "SELECT count(*) FROM capture_queue WHERE provenance->>'session_id' = '$RUN' AND status = 'processing'")" -gt 0 ] \
+        && [ "$(date +%s)" -lt "$deadline" ]; do sleep 2; done
+  # Supersession only — never DELETE memories. A failed supersede must be loud:
+  # leaked synthetic rows would stay in production recall.
   if ! psql "$KOSHA_DSN" -q -c "UPDATE memories SET status='superseded', updated_at=now() WHERE provenance->>'session_id' = '$RUN' AND status='active'" >/dev/null; then
     echo "CLEANUP FAILED: rows for $RUN may still be active — supersede them manually" >&2
+    exit 1
+  fi
+  if ! psql "$KOSHA_DSN" -q -c "DELETE FROM capture_queue WHERE provenance->>'session_id' = '$RUN'" >/dev/null; then
+    echo "CLEANUP FAILED: capture_queue rows for $RUN may remain" >&2
     exit 1
   fi
 }
@@ -56,6 +70,23 @@ for turn in "${turns[@]}"; do
   printf '%s' "$payload" | node "$ENGINE" capture --stdin
   end="$(date +%s%N)"
   latencies+=( $(( (end - start) / 1000000 )) )
+done
+
+# ZOS-397: the worker is async — wait for this run's queue rows to drain
+# before dumping candidates, or the dump races the worker. >=240s: 16
+# sequential rows at the Phase 5 per-call range (~63-119s) plus tick latency.
+deadline=$(( $(date +%s) + 240 ))
+while true; do
+  pending="$(psql "$KOSHA_DSN" -tAc "SELECT count(*) FROM capture_queue WHERE provenance->>'session_id' = '$RUN' AND status IN ('queued','processing')")"
+  failed="$(psql "$KOSHA_DSN" -tAc "SELECT count(*) FROM capture_queue WHERE provenance->>'session_id' = '$RUN' AND status = 'failed'")"
+  if [ "$failed" -gt 0 ]; then
+    echo "GATE FAILED: $failed queue row(s) failed for $RUN — inspect capture_queue"; exit 1
+  fi
+  [ "$pending" -eq 0 ] && break
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "GATE FAILED: queue not drained within 240s ($pending pending)"; exit 1
+  fi
+  sleep 2
 done
 
 # p95 = value at ceil(0.95 * n), 1-based (n=16 -> the maximum; conservative).
