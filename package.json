@@ -7,7 +7,7 @@
   "engines": { "node": ">=24" },
   "workspaces": ["web"],
   "overrides": {
-    "zod": "4.6.6"
+    "zod": "4.6.7"
   },
   "files": ["src", "scripts", "README.md"],
   "scripts": {
