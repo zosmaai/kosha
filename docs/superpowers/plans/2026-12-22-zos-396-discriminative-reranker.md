@@ -977,6 +977,36 @@ The scratch checkout `~/code/kosha-zos-396` on devserver is outside the service 
 
 ## Measurements (filled during execution)
 
+### Label-truthfulness audit (2026-12-22, post variant-A fix c4f68d9)
+
+One `decide()` call per tuning query in the variant A shape (all relevant+noise
+memories in state keyed `r_<i>`, one score question per key, current
+`instructionsFor` + RUBRIC) against drex; scores below the 1↔2 seam got a manual
+read of memory text vs query intent, with the decision model judging keep/demote.
+Truthfulness rule: a relevant label is over-generous iff the memory does not
+contain the knowledge the query asks for. Noise lists unchanged (no noise label
+scored ≥ 2; no demoted memory is plainly noise — all share the query's subject).
+Queries dropped below 2 relevant gained a new truthful memory (m42–m48).
+
+| query | kept | demoted (drex score, reason) | added (justification) |
+|---|---|---|---|
+| q01 when can we deploy to staging? | m01, m32 | — | — |
+| q02 how do I deploy to production safely? | m03 | m04 (1.34; outage lesson, not safe-deploy knowledge) | m42 jonas/howto: canary-failure response = safe-deploy knowledge |
+| q03 why did the production outage happen? | m04, m33 | — | — |
+| q04 how do I rotate the staging credentials? | m14 | m34 (1.36; post-rotation steps, not the rotation itself) | m43 maya/howto: key invalidation = rotation knowledge |
+| q05 what is ticket HBN-4412 about? | m15, m35 | — | — |
+| q06 what is the portal revamp status? | m18 | m07 (1.05; roadmap focus, not status), m08 (0.93; survey demand, not status), m25 (1.30; beta count, not status) | m44 lin/fact: current revamp status |
+| q07 how long are database backups kept? | m09, m22 | — | — |
+| q08 how do I restore the database? | m10 | m36 (1.47; restore prerequisite, not the restore procedure) | m45 jonas/howto: post-restore verification = restore knowledge |
+| q09 who reviews deploy script changes? | m11, m37 | — | — |
+| q10 what is the on-call rotation? | m17 | m24 (0.53; escalation policy, not the rotation) | m46 maya/fact: rotation structure |
+| q11 what are the API rate limits? | m20, m38 | — | — |
+| q12 when is the production deploy freeze? | m02 | m23 (0.81; lifting rule, not the freeze timing) | m47 maya/fact: concrete freeze window |
+| q13 what Kubernetes version does staging run? | m13, m39 | — | — |
+| q14 what is the deploy_canary_wait default? | m28, m03 | — (m03 flagged: drex 0.92, judge lean 0.68 demote @ 0.36 confidence — kept per the plan's approved justification "watch the canary for ten minutes" = 600-second default; owner may revisit) | — |
+| q15 where is Harborline's headquarters? | m31, m40 | — | — |
+| q16 how do I contact Harborline customer support? | m41 | m21 (0.54; bug-intake form, not a support contact channel) | m48 lin/howto: support contact channel |
+
 | run | date | fixture | full recall@5 | full precision@5 | full noise | held-out separation (rel mean n / noise mean n) | gate result |
 |---|---|---|---|---|---|---|---|
 | baseline (old rubric) | 2026-12-22 | 31 memories | 1.000 | 0.267 | 0.229 | rel 3.252 (n=5) / noise 3.252 (n=10) | FAIL (expected) |
