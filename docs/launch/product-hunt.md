@@ -31,7 +31,7 @@ one-command quickstart.
 
 - [ ] Gate confirmed: all launch-blocking tickets done (ZOS-395 scope, Task 1 Step 1)
 - [ ] Glama listing created for zosmaai/kosha (needed by the awesome-list PR, Task 3)
-- [ ] demo.gif re-compressed under 5 MB for PH upload (current file is 5.4 MB)
+- [x] demo.gif re-compressed under 5 MB for PH upload (gifsicle --lossy=20, 4.5 MB, 448 frames unchanged, 2026-12-22)
 - [ ] Hunter identified (self-hunt vs. hunter) — user decision
 - [ ] Launch day: Tuesday–Thursday, 00:01 PT
 - [ ] Gallery assets ready (below)
