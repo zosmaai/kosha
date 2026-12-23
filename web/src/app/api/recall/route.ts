@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { errorResponse, json } from "@/lib/http";
 import { requireAgent } from "@/lib/agent-auth";
 import { runtimeDeps } from "@/lib/kosha";
+import { viewerScope } from "@/lib/access";
 import { parseRecall } from "@/lib/validate";
 import { recall } from "@kosha/recall";
 
@@ -11,6 +12,7 @@ export async function GET(request: Request) {
   try {
     const input = parseRecall(new URL(request.url));
     const { db, embed, rerank, recallMinScore, recallWeights } = await runtimeDeps();
+    const scope = await viewerScope(db, caller);
     const results = await recall(
       { db, embed, rerank, minScore: recallMinScore, weights: recallWeights },
       {
@@ -21,6 +23,7 @@ export async function GET(request: Request) {
         since: input.since,
         limit: input.limit,
         rerank: input.rerank,
+        scope,
       },
     );
     return json({ results });
