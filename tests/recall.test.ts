@@ -180,9 +180,11 @@ describe("recall", () => {
       }
       return [];
     });
-    const results = await recall({ db, embed }, { query: "alpha" });
+    const results = await recall({ db, embed }, { query: "alpha", scope: { gated: true, callerEntity: "dev-1", isAdmin: false } });
     expect(results.map((r) => r.id)).toEqual(["a", "f"]);
     expect(asked).toEqual([["d"], ["e"], ["f"]]);
+    const neighbor = db.calls.find((c) => c.sql.includes("m.id = ANY"));
+    expect(neighbor!.sql).toContain("e.visibility = 'public' OR e.name = $2 OR $3::boolean");
   });
 
   it("drops cyclic and dangling supersession chains", async () => {
@@ -249,6 +251,23 @@ describe("recall", () => {
     expect(equal.map((r) => r.id)).toEqual(["a", "b"]); // 1/61 > 1/62
     const skewed = await recall({ db, embed, weights: [1, 2] }, { query: "q", limit: 5 });
     expect(skewed.map((r) => r.id)).toEqual(["b", "a"]); // 2/62 > 1/61
+  });
+
+  it("hides restricted entities from members when gated", async () => {
+    const db = dbWith([], []);
+    await recall({ db, embed }, { query: "books", scope: { gated: true, callerEntity: "dev-1", isAdmin: false } });
+    const [vector, fts] = db.calls;
+    for (const call of [vector, fts]) {
+      expect(call.sql).toContain("e.visibility = 'public' OR e.name = $2 OR $3::boolean");
+      expect(call.params?.[1]).toBe("dev-1");
+      expect(call.params?.[2]).toBe(false);
+    }
+  });
+
+  it("adds no visibility predicate when gating is off", async () => {
+    const db = dbWith([], []);
+    await recall({ db, embed }, { query: "books", scope: { gated: false, callerEntity: "dev-1", isAdmin: false } });
+    expect(db.calls[0].sql).not.toContain("visibility");
   });
 });
 

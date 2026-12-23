@@ -1,4 +1,5 @@
 import { vectorLiteral, type Db } from "./db";
+import { visibilityClause, type ViewerScope } from "./access";
 import type { Embedder } from "./embed";
 import { normalizeName, type EntityKind } from "./entities";
 import type { Reranker } from "./reranker";
@@ -110,12 +111,14 @@ export interface RecallInput {
   since?: string;
   limit?: number;
   rerank?: boolean;
+  /** Viewer scope for access control; absent or gated=false = ungated. */
+  scope?: ViewerScope;
 }
 
 /** Filters shared by both searches. `startIndex` is the first free $n. */
 function filterClause(
   startIndex: number,
-  input: Pick<RecallInput, "entity" | "category" | "kind" | "since">,
+  input: Pick<RecallInput, "entity" | "category" | "kind" | "since" | "scope">,
   activeOnly = true,
 ) {
   const parts = activeOnly ? ["m.status = 'active'"] : [];
@@ -136,6 +139,11 @@ function filterClause(
   if (input.since) {
     params.push(input.since);
     parts.push(`m.created_at >= $${index++}`);
+  }
+  const vis = visibilityClause(input.scope, "e", index);
+  if (vis.sql) {
+    parts.push(vis.sql);
+    params.push(...vis.params);
   }
   return { sql: parts.join(" AND "), params };
 }
