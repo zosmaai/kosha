@@ -20,12 +20,13 @@ interface Form {
   weightsFts: string;
   rerank: "default" | "on" | "off";
   judgeEndpoint: string;
-  accessControl: "default" | "on" | "off";
+  access: "default" | "on";
 }
 
 export function SettingsForm() {
   const [defaults, setDefaults] = useState<Defaults | null>(null);
-  const [form, setForm] = useState<Form>({ minScore: "", weightsVector: "", weightsFts: "", rerank: "default", judgeEndpoint: "", accessControl: "default" });
+  const [form, setForm] = useState<Form>({ minScore: "", weightsVector: "", weightsFts: "", rerank: "default", judgeEndpoint: "", access: "default" });
+  const [loadedAccess, setLoadedAccess] = useState<Form["access"]>("default");
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,8 +43,9 @@ export function SettingsForm() {
           weightsFts: String(body.settings?.recallFusionWeights?.[1] ?? body.defaults!.recallFusionWeights[1]),
           rerank: body.settings?.recallRerank === true ? "on" : body.settings?.recallRerank === false ? "off" : "default",
           judgeEndpoint: body.settings?.decisionEndpoint ?? body.defaults!.decisionEndpoint,
-          accessControl: body.settings?.accessControl === true ? "on" : body.settings?.accessControl === false ? "off" : "default",
+          access: body.settings?.accessControl === true ? "on" : "default",
         });
+        setLoadedAccess(body.settings?.accessControl === true ? "on" : "default");
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
   }, []);
@@ -71,7 +73,9 @@ export function SettingsForm() {
           : [vector, fts];
       patch.recallRerank = form.rerank === "default" ? null : form.rerank === "on";
       patch.decisionEndpoint = form.judgeEndpoint.trim() === defaults.decisionEndpoint ? null : form.judgeEndpoint.trim();
-      patch.accessControl = form.accessControl === "default" ? null : form.accessControl === "on";
+      // Only send accessControl when the toggle changed: an unchanged save
+      // (even changing only recallMinScore) must not trip the strict-admin gate.
+      if (form.access !== loadedAccess) patch.accessControl = form.access === "default" ? null : true;
       const response = await fetch("/api/settings", {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -125,21 +129,20 @@ export function SettingsForm() {
         </select>
       </Field>
       <Field>
-        <FieldLabel>Judge (decision) endpoint{defaults.decisionEndpoint ? ` — env: ${defaults.decisionEndpoint}` : " — env: off"}</FieldLabel>
-        <Input value={form.judgeEndpoint} placeholder={defaults.decisionEndpoint || "http://<host>:5040/v1"} onChange={(e) => setForm({ ...form, judgeEndpoint: e.target.value })} />
+        <FieldLabel>Entity read governance (requires KOSHA_ADMIN_EMAILS to toggle)</FieldLabel>
+        <select
+          aria-label="Entity read governance"
+          className="h-8 rounded-md border border-input bg-transparent px-2 text-[13px]"
+          value={form.access}
+          onChange={(e) => setForm({ ...form, access: e.target.value as Form["access"] })}
+        >
+          <option value="default">off (default)</option>
+          <option value="on">on</option>
+        </select>
       </Field>
       <Field>
-        <FieldLabel>Access control (entity-level read governance)</FieldLabel>
-        <select
-          aria-label="Access control"
-          className="h-8 rounded-md border border-input bg-transparent px-2 text-[13px]"
-          value={form.accessControl}
-          onChange={(e) => setForm({ ...form, accessControl: e.target.value as Form["accessControl"] })}
-        >
-          <option value="default">default (off)</option>
-          <option value="on">on — restricted entities visible to admins only</option>
-          <option value="off">off — everyone sees everything</option>
-        </select>
+        <FieldLabel>Judge (decision) endpoint{defaults.decisionEndpoint ? ` — env: ${defaults.decisionEndpoint}` : " — env: off"}</FieldLabel>
+        <Input value={form.judgeEndpoint} placeholder={defaults.decisionEndpoint || "http://<host>:5040/v1"} onChange={(e) => setForm({ ...form, judgeEndpoint: e.target.value })} />
       </Field>
       <div className="flex items-center gap-3">
         <Button disabled={busy} onClick={save}>

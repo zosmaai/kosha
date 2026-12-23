@@ -52,7 +52,7 @@ When it is on:
 - Members see their own entity's memory plus all entities marked `public`.
 - Entities marked `restricted` (toggle on the **People** page, admin only) are
   hidden from everyone except admins — recall results, profiles, the graph,
-  and the overview page. Agents don't appear on the People page; toggle them
+  and the overview's recent list. Agents don't appear on the People page; toggle them
   with `PATCH /api/directory` (e.g. via CLI/psql).
 - Admins (emails in `KOSHA_ADMIN_EMAILS`) see everything. Agents inherit the
   signer's admin status via their token's email.

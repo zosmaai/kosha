@@ -38,3 +38,16 @@ export async function setBio(pool: Pool, entity: string, bio: string, kind: Enti
     [entity, bio, kind],
   );
 }
+
+export const VISIBILITIES = ["public", "restricted"] as const;
+export type Visibility = (typeof VISIBILITIES)[number];
+
+/** Upsert, mirroring setBio: a first-time introducer without an entities row
+ *  still gets visibility. DO UPDATE touches visibility only — bio is kept. */
+export async function setVisibility(pool: Pool, entity: string, visibility: Visibility, kind: EntityKind = "human") {
+  await pool.query(
+    `INSERT INTO entities (kind, name, visibility) VALUES ($3, $1, $2)
+     ON CONFLICT (name) DO UPDATE SET visibility = EXCLUDED.visibility`,
+    [entity, visibility, kind],
+  );
+}

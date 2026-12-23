@@ -12,9 +12,10 @@ interface UserRow {
   email: string;
   entity: string;
   bio?: string | null;
+  visibility?: string | null;
 }
 
-export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) {
+export function UsersAdmin({ initial, me, admin }: { initial: UserRow[]; me: string; admin?: boolean }) {
   const [users, setUsers] = useState(initial);
   const [form, setForm] = useState({ email: "", name: "", entity: "" });
   const [bioDraft, setBioDraft] = useState<Record<string, string>>({});
@@ -55,6 +56,25 @@ export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) 
       const body = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(body.error ?? `bio save failed: ${response.status}`);
       setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, bio } : u)));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setVisibility(user: UserRow, visibility: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/directory", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entity: user.entity, visibility }),
+      });
+      const body = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? `visibility save failed: ${response.status}`);
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, visibility } : u)));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -108,6 +128,7 @@ export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) 
             <TableHead>Email</TableHead>
             <TableHead>Entity</TableHead>
             <TableHead>Bio</TableHead>
+            {admin ? <TableHead>Access</TableHead> : null}
             <TableHead />
           </TableRow>
         </TableHeader>
@@ -124,6 +145,20 @@ export function UsersAdmin({ initial, me }: { initial: UserRow[]; me: string }) 
                   onBlur={() => saveBio(user)}
                 />
               </TableCell>
+              {admin ? (
+                <TableCell>
+                  <select
+                    aria-label={`Access for ${user.name}`}
+                    className="h-8 rounded-md border border-input bg-transparent px-2 text-[13px]"
+                    value={user.visibility ?? "public"}
+                    disabled={busy}
+                    onChange={(e) => setVisibility(user, e.target.value)}
+                  >
+                    <option value="public">public</option>
+                    <option value="restricted">restricted</option>
+                  </select>
+                </TableCell>
+              ) : null}
               <TableCell>
                 <Button disabled={busy || user.id === me} onClick={() => remove(user.id)}>
                   {user.id === me ? "You" : "Remove"}

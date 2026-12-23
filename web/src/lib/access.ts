@@ -16,8 +16,10 @@ export async function viewerScope(
   try {
     const settings = await getSettings(db);
     enabled = settings.accessControl === true;
-  } catch {
-    // settings table missing (pre-migration DB): flag stays off
+  } catch (error) {
+    // settings table missing (pre-migration DB): flag stays off. Surface
+    // unexpected errors — a governance control must not fail silently.
+    console.error("viewerScope: settings read failed, treating accessControl as off", error);
   }
   return {
     gated: enabled,

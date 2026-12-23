@@ -5,12 +5,13 @@ import { Shell } from "@/components/shell";
 import { UsersAdmin } from "@/components/users-admin";
 import { getPool } from "@/lib/pool";
 import { getUser } from "@/lib/session";
+import { strictIsAdmin } from "@kosha/access";
 
 export default async function UsersPage() {
   const user = await getUser(await headers());
   if (!user) redirect("/?callbackURL=/users");
-  const { rows } = await getPool().query<{ id: string; name: string; email: string; entity: string; bio: string | null }>(
-    `SELECT u.id, u.name, u.email, u.entity, e.bio, u."createdAt" AS "createdAt"
+  const { rows } = await getPool().query<{ id: string; name: string; email: string; entity: string; bio: string | null; visibility: string | null }>(
+    `SELECT u.id, u.name, u.email, u.entity, e.bio, e.visibility, u."createdAt" AS "createdAt"
      FROM "user" u LEFT JOIN entities e ON e.name = lower(regexp_replace(btrim(u.entity), '\\s+', ' ', 'g'))
      ORDER BY u."createdAt"`,
   );
@@ -21,7 +22,7 @@ export default async function UsersPage() {
         title="People"
         description="Every person who may sign in. Google sign-in only links to a user added here — unknown accounts are rejected."
       />
-      <UsersAdmin initial={rows} me={user.id} />
+      <UsersAdmin initial={rows} me={user.id} admin={strictIsAdmin(user.email, process.env.KOSHA_ADMIN_EMAILS ?? "")} />
       <section className="mt-8 flex flex-col gap-2">
         <h2 className="font-display text-[18px]">Connect with pi</h2>
         <p className="text-[13px] leading-relaxed text-muted-foreground">

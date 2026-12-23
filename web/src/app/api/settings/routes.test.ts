@@ -12,7 +12,7 @@ vi.mock("@/lib/kosha", () => ({
 }));
 vi.mock("@kosha/settings", () => ({
   // web/src/lib/settings.ts iterates SETTING_KEYS — mock must export it too.
-  SETTING_KEYS: ["recallMinScore", "recallFusionWeights", "recallRerank", "decisionEndpoint"],
+  SETTING_KEYS: ["recallMinScore", "recallFusionWeights", "recallRerank", "decisionEndpoint", "accessControl"],
   getSettings: vi.fn(async () => ({})),
   setSettings: vi.fn(async () => {}),
   deleteSetting: vi.fn(async () => {}),
@@ -53,6 +53,20 @@ describe("settings API", () => {
     const { setSettings, deleteSetting } = await import("@kosha/settings");
     expect(setSettings).toHaveBeenCalledWith(expect.anything(), { recallMinScore: 3 });
     expect(deleteSetting).toHaveBeenCalledWith(expect.anything(), "recallRerank");
+  });
+
+  it("accessControl needs a STRICT admin even when fail-open isAdmin passes", async () => {
+    // KOSHA_ADMIN_EMAILS unset: isAdmin lets any signed-in user through, but
+    // the governance key must still 403 (strict check: unset = no admins).
+    delete process.env.KOSHA_ADMIN_EMAILS;
+    vi.mocked(getUser).mockResolvedValue(user);
+    expect((await PUT(put({ accessControl: true }))).status).toBe(403);
+    process.env.KOSHA_ADMIN_EMAILS = "admin@x.com";
+    vi.mocked(getUser).mockResolvedValue({ ...user, email: "admin@x.com" });
+    const res = await PUT(put({ accessControl: true }));
+    expect(res.status).toBe(200);
+    const { setSettings } = await import("@kosha/settings");
+    expect(setSettings).toHaveBeenCalledWith(expect.anything(), { accessControl: true });
   });
 
   it("rejects bad values and empty patches with 400", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entityKind, listEntities, setBio } from "./directory";
+import { entityKind, listEntities, setBio, setVisibility } from "./directory";
 
 function fakePool() {
   const calls: { sql: string; params?: unknown[] }[] = [];
@@ -37,6 +37,14 @@ describe("directory", () => {
     const { pool, calls } = fakePool();
     await setBio(pool, "bot", "x", "agent");
     expect(calls[0].params).toEqual(["bot", "x", "agent"]);
+  });
+
+  it("upserts visibility, preserving bio on conflict", async () => {
+    const { pool, calls } = fakePool();
+    await setVisibility(pool, "arjun", "restricted", "human");
+    const call = calls[0];
+    expect(call.sql).toContain("ON CONFLICT (name) DO UPDATE SET visibility = EXCLUDED.visibility");
+    expect(call.params).toEqual(["arjun", "restricted", "human"]);
   });
 
   it("entityKind infers agent from configured agent names", () => {
