@@ -39,3 +39,26 @@ are distilled into that entity's memory.
 After adding, the person signs in once in the browser
 ([connect](connect.md)) and their first `remember` call lands under the entity
 name, not the email.
+
+## Access control
+
+By default every signed-in member sees every entity's memory. An admin can
+turn on entity-level read governance from **Settings → Entity read
+governance** (requires `KOSHA_ADMIN_EMAILS` to be set; an unset list means no
+admins at all).
+
+When it is on:
+
+- Members see their own entity's memory plus all entities marked `public`.
+- Entities marked `restricted` (toggle on the **People** page, admin only) are
+  hidden from everyone except admins — recall results, profiles, the graph,
+  and the overview page. Agents don't appear on the People page; toggle them
+  with `PATCH /api/directory` (e.g. via CLI/psql).
+- Admins (emails in `KOSHA_ADMIN_EMAILS`) see everything. Agents inherit the
+  signer's admin status via their token's email.
+- Writes are unaffected: anyone may still `remember` to any entity; `by` on
+  the provenance is the audit trail.
+
+Rollout: set `KOSHA_ADMIN_EMAILS` in prod first, deploy (flag off = zero
+behavior change), enable from the dashboard, then mark sensitive entities
+restricted.

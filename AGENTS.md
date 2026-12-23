@@ -16,6 +16,10 @@ served over MCP. Harness-neutral — pi is the reference client, not the only on
 - **Three categories only:** `fact`, `lesson`, `howto`.
 - **Supersession, not deletion.** A correction marks the old memory
   `superseded_at` + `superseded_by`; recall returns only current entries.
+- **Reads are governed when enabled.** With the `accessControl` settings row
+  on, members see their own entity + `public` entities only; admins
+  (`KOSHA_ADMIN_EMAILS`, strict — unset means no admins) see everything. The
+  write invariant above is unchanged.
 - **`entity` is whose memory it is; `by` is the caller.** Any authenticated
   agent may write to any entity's memory — that breadth is deliberate, and
   `by` on the provenance is the audit trail.
