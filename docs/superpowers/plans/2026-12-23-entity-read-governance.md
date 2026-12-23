@@ -14,7 +14,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-23-entity-read-governance-design.md` (branch `access-control`)
 
-**Testing approach (repo convention):** this repo unit-tests libs with `FakeDb`, never routes/pages. Gating logic lives in testable units (`src/access.ts`, `src/recall.ts`, `src/profile.ts`, `web/src/lib/access.ts`, `web/src/lib/curation.ts`, `web/src/lib/directory.ts`); routes/pages/MCP handlers are thin wiring verified by `npm run typecheck`. Spec §5's "each call site is gated" is satisfied by the shared clause + per-call-site wiring shown here.
+**Testing approach (repo convention):** this repo unit-tests libs with `FakeDb` and has `routes.test.ts` for a few API routes (`web/src/app/api/*/routes.test.ts`). Gating logic lives in testable units (`src/access.ts`, `src/recall.ts`, `src/profile.ts`, `web/src/lib/access.ts`, `web/src/lib/curation.ts`, `web/src/lib/directory.ts`); routes/pages/MCP handlers are thin wiring verified by `npm run typecheck`, plus two route tests where the arithmetic is risky (gated graph placeholder shift, strict settings gate — Task 7 Step 3, Task 9 Step 6). Spec §5's "each call site is gated" is satisfied by the shared clause + per-call-site wiring shown here.
 
 ---
 
@@ -151,7 +151,7 @@ export function strictIsAdmin(email: string | undefined, adminEmails: string): b
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run tests/access.test.ts`
-Expected: PASS (5 tests).
+Expected: PASS (4 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -198,10 +198,10 @@ Append to `tests/migrate.test.ts` (inside the existing `describe("runMigrations"
 Append to `tests/settings.test.ts` (inside `describe("getSettings", ...)`):
 
 ```ts
-  it("maps the access.enabled row to accessControl; non-boolean rows are dropped", async () => {
+  it("maps the accessControl.enabled row to accessControl; non-boolean rows are dropped", async () => {
     const db = new FakeDb(() => [
-      { key: "access.enabled", value: true },
-      { key: "access.enabled", value: "yes" }, // second row same key: stale, dropped
+      { key: "accessControl.enabled", value: true },
+      { key: "accessControl.enabled", value: "yes" }, // second row same key: stale, dropped
     ]);
     // getSettings keeps the LAST parsed value per key; the "yes" row throws in
     // parseRowValue and is skipped, leaving the true row's value.
@@ -248,7 +248,7 @@ In `src/settings.ts`:
 1. `RuntimeSettings` interface — add after `decisionEndpoint?: string;`:
 
 ```ts
-  /** Entity-level read governance kill-switch (settings row access.enabled).
+  /** Entity-level read governance kill-switch (settings row accessControl.enabled).
    *  Absent/false = off. DB-only: no env default. */
   accessControl?: boolean;
 ```
@@ -262,14 +262,14 @@ export const SETTING_KEYS = ["recallMinScore", "recallFusionWeights", "recallRer
 3. `SETTING_ROWS` — add:
 
 ```ts
-  accessControl: "access.enabled",
+  accessControl: "accessControl.enabled",
 ```
 
 4. `parseRowValue` switch — add a case before the closing brace:
 
 ```ts
     case "accessControl": {
-      if (typeof value !== "boolean") throw new Error("settings: access.enabled must be a boolean");
+      if (typeof value !== "boolean") throw new Error("settings: accessControl.enabled must be a boolean");
       return [key, value];
     }
 ```
@@ -337,15 +337,14 @@ Append to the `describe("recall", ...)` block in `tests/recall.test.ts`:
   });
 ```
 
-Also modify the existing supersession-chain test (the one whose FakeDb answers `memory_edges` and `m.id = ANY` queries): add `scope: { gated: true, callerEntity: "dev-1", isAdmin: false }` to its `recall(...)` input, and after the call assert every `memory_edges`-related fetch carries the predicate:
+Also modify the existing supersession-chain test (the one whose FakeDb answers `memory_edges` and `m.id = ANY` queries): add `scope: { gated: true, callerEntity: "dev-1", isAdmin: false }` to its `recall(...)` input, and after the call assert the neighbor fetch is gated. Note `neighborIds()` (the `memory_edges` query) deliberately does NOT call `filterClause` — edge ids are internal and re-enter through `fetchLinked`, which re-applies the predicate — so assert on `m.id = ANY` only:
 
 ```ts
-    for (const call of db.calls.filter((c) => c.sql.includes("memory_edges") || c.sql.includes("m.id = ANY"))) {
-      expect(call.sql).toContain("e.visibility = 'public'");
-    }
+    const neighbor = db.calls.find((c) => c.sql.includes("m.id = ANY"));
+    expect(neighbor!.sql).toContain("e.visibility = 'public' OR e.name = $2 OR $3::boolean");
 ```
 
-(Adjust the filter to the exact SQL shapes that test already dispatches on; the point is that chain/neighbor fetches are gated, not just the seed searches.)
+(Adjust the filter to the exact SQL shapes that test already dispatches on; the point is that neighbor fetches are gated, not just the seed searches.)
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -405,7 +404,7 @@ function filterClause(
 }
 ```
 
-No other change needed: both searches and the chain/neighbor fetches build their WHERE from `filterClause`, so gating flows through all of them. (Verify `linkFilters` in the chain-resolution path passes the same `input` — it does.)
+No other change needed: both searches and the chain-traversal fetch (`fetchLinked` via `linkFilters`) build their WHERE from `filterClause`. `neighborIds()` (the `memory_edges` query) stays ungated — it returns edge ids, not content, and its ids re-enter through `fetchLinked`, which re-applies the predicate. (Verify `linkFilters` in the chain-resolution path passes the same `input` — it does.)
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -534,17 +533,17 @@ describe("viewerScope", () => {
   it("gates only when the accessControl row is true; admin comes from the strict env list", async () => {
     process.env.KOSHA_ADMIN_EMAILS = "arjun@zosma.ai";
     try {
-      const on = await viewerScope(fakeDb([{ key: "access.enabled", value: true }]) as never, {
+      const on = await viewerScope(fakeDb([{ key: "accessControl.enabled", value: true }]) as never, {
         entity: "Dev One",
         email: "dev@zosma.ai",
       });
       expect(on).toEqual({ gated: true, callerEntity: "dev one", isAdmin: false });
-      const admin = await viewerScope(fakeDb([{ key: "access.enabled", value: true }]) as never, {
+      const admin = await viewerScope(fakeDb([{ key: "accessControl.enabled", value: true }]) as never, {
         entity: "arjun",
         email: "arjun@zosma.ai",
       });
       expect(admin.isAdmin).toBe(true);
-      const off = await viewerScope(fakeDb([{ key: "access.enabled", value: false }]) as never, {
+      const off = await viewerScope(fakeDb([{ key: "accessControl.enabled", value: false }]) as never, {
         entity: "arjun",
         email: "arjun@zosma.ai",
       });
@@ -778,15 +777,17 @@ export async function GET(request: Request) {
 
 Keep the existing edges query and return statement unchanged. Note the two precedence fixes vs. the original: the entities WHERE is parenthesized (an appended `AND` must not bind looser than the OR), and memories now joins `entities e` for the alias.
 
-- [ ] **Step 3: Verify**
+- [ ] **Step 3: Verify + graph-route test**
 
 Run: `npm run typecheck`
 Expected: PASS.
 
+Add a gated graph-route test to `web/src/app/api/graph/routes.test.ts` (extend the existing file). Mock `@/lib/access` to return `{ gated: true, callerEntity: "dev-1", isAdmin: false }`, then assert the placeholder shift: `s.content = $6` and `memoriesParams.slice(3)` ends with `["dev-1", false, "[redacted]"]`. Adapt to the file's existing mock/fake patterns.
+
 - [ ] **Step 4: Commit**
 
 ```bash
-git add web/src/app/api/recall/route.ts web/src/app/api/profile/route.ts web/src/app/api/graph/route.ts
+git add web/src/app/api/recall/route.ts web/src/app/api/profile/route.ts web/src/app/api/graph/route.ts web/src/app/api/graph/routes.test.ts
 git commit -m "feat(api): gate recall/profile/graph routes behind viewer scope"
 ```
 
@@ -802,20 +803,26 @@ git commit -m "feat(api): gate recall/profile/graph routes behind viewer scope"
 
 - [ ] **Step 1: Write the failing test**
 
-In `web/src/lib/curation.test.ts` (existing file — extend its describe block; if it uses a fake pool, follow its pattern), add:
+In `web/src/lib/curation.test.ts` (existing file — extend its describe block), add. The file's `fakePool(rowsFor)` records plain SQL strings in `calls`; this test needs `{ sql, params }`, so use a local fake:
 
 ```ts
+import { REDACTED_MARKER } from "@kosha/redact"; // add if not already imported
+
   it("hides superseded chains from restricted entities when gated", async () => {
-    const pool = fakePool(); // reuse the file's existing fake
+    const calls: { sql: string; params?: unknown[] }[] = [];
+    const pool = {
+      query: async (sql: string, params?: unknown[]) => {
+        calls.push({ sql, params });
+        return { rows: [] };
+      },
+    } as never;
     await curationStats(pool, { gated: true, callerEntity: "dev-1", isAdmin: false });
-    const chains = pool.calls.find((c) => c.sql.includes("superseded_by"));
-    expect(chains!.sql).toContain("JOIN entities em ON em.id = m.entity_id");
-    expect(chains!.sql).toContain("em.visibility = 'public' OR em.name = $2 OR $3::boolean");
-    expect(chains!.params).toEqual([REDACTED_MARKER, "dev-1", false]);
+    const chains = calls.find((c) => c.sql.includes("superseded_by"))!;
+    expect(chains.sql).toContain("JOIN entities em ON em.id = m.entity_id");
+    expect(chains.sql).toContain("em.visibility = 'public' OR em.name = $2 OR $3::boolean");
+    expect(chains.params).toEqual([REDACTED_MARKER, "dev-1", false]);
   });
 ```
-
-Adapt `fakePool()`/`REDACTED_MARKER` to whatever the file already imports/defines; if the chains SQL shape differs, assert the same three facts (join present, predicate present with right slots, params in order `[REDACTED_MARKER, callerEntity, isAdmin]`).
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -917,9 +924,9 @@ In `web/src/lib/directory.test.ts` (extend existing describe; follow the file's 
 
 ```ts
   it("upserts visibility, preserving bio on conflict", async () => {
-    const pool = fakePool(); // reuse the file's existing fake
+    const { pool, calls } = fakePool(); // destructure — fakePool returns { pool, calls }
     await setVisibility(pool, "arjun", "restricted", "human");
-    const call = pool.calls[0];
+    const call = calls[0];
     expect(call.sql).toContain("ON CONFLICT (name) DO UPDATE SET visibility = EXCLUDED.visibility");
     expect(call.params).toEqual(["arjun", "restricted", "human"]);
   });
@@ -957,6 +964,7 @@ export async function PATCH(request: Request) {
   if (!user) return json({ error: "not signed in" }, 401);
   try {
     const body = (await request.json()) as Record<string, unknown>;
+    if (body === null || typeof body !== "object" || Array.isArray(body)) throw new BadInput("body must be a JSON object");
     const entity = normalizeName(str(body.entity, "entity", 200));
     if (!entity) throw new BadInput("entity is required");
     const kind = entityKind(entity, koshaDeps().cfg.agentNames);
@@ -1060,7 +1068,7 @@ In `web/src/app/api/settings/route.ts`: import `strictIsAdmin` from `@kosha/acce
 
 In GET's `defaults`, add `accessControl: false,` (env default is always off; DB row wins).
 
-In `web/src/components/settings-form.tsx`: add `accessControl: boolean` to `Defaults`, `access: "default" | "on"` to `Form` (initial `"default"`); in the load effect set `access: body.settings?.accessControl === true ? "on" : "default"`; in `save()` add `patch.accessControl = form.access === "default" ? null : true;`. Add a Field after the Rerank field:
+In `web/src/components/settings-form.tsx`: add `accessControl: boolean` to `Defaults`, `access: "default" | "on"` to `Form` (initial `"default"`); in the load effect set `access: body.settings?.accessControl === true ? "on" : "default"`; in `save()` add the key ONLY when the form value differs from the loaded value — track `loadedAccess` (`"default" | "on"`) alongside `form` in the load effect, then `if (form.access !== loadedAccess) patch.accessControl = form.access === "default" ? null : true;` — so an unchanged save (even changing only recallMinScore) never trips the strict gate. Add a Field after the Rerank field:
 
 ```tsx
       <Field>
@@ -1082,8 +1090,10 @@ In `web/src/components/settings-form.tsx`: add `accessControl: boolean` to `Defa
 Run: `cd web && npx vitest run src/lib/directory.test.ts && cd .. && npm run typecheck`
 Expected: PASS.
 
+Add a settings-route strict-gate test to `web/src/app/api/settings/routes.test.ts` (extend the existing file): with `KOSHA_ADMIN_EMAILS` unset, `PUT` with `accessControl: true` returns 403; with it set and matching the user, returns 200. Also add `"accessControl"` to the mock's `SETTING_KEYS` array.
+
 ```bash
-git add web/src/lib/directory.ts web/src/lib/directory.test.ts web/src/app/api/directory/route.ts web/src/app/users/page.tsx web/src/components/users-admin.tsx web/src/app/api/settings/route.ts web/src/components/settings-form.tsx
+git add web/src/lib/directory.ts web/src/lib/directory.test.ts web/src/app/api/directory/route.ts web/src/app/users/page.tsx web/src/components/users-admin.tsx web/src/app/api/settings/route.ts web/src/components/settings-form.tsx web/src/app/api/settings/routes.test.ts
 git commit -m "feat(admin): entity visibility toggle + access control switch"
 ```
 
@@ -1112,7 +1122,8 @@ When it is on:
 - Members see their own entity's memory plus all entities marked `public`.
 - Entities marked `restricted` (toggle on the **People** page, admin only) are
   hidden from everyone except admins — recall results, profiles, the graph,
-  and the overview page.
+  and the overview page. Agents don't appear on the People page; toggle them
+  with `PATCH /api/directory` (e.g. via CLI/psql).
 - Admins (emails in `KOSHA_ADMIN_EMAILS`) see everything. Agents inherit the
   signer's admin status via their token's email.
 - Writes are unaffected: anyone may still `remember` to any entity; `by` on
