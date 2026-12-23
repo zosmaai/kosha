@@ -5,12 +5,15 @@ import { Card } from "@/components/ui/card";
 import { profile } from "@kosha/profile";
 import { koshaDeps } from "@/lib/kosha";
 import { getUser } from "@/lib/session";
+import { viewerScope } from "@/lib/access";
 
 export default async function ProfilePage({ params }: { params: Promise<{ entity: string }> }) {
   const user = await getUser(await headers());
   const { entity } = await params;
   if (!user) redirect(`/?callbackURL=/profile/${encodeURIComponent(entity)}`);
-  const result = await profile({ db: koshaDeps().db }, { entity });
+  const { db } = koshaDeps();
+  const scope = await viewerScope(db, user);
+  const result = await profile({ db }, { entity, scope });
   return (
     <Shell user={user}>
       <h1 className="mb-4 text-xl font-semibold">{result.entity}</h1>

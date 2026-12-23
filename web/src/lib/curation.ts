@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { visibilityClause, type ViewerScope } from "@kosha/access";
 import { REDACTED_MARKER } from "@kosha/redact";
 
 export interface SupersededRow {
@@ -17,15 +18,18 @@ export interface SourceRow { entity: string; files: number; inserted: number; fa
  * counts. Captured turns are queued async (ZOS-397, capture_queue), so there
  * is no synchronous "pending" state to show here.
  */
-export async function curationStats(pool: Pick<pg.Pool, "query">) {
+export async function curationStats(pool: Pick<pg.Pool, "query">, scope?: ViewerScope) {
+  const vis = visibilityClause(scope, "em", 2);
   const [chains, orphans, sources] = await Promise.all([
     pool.query<SupersededRow>(
       `SELECT m.id, m.content, m.superseded_by, s.status AS successor_status
-         FROM memories m LEFT JOIN memories s ON s.id = m.superseded_by
+         FROM memories m
+         JOIN entities em ON em.id = m.entity_id
+         LEFT JOIN memories s ON s.id = m.superseded_by
         WHERE m.status = 'superseded'
-          AND (s.content IS NULL OR s.content <> $1)
+          AND (s.content IS NULL OR s.content <> $1)${vis.sql ? ` AND ${vis.sql}` : ""}
         ORDER BY m.created_at DESC`,
-      [REDACTED_MARKER],
+      [REDACTED_MARKER, ...vis.params],
     ),
     pool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM memories m

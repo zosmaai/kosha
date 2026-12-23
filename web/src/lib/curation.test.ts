@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { REDACTED_MARKER } from "@kosha/redact";
 import { curationStats } from "./curation";
 
 function fakePool(rowsFor: (sql: string) => unknown[]) {
@@ -37,5 +38,20 @@ describe("curationStats", () => {
     await curationStats(pool);
     const chains = calls.find((sql) => sql.includes("superseded_by"));
     expect(chains).toContain("s.content <> $1");
+  });
+
+  it("hides superseded chains from restricted entities when gated", async () => {
+    const calls: { sql: string; params?: unknown[] }[] = [];
+    const pool = {
+      query: async (sql: string, params?: unknown[]) => {
+        calls.push({ sql, params });
+        return { rows: [] };
+      },
+    } as never;
+    await curationStats(pool, { gated: true, callerEntity: "dev-1", isAdmin: false });
+    const chains = calls.find((c) => c.sql.includes("superseded_by"))!;
+    expect(chains.sql).toContain("JOIN entities em ON em.id = m.entity_id");
+    expect(chains.sql).toContain("em.visibility = 'public' OR em.name = $2 OR $3::boolean");
+    expect(chains.params).toEqual([REDACTED_MARKER, "dev-1", false]);
   });
 });

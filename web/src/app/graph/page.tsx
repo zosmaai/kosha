@@ -10,8 +10,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { curationStats } from "@/lib/curation";
 import { entityColors } from "@/lib/graph";
+import { koshaDeps } from "@/lib/kosha";
 import { getPool } from "@/lib/pool";
 import { getUser } from "@/lib/session";
+import { viewerScope } from "@/lib/access";
+import { visibilityClause } from "@kosha/access";
 
 type Counts = {
   memories: number;
@@ -38,6 +41,10 @@ export default async function OverviewPage() {
   if (!user) redirect("/?callbackURL=/graph");
 
   const pool = getPool();
+  // Governance scope from the wrapped Db (getPool() is a raw pg.Pool; its
+  // query() returns QueryResult, not rows — getSettings needs the wrapper).
+  const scope = await viewerScope(koshaDeps().db, user);
+  const recentVis = visibilityClause(scope, "e", 1);
   const [{ rows: totals }, { rows: recent }, { rows: entities }, { rows: activity }, curation] = await Promise.all([
     pool.query<Counts>(
       `SELECT (SELECT count(*) FROM memories WHERE status = 'active')::int AS memories,
@@ -51,9 +58,10 @@ export default async function OverviewPage() {
     pool.query<Recent>(
       `SELECT m.id, m.category, m.content, e.name AS entity, m.created_at::text AS created_at
          FROM memories m JOIN entities e ON e.id = m.entity_id
-        WHERE m.status = 'active'
+        WHERE m.status = 'active'${recentVis.sql ? ` AND ${recentVis.sql}` : ""}
         ORDER BY m.created_at DESC
         LIMIT 7`,
+      recentVis.params,
     ),
     pool.query<EntityStat>(
       `SELECT e.id, e.kind, e.name,
@@ -70,7 +78,7 @@ export default async function OverviewPage() {
       `SELECT (created_at AT TIME ZONE 'UTC')::date::text AS d, count(*)::int AS n
          FROM memories WHERE created_at > now() - interval '31 days' GROUP BY 1`,
     ),
-    curationStats(getPool()),
+    curationStats(getPool(), scope),
   ]);
 
   const colors = entityColors(entities);
