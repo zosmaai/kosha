@@ -17,6 +17,11 @@ export async function runMigrations(db: Db, embeddingDim: number): Promise<void>
   // gets `entities` from CREATE TABLE first, an existing DB gets the column
   // here. ADD COLUMN IF NOT EXISTS is idempotent (Postgres 9.6+).
   await db.query("ALTER TABLE entities ADD COLUMN IF NOT EXISTS bio text NOT NULL DEFAULT ''");
+  // Entity visibility (read governance). Same fresh-DB ordering rule as bio:
+  // a fresh DB gets the column from CREATE TABLE first, an existing DB here.
+  await db.query(
+    `ALTER TABLE entities ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'public' CHECK (visibility IN ('public', 'restricted'))`,
+  );
   // Content hash column (Phase 3 / B1, E3 import dedup). Same fresh-DB ordering
   // rule as bio: runs after applySchema has created memories.
   await db.query("ALTER TABLE memories ADD COLUMN IF NOT EXISTS content_hash text");

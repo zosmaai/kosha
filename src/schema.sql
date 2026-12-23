@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS entities (
   kind       text NOT NULL CHECK (kind IN ('human', 'agent')),
   name       text NOT NULL UNIQUE,
   bio        text NOT NULL DEFAULT '',
+  visibility text NOT NULL DEFAULT 'public' CHECK (visibility IN ('public', 'restricted')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

@@ -18,6 +18,9 @@ function validateKey(key: SettingKey, value: unknown): unknown {
         throw new BadInput('decisionEndpoint must be a string of at most 200 chars without whitespace ("" disables)');
       }
       return value;
+    case "accessControl":
+      if (typeof value !== "boolean") throw new BadInput("accessControl must be a boolean");
+      return value;
   }
 }
 

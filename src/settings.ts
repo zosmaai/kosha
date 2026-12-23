@@ -10,9 +10,12 @@ export interface RuntimeSettings {
   recallRerank?: boolean;
   /** "" disables the decision layer (same rule as config.ts). */
   decisionEndpoint?: string;
+  /** Entity-level read governance kill-switch (settings row accessControl.enabled).
+   *  Absent/false = off. DB-only: no env default. */
+  accessControl?: boolean;
 }
 
-export const SETTING_KEYS = ["recallMinScore", "recallFusionWeights", "recallRerank", "decisionEndpoint"] as const;
+export const SETTING_KEYS = ["recallMinScore", "recallFusionWeights", "recallRerank", "decisionEndpoint", "accessControl"] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
 /** Setting key -> settings table row key. */
@@ -21,6 +24,7 @@ export const SETTING_ROWS: Record<SettingKey, string> = {
   recallFusionWeights: "recall.fusionWeights",
   recallRerank: "recall.rerank",
   decisionEndpoint: "judge.endpoint",
+  accessControl: "accessControl.enabled",
 };
 const ROW_TO_KEY = new Map(Object.entries(SETTING_ROWS).map(([key, row]) => [row, key as SettingKey]));
 
@@ -42,12 +46,16 @@ function parseRowValue(rowKey: string, value: unknown): [SettingKey, unknown] {
       }
       return [key, value];
     }
+    case "accessControl": {
+      if (typeof value !== "boolean") throw new Error("settings: accessControl.enabled must be a boolean");
+      return [key, value];
+    }
   }
 }
 
 /** Read all overrides. A stale/invalid row is dropped, never fatal (the
  *  env default stands — recall/ingest must not fail on a settings row). */
-export async function getSettings(db: Db): Promise<RuntimeSettings> {
+export async function getSettings(db: Pick<Db, "query">): Promise<RuntimeSettings> {
   const rows = await db.query<{ key: string; value: unknown }>("SELECT key, value FROM settings");
   const out: RuntimeSettings = {};
   for (const row of rows) {
@@ -56,6 +64,7 @@ export async function getSettings(db: Db): Promise<RuntimeSettings> {
       if (key === "recallMinScore") out.recallMinScore = value as number;
       else if (key === "recallFusionWeights") out.recallFusionWeights = value as [number, number];
       else if (key === "recallRerank") out.recallRerank = value as boolean;
+      else if (key === "accessControl") out.accessControl = value as boolean;
       else out.decisionEndpoint = value as string;
     } catch {
       // stale row: env default wins

@@ -27,4 +27,8 @@ describe("schema", () => {
     expect(schema).toMatch(/schedule\s+jsonb NOT NULL DEFAULT '\{"mode":"on-change"\}'/);
     expect(schema).toMatch(/CREATE TABLE IF NOT EXISTS settings \(/);
   });
+
+  it("declares entity visibility with its check", () => {
+    expect(schema).toMatch(/visibility\s+text NOT NULL DEFAULT 'public' CHECK \(visibility IN \('public', 'restricted'\)\)/);
+  });
 });

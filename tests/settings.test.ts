@@ -37,6 +37,16 @@ describe("getSettings", () => {
   it("returns {} when the table is empty", async () => {
     expect(await getSettings(new FakeDb(() => []))).toEqual({});
   });
+
+  it("maps the accessControl.enabled row to accessControl; non-boolean rows are dropped", async () => {
+    const db = new FakeDb(() => [
+      { key: "accessControl.enabled", value: true },
+      { key: "accessControl.enabled", value: "yes" }, // second row same key: stale, dropped
+    ]);
+    // getSettings keeps the LAST parsed value per key; the "yes" row throws in
+    // parseRowValue and is skipped, leaving the true row's value.
+    expect((await getSettings(db)).accessControl).toBe(true);
+  });
 });
 
 describe("setSettings / deleteSetting", () => {

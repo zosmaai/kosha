@@ -38,6 +38,16 @@ describe("runMigrations", () => {
     expect(alter).toBeGreaterThan(create);
   });
 
+  it("adds the visibility column only after the schema has created entities (fresh-DB safe)", async () => {
+    const db = new FakeDb();
+    await runMigrations(db, 768);
+    const sqls = db.calls.map((c) => c.sql);
+    const create = sqls.findIndex((s) => s.includes("CREATE TABLE IF NOT EXISTS entities"));
+    const alter = sqls.findIndex((s) => s.includes("ADD COLUMN IF NOT EXISTS visibility"));
+    expect(create).toBeGreaterThan(-1);
+    expect(alter).toBeGreaterThan(create);
+  });
+
   it("skips the token rename when agent_tokens already exists (or on a fresh DB)", async () => {
     const db = new FakeDb();
     await runMigrations(db, 768);
