@@ -5,6 +5,7 @@ import { remember } from "@kosha/remember";
 import { CATEGORIES, type Category } from "@kosha/types";
 import { z } from "zod";
 import { koshaDeps, runtimeDeps } from "./kosha";
+import { viewerScope } from "./access";
 import { callerFromClaims, rememberTarget } from "./mcp-claims";
 import { failure, formatProfile, formatRemember, safeRecall } from "./mcp-format";
 import { parseRemember, validSince } from "./validate";
@@ -67,12 +68,13 @@ function registerTools(server: McpServer): void {
     },
     async (args, ctx) => {
       try {
-        callerOf(ctx); // auth only: recall spans the whole kosha, the caller is not a filter.
+        const caller = callerOf(ctx); // auth + governance scope: restricted entities stay hidden from members.
         // Config and DB failures are recall failures too: degrade, never fail the task.
         return text(
           await safeRecall(async () => {
             const { db, embed, rerank, recallMinScore, recallWeights } = await runtimeDeps();
-            return recall({ db, embed, rerank, minScore: recallMinScore, weights: recallWeights }, args);
+            const scope = await viewerScope(db, caller);
+            return recall({ db, embed, rerank, minScore: recallMinScore, weights: recallWeights }, { ...args, scope });
           }),
         );
       } catch (error) {
@@ -154,9 +156,10 @@ function registerTools(server: McpServer): void {
     },
     async (args, ctx) => {
       try {
-        callerOf(ctx);
+        const caller = callerOf(ctx);
         const { db } = koshaDeps();
-        return text(formatProfile(await profile({ db }, args)));
+        const scope = await viewerScope(db, caller);
+        return text(formatProfile(await profile({ db }, { ...args, scope })));
       } catch (error) {
         return failed(failure("profile", error));
       }
