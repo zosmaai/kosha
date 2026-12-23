@@ -63,6 +63,15 @@ Current state (verified in code):
   survives DB resets, no bootstrap race. No role column or role-management UI
   in v1 — everyone not in the list is a member. Agents inherit the signer's
   admin status through their token's email.
+- **Strict admin check — do not reuse `web/src/lib/admin.ts` `isAdmin`.**
+  That helper is fail-open by design: with `KOSHA_ADMIN_EMAILS` unset or
+  empty it returns true for *any* signed-in user ("single-box default"),
+  which would make governance fail open precisely when the env has not been
+  configured. Governance uses its own strict predicate: caller email ∈
+  `KOSHA_ADMIN_EMAILS`; unset/empty → **no admins** (fail-closed). The same
+  strict check guards the governance toggles below. The existing fail-open
+  `isAdmin` on backup/secrets/settings/sources routes is untouched (out of
+  scope), but nothing in this feature may call it.
 
 ### 2. Enforcement rule
 
@@ -82,8 +91,11 @@ entity.visibility = 'public'  OR  entity.name = caller.entity  OR  caller.isAdmi
 ### 3. Enforcement points (every read site returning memory content)
 
 - MCP tools: `recall`, `profile` (`web/src/lib/mcp-tools.ts`).
-- REST: `/api/recall`, `/api/profile`, `/api/graph`, `/api/memories`.
-- Dashboard pages: `/profile/[entity]`, `/graph`.
+- REST: `/api/recall`, `/api/profile`, `/api/graph`.
+- Dashboard pages: `/profile/[entity]`, `/graph` (the graph page also serves
+  curation insights from `web/src/lib/curation.ts`, which returns memory
+  content — covered by gating the page). `/api/memories` has no content-read
+  route (only `[id]/redact`, an admin write route — stays as is).
 - Inside `src/recall.ts`: the predicate joins `filterClause` (both vector and
   FTS searches) **and** the link-traversal/chain-resolution queries
   (`fetchLinked`, `resolveChains`) — otherwise supersession chains could walk
@@ -101,7 +113,7 @@ entity.visibility = 'public'  OR  entity.name = caller.entity  OR  caller.isAdmi
   isAdmin }`), consumed by the MCP tools, REST routes, and pages.
 - Admin surfaces: per-entity `public ⇄ restricted` toggle on the
   People/Directory surface (admin-only); the enable switch on the Settings
-  page (admin-only).
+  page (admin-only). Both guarded by the strict admin check above.
 
 ### 5. Tests & docs
 
@@ -113,10 +125,12 @@ entity.visibility = 'public'  OR  entity.name = caller.entity  OR  caller.isAdmi
 
 ### 6. Rollout
 
-1. Deploy — flag off, zero behavior change.
-2. Owner enables `accessControl.enabled` from the dashboard.
-3. Owner marks his entity and managers' entities `restricted`.
-4. Later (optional): org-hierarchy pre-selection, write gating,
+1. Set `KOSHA_ADMIN_EMAILS` in prod env (strict check: unset = no admins, so
+   without this nobody can enable the flag or toggle entities).
+2. Deploy — flag off, zero behavior change.
+3. Owner enables `accessControl.enabled` from the dashboard.
+4. Owner marks his entity and managers' entities `restricted`.
+5. Later (optional): org-hierarchy pre-selection, write gating,
    judge-based sensitivity suggestions.
 
 ## Out of scope (v1)
